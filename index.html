@@ -3,7 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
   <title>드럼 연습</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icons/192.png">
   <link rel="stylesheet" href="./style.css">
   <style>
     .practice-transport {
@@ -28,7 +31,7 @@
       color: inherit;
     }
     .practice-transport summary { cursor: pointer; }
-    #loop-state:empty { margin: 0; }
+    #loop-state:empty, #offline-state:empty, #storage-state:empty { margin: 0; }
   </style>
   <script type="module" src="./app.js"></script>
 </head>
@@ -51,6 +54,9 @@
 
     <section aria-labelledby="registration-heading">
       <h2 id="registration-heading">곡 등록</h2>
+      <p id="install-hint">Safari에서 공유 메뉴의 ‘홈 화면에 추가’를 선택하세요. 홈 화면에서 드럼 연습을 열고 곡을 등록하세요.</p>
+      <p id="offline-state" role="status"></p>
+      <p id="storage-state" role="status"></p>
       <form id="registration">
         <fieldset id="registration-fields" disabled>
           <label for="title">곡명</label>

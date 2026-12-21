@@ -22,7 +22,29 @@ const main = document.querySelector('main');
 const library = songList.closest('section');
 const registration = form.closest('section');
 
+const serviceWorker = globalThis.navigator?.serviceWorker;
+if (serviceWorker) {
+  serviceWorker.register('./sw.js').catch(() => {
+    document.querySelector('#offline-state').textContent =
+      '오프라인 준비를 시작하지 못했습니다. 인터넷에 연결한 뒤 앱을 다시 열어 주세요.';
+  });
+}
+
+if (globalThis.matchMedia?.('(display-mode: standalone)').matches || globalThis.navigator?.standalone) {
+  document.querySelector('#install-hint').hidden = true;
+  Promise.resolve()
+    .then(() => navigator.storage?.persist?.())
+    .catch(() => false)
+    .then((persistent) => {
+      if (!persistent) {
+        document.querySelector('#storage-state').textContent =
+          '영구 저장을 사용할 수 없습니다. 곡과 연습 기록을 지키려면 전체 백업을 저장해 주세요.';
+      }
+    });
+}
+
 const pages = [];
+const quotaMessage = '이 기기의 저장 공간이 부족합니다.';
 const imageTypes = ['image/png', 'image/jpeg'];
 const mediaTypes = ['audio/mpeg', 'audio/mp4', 'video/mp4'];
 const extensionTypes = {
@@ -334,8 +356,9 @@ function showPractice(bundle, songButton) {
       song.loop = loop;
       estimatedB = estimated;
       player.setLoop(loop);
-    } catch {
-      loopError = '반복 설정을 저장하지 못했습니다. 다시 시도해 주세요.';
+    } catch (error) {
+      loopError = error.name === 'QuotaExceededError'
+        ? quotaMessage : '반복 설정을 저장하지 못했습니다. 다시 시도해 주세요.';
     } finally {
       saving = false;
       showEditor();
@@ -375,8 +398,9 @@ function showPractice(bundle, songButton) {
       if (index < 0) score.renderBars();
       updateTime(video.currentTime);
       status.textContent = '마디를 저장했습니다.';
-    } catch {
-      status.textContent = '마디를 저장하지 못했습니다. 다시 시도해 주세요.';
+    } catch (error) {
+      status.textContent = error.name === 'QuotaExceededError'
+        ? quotaMessage : '마디를 저장하지 못했습니다. 다시 시도해 주세요.';
     } finally {
       saving = false;
       showEditor();
@@ -481,8 +505,9 @@ try {
   songs = await repo.list();
   renderSongs(songs);
   fields.disabled = backupFields.disabled = false;
-} catch {
-  libraryState.textContent = '이 기기에서 곡 저장소를 열 수 없습니다.';
+} catch (error) {
+  libraryState.textContent = error.name === 'QuotaExceededError'
+    ? quotaMessage : '이 기기에서 곡 저장소를 열 수 없습니다.';
 }
 
 let backupFile;
@@ -555,7 +580,7 @@ restoreFile.addEventListener('change', async () => {
     backupState.textContent = `곡 ${bundles.length}개를 내 곡에 추가했습니다.`;
   } catch (error) {
     if (!bundles) backupState.textContent = '백업 파일이 손상되었거나 지원하지 않는 형식입니다.';
-    else if (error.name === 'QuotaExceededError') backupState.textContent = '이 기기의 저장 공간이 부족합니다.';
+    else if (error.name === 'QuotaExceededError') backupState.textContent = quotaMessage;
     else backupState.textContent = '백업을 복원하지 못했습니다. 다시 시도해 주세요.';
   } finally {
     backupFields.disabled = false;
@@ -602,7 +627,7 @@ form.addEventListener('submit', async (event) => {
     registrationState.textContent = '곡을 저장했습니다.';
   } catch (error) {
     registrationState.textContent = error.name === 'QuotaExceededError'
-      ? '이 기기의 저장 공간이 부족합니다.'
+      ? quotaMessage
       : '곡을 저장할 수 없습니다. 다시 시도해 주세요.';
   } finally {
     fields.disabled = false;

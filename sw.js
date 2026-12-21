@@ -1,0 +1,41 @@
+const scope = new URL(self.registration.scope);
+const cachePrefix = `drum-practice:${scope.pathname}:`;
+// 앱 파일을 배포할 때 캐시 버전도 올린다.
+const cacheName = `${cachePrefix}v1`;
+const indexUrl = new URL('./index.html', scope).href;
+const appFiles = new Set([
+  './index.html', './style.css', './app.js', './backup.js', './db.js',
+  './player.js', './score.js', './timing.js', './manifest.webmanifest',
+  './icons/192.png', './icons/512.png',
+].map((path) => new URL(path, scope).href));
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(caches.open(cacheName).then((cache) => cache.addAll(
+    [...appFiles].map((url) => new Request(url, { cache: 'reload' })),
+  )));
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(caches.keys().then(async (names) => {
+    await Promise.all(names
+      .filter((name) => name.startsWith(cachePrefix) && name !== cacheName)
+      .map((name) => caches.delete(name)));
+    await self.clients.claim();
+  }));
+});
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  if (request.method !== 'GET') return;
+  let key = request.url;
+  if (request.mode === 'navigate') {
+    const url = new URL(key);
+    url.search = '';
+    if (url.href !== scope.href && url.href !== indexUrl) return;
+    key = indexUrl;
+  } else if (!appFiles.has(key)) return;
+
+  event.respondWith(caches.open(cacheName).then(async (cache) => (
+    (await cache.match(key)) ?? fetch(request)
+  )));
+});
