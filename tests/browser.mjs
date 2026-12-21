@@ -192,6 +192,13 @@ const startsOf = ({ bars }) => bars.map(({ start }) => start);
 const shownLines = () => run(`[...document.querySelectorAll('#sheet [data-line]')].map((n) => +n.dataset.line + 1)`);
 const row = (r) => (r + 1) / 6 + 0.012;
 
+async function assertCurrentBar(num, index) {
+  assert.equal(await run(`document.querySelectorAll('#sheet .head, #sheet .ln.now').length`), 0);
+  const current = await run(`[...document.querySelectorAll('#sheet .hit-bar.now, #sheet [aria-current]')].map((hit) =>
+    [+hit.dataset.num, +hit.dataset.bar, hit.matches('.hit-bar.now'), hit.getAttribute('aria-current')])`);
+  assert.deepEqual(current, num === undefined ? [] : [[num, index, true, 'true']]);
+}
+
 async function newSong() {
   await check('곡 없음');
   await tap('#new-song');
@@ -337,11 +344,14 @@ async function practice() {
   const top = () => run(`+document.querySelector('#sheet [data-line]').dataset.line + 1`);
   const size = () => run(`document.querySelector('#sheet [data-line]').offsetWidth`);
   assert.equal(await top(), 1);
+  await assertCurrentBar();
   const width1 = await size();
   await tap('#play-toggle');
-  await at(5);
+  await at(5.2);
+  await assertCurrentBar(3, 2);
   await check('노래방 보기');
-  assert.equal(await run(`document.querySelectorAll('.ln.now').length`), 1);
+  await until(`document.querySelector('#sheet .hit-bar.now[data-bar="3"]')`);
+  await assertCurrentBar(4, 3);
   // 한 줄을 다 치면 한 칸씩 올라온다.
   await at(6.8);
   assert.equal(await top(), 1);
@@ -358,25 +368,26 @@ async function practice() {
   await resize(width, height);
   await wait(150);
 
-  // 악보 보기: 쪽 전체와 막대만 보이고, 재생은 끊기지 않는다.
+  // 악보 보기: 쪽 전체에서 현재 마디가 표시되고, 재생은 이어진다.
   await tap('#view-page');
   assert.equal(await run(`document.querySelector('#video').paused`), false);
-  await at(9.5);
+  await at(9.2);
+  await assertCurrentBar(7, 6);
   await check('악보 보기');
   assert.equal(await run(`document.querySelectorAll('#sheet .ln, #sheet .via, #sheet .in').length`), 0);
-  const bar = () => run(`(() => { const h = document.querySelector('#sheet .head'), p = h.parentElement.getBoundingClientRect(), r = h.getBoundingClientRect(); return [h.hidden, (r.x - p.x) / p.width, (r.y - p.y) / p.height]; })()`);
-  const [hidden, x1, y1] = await bar();
-  await wait(300);
-  const [, x2, y2] = await bar();
-  assert.ok(!hidden && x2 > x1 && y1 === y2, `${x1} ${x2} ${y1} ${y2}`);
+  await until(`document.querySelector('#sheet .hit-bar.now[data-num="8"]')`);
+  await assertCurrentBar(8, 7);
   assert.ok(await run(`(() => { const p = document.querySelector('.page').getBoundingClientRect(), s = document.querySelector('#sheet').getBoundingClientRect(); return p.top >= s.top && p.bottom <= s.bottom && p.left >= s.left && p.right <= s.right; })()`), '한 쪽이 다 보인다');
   const paper = () => run(`document.querySelector('.page img').src`);
   const page1 = await paper();
   await at(16.8);
   assert.equal(await paper(), page1);
-  await wait(500);
+  await until(`document.querySelector('#sheet .hit-bar.now[data-num="15"]')`);
   assert.notEqual(await paper(), page1, '다음 쪽을 칠 때 쪽이 바뀐다');
+  await assertCurrentBar(15, 14);
   await tap('#play-toggle');
+  await at(22);
+  await assertCurrentBar();
   await run(`(() => { const s = document.querySelector('#scrub'); s.value = 4; s.dispatchEvent(new Event('input')); })()`);
   await tap('[data-bar="5"]');
   assert.ok(Math.abs(await run(`document.querySelector('#video').currentTime`) - 8) < 0.01, '마디를 누르면 그리로 간다');
@@ -498,8 +509,13 @@ async function oldSongs() {
   await tap('#loop-toggle');
   await at(9.6); // 직접 정한 끝과 다음 마디 사이
   assert.equal((await shownLines())[0], 2);
-  assert.equal(await run(`document.querySelectorAll('.ln.now').length`), 0);
+  await assertCurrentBar();
+  await tap('#view-page');
+  await assertCurrentBar();
   await at(16);
+  await assertCurrentBar(7, 6);
+  await tap('#view-song');
+  await assertCurrentBar(7, 6);
   assert.equal((await shownLines())[0], 4);
   await check('옛 곡 연습');
   await tap('#open-fix');
@@ -671,13 +687,24 @@ async function repeatSigns() {
   await until(`!document.querySelector('#play-toggle').disabled`);
   await check('기호 곡 첫 줄');
   assert.match(await text('.via'), /도돌이표/);
+  const nums = [1, 2, 3, 4, 1, 2, 3, 5, 6, 7, 8, 1, 2, 3, 5, 6, 9, 10, 11, 12];
+  for (const [i, { start }] of saved.bars.entries()) {
+    await at(start + 0.1);
+    await assertCurrentBar(nums[i], i);
+  }
   await at(saved.bars[11].start + 0.1);
   await until(`document.querySelector('#sheet [data-line]').dataset.line === '3'`);
   await check('기호 곡 달세뇨');
   assert.match(await run(`document.querySelectorAll('.via')[0].textContent`), /세뇨로/);
   // 악보 보기에서는 지금 치는 차례에서 가까운 마디를 고른다.
   await tap('#view-page');
+  await assertCurrentBar(1, 0);
   await check('기호 곡 악보 보기');
+  for (const [i, { start }] of saved.bars.entries()) {
+    await at(start + 0.1);
+    await assertCurrentBar(nums[i], nums.indexOf(nums[i]));
+  }
+  await at(saved.bars[11].start + 0.1);
   await tap('#loop-toggle');
   await tap('[data-num="1"]');
   await tap('[data-num="8"]');

@@ -1239,6 +1239,7 @@ on('#fix-sync', 'click', () => startEdit('sync'));
 /* ---------- 연습 ---------- */
 let picking = null; // 반복할 마디를 고르는 중이면 {first, last}
 let shown = null;
+let currentBar = -1;
 const sheet = $('#sheet');
 
 const hasLoop = () => {
@@ -1323,7 +1324,6 @@ function drawSheet(first) {
     for (const [i, bar] of bars.entries()) {
       if (bar.pageId === page.id && nums.indexOf(nums[i]) === i) box.append(hitBar(bar, { x: 0, y: 0, w: 1, h: 1 }, nums[i], i));
     }
-    box.append(element('i', { className: 'head', hidden: true }));
     sheet.replaceChildren(box);
     return markLoop();
   }
@@ -1337,7 +1337,6 @@ function drawSheet(first) {
     box.style.width = `${(line.w / widest) * scale}px`;
     box.dataset.line = first + i;
     if (line.via && line.via !== 'ending') box.append(element('span', { className: 'via', textContent: `↪ ${VIA[line.via]}` }));
-    box.append(element('i', { className: 'head', hidden: true }));
     return box;
   }));
   if (moved && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -1354,7 +1353,7 @@ function markLoop() {
   sheet.classList.toggle('pick', Boolean(picking));
   for (const hit of sheet.querySelectorAll('.hit-bar')) {
     const index = Number(hit.dataset.bar);
-    // 악보 보기는 고를 때만 칠하고, 연습할 때는 악보와 막대만 보인다.
+    // 악보 보기에서는 반복 구간을 고르는 동안에만 파랗게 칠한다.
     hit.classList.toggle('in', onPaper() ? Boolean(picking) && inside.has(Number(hit.dataset.num))
       : Boolean(range) && index >= range.first && index <= range.last);
   }
@@ -1362,24 +1361,25 @@ function markLoop() {
 
 function updateTime() {
   const time = video.currentTime;
-  const { bars, lines } = cur;
-  const { index, x } = headAt(bars, time);
+  const { index, x } = headAt(cur.bars, time);
   const top = topOf(index);
-  if (top !== shown) drawSheet(top);
+  const redraw = top !== shown;
+  if (redraw) drawSheet(top);
   $('#scrub').value = time;
-  if (onPaper()) {
-    const head = sheet.querySelector('.head');
-    head.hidden = x === null;
-    const { y, h } = bars[index];
-    Object.assign(head.style, { left: `${x * 100}%`, top: `${y * 100}%`, height: `${h * 100}%` });
-    return;
+  const active = x === null ? -1 : index;
+  if (!redraw && active === currentBar) return;
+  currentBar = active;
+  const before = sheet.querySelector('.hit-bar.now');
+  const hit = active < 0 ? null : sheet.querySelector(onPaper()
+    ? `.hit-bar[data-num="${barNumbers()[active]}"]` : `.hit-bar[data-bar="${active}"]`);
+  if (hit === before) return;
+  if (before) {
+    before.classList.remove('now');
+    before.removeAttribute('aria-current');
   }
-  const now = x === null ? -1 : lineOfBar(index);
-  for (const node of sheet.querySelectorAll('[data-line]')) {
-    const active = Number(node.dataset.line) === now;
-    node.classList.toggle('now', active);
-    node.lastElementChild.hidden = !active;
-    if (active) node.lastElementChild.style.left = `${((x - lines[now].x) / lines[now].w) * 100}%`;
+  if (hit) {
+    hit.classList.add('now');
+    hit.setAttribute('aria-current', 'true');
   }
 }
 
