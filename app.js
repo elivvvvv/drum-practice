@@ -317,7 +317,7 @@ function renderSongs(songs) {
   songList.replaceChildren();
   songList.hidden = songs.length === 0;
   libraryState.hidden = songs.length !== 0;
-  showStatus(libraryState, '등록한 곡이 없습니다. ① 곡 등록 · ② 마디 편집에서 시작 찍기 · ③ 구간 반복으로 연습');
+  showStatus(libraryState, '등록한 곡이 없습니다. ① 곡 등록 · ② 마디 편집에서 마디 표시 · ③ 구간 반복으로 연습');
   for (const song of songs) {
     const row = document.createElement('li');
     const button = document.createElement('button');
@@ -458,7 +458,7 @@ function showPractice(bundle, songButton) {
     drawing = value;
     scoreRoot.classList.toggle('score-browsing', !value);
     drawButton.setAttribute('aria-pressed', String(value));
-    drawButton.textContent = value ? '그리기 취소' : '마디 그리기';
+    drawButton.textContent = value ? '추가 취소' : '마디 추가';
     showBarStatus();
     showEditor();
   }
@@ -527,9 +527,10 @@ function showPractice(bundle, songButton) {
     const index = bars.indexOf(current);
     const end = selectedEnd();
     const ready = durationKnown();
-    stampStart.textContent = index < 0 ? '시작 찍기' : '시작 다시 찍기';
-    stampEnd.hidden = barDetails.hidden = index < 0;
-    get('#bar-heading').textContent = `${index + 1}번 마디 세부 조정`;
+    stampZero.hidden = selected.start === 0 || !(index === 0 || (index < 0 && !bars.some((bar) => bar.start !== null)));
+    stampEnd.hidden = index < 0;
+    barDetails.hidden = index < 0 || selected.start === null;
+    get('#bar-heading').textContent = `${index + 1}번 마디 수정`;
     get('#bar-start').textContent = selected.start == null ? '시작 미지정' : `시작 ${selected.start.toFixed(3)}초`;
     get('#bar-end').textContent = end
       ? `끝 ${end.sec.toFixed(3)}초${end.source === 'estimated' ? ' (추정)' : ''}`
@@ -552,13 +553,13 @@ function showPractice(bundle, songButton) {
         message = '① 악보에서 한 마디를 손가락으로 끌어 감싸세요.';
       } else if (current?.start === null) {
         step = 'stamp';
-        message = '② 음악을 그 마디가 시작하는 곳에 두고 [시작 찍기]를 누르세요.';
+        message = '② 음악을 그 마디가 시작하는 곳에 두고 [여기서 시작]을 누르세요. (곡 처음이면 [처음부터 시작])';
       } else if (current) {
         step = 'draw';
         message = `③ 다음 마디도 같은 방법으로 표시하세요. (${bars.indexOf(current) + 1}번 마디 시작 ${current.start.toFixed(3)}초)`;
       } else {
         step = 'draw';
-        message = '① [마디 그리기]를 누르고 악보에서 한 마디를 손가락으로 끌어 감싸세요.';
+        message = '① [마디 추가]를 누르고 악보에서 한 마디를 손가락으로 끌어 감싸세요.';
       }
     } else if (loopSelection) {
       message = loopSelection.firstId ? '끝 마디를 누르세요.' : '시작 마디를 누르세요.';

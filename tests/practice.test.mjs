@@ -315,11 +315,11 @@ test('연습 탐색, 편집 전환, 마디 반복 저장과 마디 없는 곡의
     await image.fire('pointerdown', { isPrimary: true, button: 0, pointerId: 1, clientX: 20, clientY: y });
     await image.fire('pointerup', { pointerId: 1, clientX: 120, clientY: y + 100 });
   };
-  assert.match(get('step-text').textContent, /^① \[마디 그리기\]/);
+  assert.match(get('step-text').textContent, /^① \[마디 추가\]/);
   await draw(40);
   assert.equal(get('bar-editor').hidden, false);
   assert.equal(get('stamp-end').hidden, true);
-  assert.match(get('step-text').textContent, /^②.*\[시작 찍기\]/);
+  assert.match(get('step-text').textContent, /^②.*\[여기서 시작\]/);
   assert.equal(score.children[0].children[1].children[0].className, 'score-mark score-draft');
   video.currentTime = 1.5;
   await click('stamp-zero');
@@ -327,7 +327,7 @@ test('연습 탐색, 편집 전환, 마디 반복 저장과 마디 없는 곡의
   assert.equal(video.paused, true);
   assert.equal(store.bars('audio')[0].start, 0);
   assert.match(get('step-text').textContent, /^③.*0\.000초/);
-  assert.equal(get('stamp-start').textContent, '시작 다시 찍기');
+  assert.equal(get('stamp-zero').hidden, true);
   assert.equal(get('stamp-end').hidden, false);
   assert.equal(score.children[0].children[1].children[0].className, 'score-mark');
 
