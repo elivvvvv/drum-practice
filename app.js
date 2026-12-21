@@ -257,7 +257,7 @@ async function openSong(item, button) {
     mountMedia();
     if (bars.length) showPractice();
     else {
-      showStep(cur.lines.length && cur.lines.some(({ start }) => start !== null) ? 'sync' : 'lines');
+      showStep(!problemOf(cur.written) && cur.lines.some(({ start }) => start !== null) ? 'sync' : 'lines');
     }
   } catch {
     cur = null;
@@ -1124,7 +1124,9 @@ async function complete() {
 function musicEnded() {
   const next = nextLine();
   if (next < 0) return;
-  const filled = durationKnown() ? fillStarts(cur.lines, video.duration) : cur.lines;
+  // 뒤에 이미 맞춘 줄이 있으면 짐작으로 덮어쓰지 않는다.
+  const later = cur.lines.slice(next).some(({ start }) => start !== null);
+  const filled = durationKnown() && !later ? fillStarts(cur.lines, video.duration) : cur.lines;
   resumeFrom = null;
   if (filled === cur.lines || filled.some(({ start }) => start === null)) {
     toast('음악이 끝났습니다. 다시 틀고 나머지 줄을 쳐 주세요.');

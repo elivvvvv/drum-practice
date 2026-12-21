@@ -380,8 +380,21 @@ async function practice() {
   const again = (await stored('<b>시험</b> 곡')).bars;
   assert.deepEqual(again.slice(-12).map(({ id, start }) => [id, start]), before.slice(-12).map(({ id, start }) => [id, start]));
 
-  // 다시 맞추다 나오면 원래대로다.
-  await tap('#sync-redo');
+  // 빠진 줄을 치지 않은 채 음악이 끝나도, 뒤에 맞춰 둔 시작을 짐작으로 덮어쓰지 않는다.
+  await tap('#step-next');
+  await tap('#open-fix');
+  await tap('#fix-lines');
+  await run(`document.querySelectorAll('.box button')[2].click()`);
+  await touchPaper(0.5, row(2));
+  await tap('#step-next');
+  await until(`!document.querySelector('#sync-play').disabled`);
+  await tap('#sync-play');
+  await at(await run(`document.querySelector('#video').duration - 0.3`));
+  await until(`!document.querySelector('#sync-ready').hidden`);
+  assert.deepEqual((await stored('<b>시험</b> 곡')).bars, again);
+  await tap('#step-back');
+  await tap('#open-fix');
+  await tap('#fix-sync');
   await tap('#step-back');
   assert.deepEqual((await stored('<b>시험</b> 곡')).bars, again);
   await tap('#back-to-songs');
@@ -533,6 +546,18 @@ async function repeatSigns() {
   await tap('#step-exit');
   await open();
   await openSong('기호 곡');
+  assert.match(await text('#step-help'), /6줄 중 2줄/);
+  // 짝이 없는 기호를 남기고 나가면, 다시 열 때 줄 표시에서 알려 준다.
+  await tap('#step-back');
+  await tap('#open-marks');
+  await mark('2-0', 'coda'); await close();
+  await tap('#step-exit');
+  await openSong('기호 곡');
+  assert.match(await text('#step-state'), /코다/);
+  await tap('#open-marks');
+  await mark('2-0', 'coda'); await close();
+  await tap('#step-next');
+  await tap('#step-next');
   assert.match(await text('#step-help'), /6줄 중 2줄/);
   await until(`!document.querySelector('#sync-play').disabled`);
   await tap('#sync-play');
