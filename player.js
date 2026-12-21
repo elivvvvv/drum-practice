@@ -1,7 +1,7 @@
 const defaultLoop = { a: null, b: null, rate: 1, prepSec: 0 };
 const formatHelp = '미디어를 재생할 수 없습니다. MP3 또는 MP4(H.264 영상, AAC 음성)를 사용해 주세요.';
 
-export function createPlayer(video, { onTime, onCount, onError }) {
+export function createPlayer(video, { onTime, onCount, onError, onStop }) {
   let loop = defaultLoop;
   let phase = 'paused';
   let started = false;
@@ -121,7 +121,15 @@ export function createPlayer(video, { onTime, onCount, onError }) {
     else {
       pause();
       reportTime();
+      onStop?.();
     }
+  }
+
+  // 이어폰을 빼거나 전화가 와서 기기가 멈춘 경우에도 상태를 맞춘다.
+  function pausedOutside() {
+    if (phase !== 'playing' || !video.paused || video.ended) return;
+    pause();
+    onStop?.();
   }
 
   function visibilityChanged() {
@@ -148,6 +156,7 @@ export function createPlayer(video, { onTime, onCount, onError }) {
 
   video.addEventListener('timeupdate', reportTime);
   video.addEventListener('ended', ended);
+  video.addEventListener('pause', pausedOutside);
   video.addEventListener('error', mediaError);
   document.addEventListener('visibilitychange', visibilityChanged);
 
@@ -191,6 +200,7 @@ export function createPlayer(video, { onTime, onCount, onError }) {
       pause();
       video.removeEventListener('timeupdate', reportTime);
       video.removeEventListener('ended', ended);
+      video.removeEventListener('pause', pausedOutside);
       video.removeEventListener('error', mediaError);
       document.removeEventListener('visibilitychange', visibilityChanged);
       video.removeAttribute('src');

@@ -494,12 +494,32 @@ async function videoSong() {
   })()`);
   await open();
   await openSong('영상 곡');
+  // 저장한 곡의 이름을 바꾸고 그냥 나가면 저장했다고 하지 않고, 되돌리면 이어서 쓴다.
+  await tap('#step-back');
+  await run(`(() => { const t = document.querySelector('#title'); t.value = '바꾼 이름'; t.dispatchEvent(new Event('input')); })()`);
+  await tap('#step-exit');
+  assert.match(await text('#toast span'), /저장하지 않았습니다/);
+  await tap('#toast button');
+  assert.equal(await run(`document.querySelector('#title').value`), '바꾼 이름');
+  await run(`(() => { const t = document.querySelector('#title'); t.value = '영상 곡'; t.dispatchEvent(new Event('input')); })()`);
+  await tap('#step-next');
+  await until(`document.querySelector('#paper').checkVisibility()`);
   await tap('#step-next');
   await until(`!document.querySelector('#sync-play').disabled`);
+  const end = await run(`document.querySelector('#video').duration`);
   await tap('#sync-play');
   await wait(300);
   await tap('#pad');
-  await wait(900);
+  // 한 줄만 치고 음악이 끝나거나 기기가 멈춰도 다시 이어서 칠 수 있다.
+  await at(end - 0.3);
+  await until(`!document.querySelector('#sync-ready').hidden`, '한 줄만 치고 끝남');
+  await tap('#sync-play');
+  await until(`!document.querySelector('#sync-tap').hidden`);
+  await run(`document.querySelector('#video').pause()`);
+  await until(`!document.querySelector('#sync-ready').hidden`, '밖에서 멈춤');
+  assert.equal(await text('#sync-play'), '이어서 틀기');
+  await tap('#sync-play');
+  await wait(1200);
   await tap('#pad');
   await check('영상 시작 맞추기');
   await until(`!document.querySelector('#sync-done').hidden`, '음악이 끝나면 자동으로 채움');
@@ -510,6 +530,16 @@ async function videoSong() {
   await tap('#step-next');
   assert.equal(await run(`document.querySelector('#video').checkVisibility()`), true);
   await check('영상 연습');
+  await tap('#play-toggle');
+  await at(end - 0.3);
+  await until(`document.querySelector('#play-toggle').textContent === '재생'`, '곡이 끝나면 재생 버튼으로');
+  await tap('#loop-toggle');
+  await tap('[data-bar="7"]');
+  await tap('#play-toggle');
+  const { song: { loop } } = await stored('영상 곡');
+  await at(end - 0.1);
+  await until(`!document.querySelector('#video').paused && document.querySelector('#video').currentTime < ${loop.a + 0.3}`, '마지막 마디도 반복');
+  await tap('#play-toggle');
   await tap('#back-to-songs');
   assert.equal(await run(`document.querySelector('#video').checkVisibility()`), false);
 }

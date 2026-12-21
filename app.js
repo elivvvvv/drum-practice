@@ -163,6 +163,10 @@ function mountMedia() {
       toast(message);
       refresh();
     },
+    onStop() {
+      if (step === 'sync' && video.ended) void musicEnded();
+      else refresh();
+    },
   });
   mounted = cur.media;
   player.load(mounted.blob.slice(0, mounted.blob.size, mounted.mime));
@@ -177,9 +181,6 @@ function refresh() {
   } else if (step === 'sync') renderSync();
 }
 for (const type of ['play', 'pause', 'durationchange']) video.addEventListener(type, refresh);
-video.addEventListener('ended', () => {
-  if (step === 'sync' && cur && !$('#step').hidden) musicEnded();
-});
 
 /* ---------- 만들기 단계 공통 ---------- */
 function showStep(name) {
@@ -216,9 +217,9 @@ function nextButton(label, enabled = true) {
 function leave() {
   const from = step;
   const closed = goHome();
-  if (closed.saved) toast('여기까지 저장했습니다. 곡을 누르면 이어집니다.');
+  if (closed.saved && !closed.dirty) toast('여기까지 저장했습니다. 곡을 누르면 이어집니다.');
   else if (closed.pages.length) {
-    toast('저장하지 않은 곡을 닫았습니다.', () => {
+    toast(closed.saved ? '바꾼 내용은 저장하지 않았습니다.' : '저장하지 않은 곡을 닫았습니다.', () => {
       cur = closed;
       showStep(from);
     });
