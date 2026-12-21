@@ -43,6 +43,12 @@ export function createPlayer(video, { onTime, onCount, onError }) {
     fail(formatHelp);
   }
 
+  function playbackError(signal, error) {
+    if (!signal.aborted) {
+      fail(error.name === 'NotAllowedError' ? '재생을 시작하려면 재생 버튼을 한 번 더 눌러 주세요.' : formatHelp);
+    }
+  }
+
   async function startMotion(signal) {
     phase = 'playing';
     const playback = video.play();
@@ -87,9 +93,7 @@ export function createPlayer(video, { onTime, onCount, onError }) {
       if (fromA) await startAtA(signal, prepSec);
       else await startMotion(signal);
     } catch (error) {
-      if (!signal.aborted) {
-        fail(error.name === 'NotAllowedError' ? '재생을 시작하려면 재생 버튼을 한 번 더 눌러 주세요.' : formatHelp);
-      }
+      playbackError(signal, error);
     }
   }
 
@@ -127,10 +131,19 @@ export function createPlayer(video, { onTime, onCount, onError }) {
   async function play() {
     if (!mediaUrl || document.hidden || phase !== 'paused') return;
     session = new AbortController();
+    const { signal } = session;
     const fromA = hasRange() && (!started || video.currentTime < loop.a || video.currentTime >= loop.b);
     const prepSec = started ? 0 : loop.prepSec;
     started = true;
-    await start(session.signal, fromA, prepSec);
+    if (fromA && (prepSec || video.currentTime !== loop.a || video.seeking)) {
+      // Safari needs play() in the tap handler, even when playback starts later.
+      const playback = video.play();
+      video.pause();
+      playback.catch((error) => {
+        if (error.name !== 'AbortError') playbackError(signal, error);
+      });
+    }
+    await start(signal, fromA, prepSec);
   }
 
   video.addEventListener('timeupdate', reportTime);

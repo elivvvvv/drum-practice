@@ -93,6 +93,46 @@ function setup(t) {
 const loop = { a: 2, b: 20, rate: 0.7, prepSec: 0 };
 const flushEvents = () => new Promise((resolve) => setImmediate(resolve));
 
+for (const { label, seek, prepSec } of [
+  { label: 'A 탐색만', seek: true, prepSec: 0 },
+  { label: '준비 시간만', seek: false, prepSec: 1 },
+  { label: 'A 탐색과 준비 시간', seek: true, prepSec: 2 },
+]) {
+  test(`${label}: 비동기 대기 전에 play를 동기 호출하고 즉시 일시정지한다`, async (t) => {
+    const { player, video, timers, fireTimer, errors } = setup(t);
+    const calls = [];
+    let rejectFirstPlay;
+    t.mock.method(video, 'play', () => {
+      calls.push('play');
+      if (calls.length > 1) return Promise.resolve();
+      return new Promise((_, reject) => { rejectFirstPlay = reject; });
+    });
+    t.mock.method(video, 'pause', () => {
+      calls.push('pause');
+      rejectFirstPlay?.(new DOMException('Playback interrupted', 'AbortError'));
+    });
+    if (!seek) video.current = loop.a;
+    player.setLoop({ ...loop, prepSec });
+
+    const playing = player.play();
+    assert.deepEqual(calls, ['play', 'pause']);
+    if (seek) {
+      await flushEvents();
+      assert.deepEqual(calls, ['play', 'pause']);
+      video.finishSeek();
+    }
+    if (prepSec) {
+      await flushEvents();
+      assert.deepEqual(calls, ['play', 'pause']);
+      assert.deepEqual([...timers.values()].map(({ ms }) => ms), [prepSec * 1000]);
+      fireTimer();
+    }
+    await playing;
+    assert.deepEqual(calls, ['play', 'pause', 'play']);
+    assert.deepEqual(errors, []);
+  });
+}
+
 test('B 프레임 두 번과 늦은 ended에서 한 번만 집계하고 한 번만 탐색한다', async (t) => {
   const { player, video, counts, times, frame } = setup(t);
   player.setLoop(loop);
@@ -110,13 +150,13 @@ test('B 프레임 두 번과 늦은 ended에서 한 번만 집계하고 한 번�
   video.dispatchEvent(new Event('ended'));
   assert.deepEqual(counts.filter(Boolean), [1]);
   assert.deepEqual(video.seeks, [2, 2]);
-  assert.equal(video.plays, 1);
+  assert.equal(video.plays, 2);
 
   video.current = 2;
   video.ended = false;
   video.finishSeek();
   await flushEvents();
-  assert.equal(video.plays, 2);
+  assert.equal(video.plays, 3);
 });
 
 test('프레임보다 곡 끝 이벤트가 먼저 와도 같은 경로로 반복한다', async (t) => {
@@ -142,10 +182,10 @@ test('최초와 A 복귀 후 2초를 기다리고 일시정지 재개는 즉시 
   video.finishSeek();
   await flushEvents();
   assert.deepEqual([...timers.values()].map(({ ms }) => ms), [2000]);
-  assert.equal(video.plays, 0);
+  assert.equal(video.plays, 1);
   fireTimer();
   await playing;
-  assert.equal(video.plays, 1);
+  assert.equal(video.plays, 2);
 
   frame(20);
   assert.equal(timers.size, 0);
@@ -154,13 +194,13 @@ test('최초와 A 복귀 후 2초를 기다리고 일시정지 재개는 즉시 
   assert.deepEqual([...timers.values()].map(({ ms }) => ms), [2000]);
   fireTimer();
   await flushEvents();
-  assert.equal(video.plays, 2);
+  assert.equal(video.plays, 3);
 
   frame(3);
   player.pause();
   await player.play();
   assert.equal(timers.size, 0);
-  assert.equal(video.plays, 3);
+  assert.equal(video.plays, 4);
   assert.equal(video.currentTime, 3);
 });
 
@@ -177,7 +217,7 @@ test('문서가 숨겨진 뒤 늦은 seeked가 와도 재생하지 않는다', a
   document.hidden = false;
   video.finishSeek();
   await flushEvents();
-  assert.equal(video.plays, 1);
+  assert.equal(video.plays, 2);
 });
 
 test('준비 중 일시정지하면 대기를 취소하고 다시 누를 때 바로 재생한다', async (t) => {
@@ -190,9 +230,9 @@ test('준비 중 일시정지하면 대기를 취소하고 다시 누를 때 바
   player.pause();
   await playing;
   assert.equal(timers.size, 0);
-  assert.equal(video.plays, 0);
-  await player.play();
   assert.equal(video.plays, 1);
+  await player.play();
+  assert.equal(video.plays, 2);
 });
 
 test('일시정지와 속도 변경은 횟수를 유지하고 A/B나 곡을 바꾸면 초기화한다', async (t) => {
@@ -218,7 +258,7 @@ test('일시정지와 속도 변경은 횟수를 유지하고 A/B나 곡을 바�
   assert.equal(counts.at(-1), 0);
   video.finishSeek();
   await flushEvents();
-  assert.equal(video.plays, 3);
+  assert.equal(video.plays, 4);
 });
 
 test('반복 범위 밖으로 직접 탐색해도 횟수가 늘지 않는다', async (t) => {
