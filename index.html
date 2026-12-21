@@ -5,6 +5,31 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>드럼 연습</title>
   <link rel="stylesheet" href="./style.css">
+  <style>
+    .practice-transport {
+      position: sticky;
+      bottom: 0;
+      z-index: 1;
+      padding: 8px 0 max(8px, env(safe-area-inset-bottom));
+      border-top: 1px solid var(--line);
+      background: white;
+    }
+    .practice-transport input[type='range'] {
+      flex: 1 1 10rem;
+      border: 0;
+      accent-color: var(--accent);
+    }
+    .practice-transport label { display: inline; margin: 0; }
+    .practice-transport select, .practice-transport summary {
+      min-width: 44px;
+      min-height: 44px;
+      padding: 8px;
+      font: inherit;
+      color: inherit;
+    }
+    .practice-transport summary { cursor: pointer; }
+    #loop-state:empty { margin: 0; }
+  </style>
   <script type="module" src="./app.js"></script>
 </head>
 <body>
@@ -37,5 +62,55 @@
       <p id="registration-state" role="status"></p>
     </section>
   </main>
+  <template id="practice-transport">
+    <footer class="practice-transport" aria-label="재생과 반복">
+      <div class="practice-actions">
+        <input type="range" id="scrub" aria-label="재생 위치" min="0" max="0" step="any" value="0" disabled>
+        <span id="play-time">0.0 / 0.0초</span>
+      </div>
+      <div class="practice-actions">
+        <button type="button" id="play-toggle" disabled>재생</button>
+        <div>
+          <label for="play-rate">속도</label>
+          <select id="play-rate">
+            <option value="0.5">50%</option>
+            <option value="0.6">60%</option>
+            <option value="0.7">70%</option>
+            <option value="0.8">80%</option>
+            <option value="0.9">90%</option>
+            <option value="1">100%</option>
+          </select>
+        </div>
+        <div>
+          <label for="prep-time">준비</label>
+          <select id="prep-time">
+            <option value="0">0초</option>
+            <option value="1">1초</option>
+            <option value="2">2초</option>
+          </select>
+        </div>
+        <output id="loop-count" aria-live="off">반복 0회</output>
+      </div>
+      <details>
+        <summary>A/B 구간 <span id="loop-points"></span></summary>
+        <div class="practice-actions" role="group" aria-label="A 시작">
+          <strong>A</strong>
+          <button type="button" data-point="a" data-action="stamp" aria-label="현재 시각을 A로 지정">지금 찍기</button>
+          <button type="button" data-point="a" data-action="bar">선택 마디 시작</button>
+          <button type="button" data-point="a" data-action="back" aria-label="A를 0.1초 앞당기기">−0.1초</button>
+          <button type="button" data-point="a" data-action="forward" aria-label="A를 0.1초 늦추기">+0.1초</button>
+        </div>
+        <div class="practice-actions" role="group" aria-label="B 끝">
+          <strong>B</strong>
+          <button type="button" data-point="b" data-action="stamp" aria-label="현재 시각을 B로 지정">지금 찍기</button>
+          <button type="button" data-point="b" data-action="bar">선택 마디 끝</button>
+          <button type="button" data-point="b" data-action="back" aria-label="B를 0.1초 앞당기기">−0.1초</button>
+          <button type="button" data-point="b" data-action="forward" aria-label="B를 0.1초 늦추기">+0.1초</button>
+        </div>
+        <button type="button" id="clear-loop">A/B 지우기</button>
+      </details>
+      <p id="loop-state" role="status"></p>
+    </footer>
+  </template>
 </body>
 </html>

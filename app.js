@@ -1,6 +1,7 @@
 import { openRepo } from './db.js';
+import { createPlayer } from './player.js';
 import { mountScore } from './score.js';
-import { activeBar, endOf, nudge } from './timing.js';
+import { activeBar, endOf, nudge, rangeFor } from './timing.js';
 
 const form = document.querySelector('#registration');
 const fields = document.querySelector('#registration-fields');
@@ -120,7 +121,7 @@ function showPractice(bundle, songButton) {
       <button type="button" id="back-to-songs">곡 목록</button>
       <h2 id="practice-heading"></h2>
     </div>
-    <video controls playsinline preload="metadata" aria-label="곡 재생"></video>
+    <video playsinline preload="metadata" aria-label="곡 재생"></video>
     <p id="media-state" role="status"></p>
     <div class="practice-actions" role="group" aria-label="악보 조작">
       <button type="button" id="zoom-out" aria-label="악보 축소">−</button>
@@ -150,6 +151,7 @@ function showPractice(bundle, songButton) {
     <div class="score-scroll" tabindex="0" aria-label="악보">
       <div class="score-browsing"></div>
     </div>`;
+  panel.append(document.querySelector('#practice-transport').content.cloneNode(true));
 
   const get = (selector) => panel.querySelector(selector);
   const close = get('#back-to-songs');
@@ -169,21 +171,34 @@ function showPractice(bundle, songButton) {
   const clearEnd = get('#clear-end');
   const zoomIn = get('#zoom-in');
   const zoomOut = get('#zoom-out');
+  const playButton = get('#play-toggle');
+  const scrub = get('#scrub');
+  const playTime = get('#play-time');
+  const rate = get('#play-rate');
+  const prep = get('#prep-time');
+  const loopPoints = get('#loop-points');
+  const loopState = get('#loop-state');
+  const count = get('#loop-count');
+  const mediaState = get('#media-state');
+  const clearLoop = get('#clear-loop');
+  const pointButtons = panel.querySelectorAll('[data-point]');
   const durationKnown = () => Number.isFinite(video.duration) && video.duration > 0 && !video.error;
   let selected = null;
   let saving = false;
   let drawing = false;
   let zoom = 100;
+  let playing = false;
+  let estimatedB = false;
+  let loopError = '';
 
   const score = mountScore(scoreRoot, {
     bundle,
     onBarTap(id) {
       if (drawing || saving) return;
       selected = bars.find((bar) => bar.id === id);
-      video.currentTime = selected.start;
+      seek(selected.start);
       status.textContent = '';
       showEditor();
-      updateHighlight();
     },
     onBox(pageId, box) {
       if (!drawing || saving) return;
@@ -195,6 +210,17 @@ function showPractice(bundle, songButton) {
       status.textContent = '곡을 재생하거나 탐색한 뒤 마디 시작을 찍으세요.';
       showEditor();
       if (!stampStart.disabled) stampStart.focus();
+    },
+  });
+
+  const player = createPlayer(video, {
+    onTime: updateTime,
+    onCount: (value) => { count.textContent = `반복 ${value}회`; },
+    onError(message) {
+      setPlaying(false);
+      mediaState.textContent = message;
+      showEditor();
+      updateTime(video.currentTime);
     },
   });
 
@@ -223,6 +249,7 @@ function showPractice(bundle, songButton) {
     editor.disabled = saving;
     close.disabled = saving;
     drawButton.disabled = saving;
+    showTransport();
     if (!selected) return;
 
     const index = bars.indexOf(selected);
@@ -240,8 +267,73 @@ function showPractice(bundle, songButton) {
     gap.checked = !selected.joinsNext;
   }
 
-  function updateHighlight() {
-    score.highlight(activeBar(bars, video.currentTime, video.duration));
+  function updateTime(sec) {
+    const duration = durationKnown() ? video.duration : 0;
+    scrub.value = sec;
+    playTime.textContent = `${sec.toFixed(1)} / ${duration.toFixed(1)}초`;
+    score.highlight(duration ? activeBar(bars, sec, duration) : null);
+  }
+
+  function hasLoop() {
+    const { a, b } = song.loop;
+    return durationKnown() && a !== null && b !== null && a < b && b <= video.duration;
+  }
+
+  function showTransport() {
+    const { a, b, rate: savedRate, prepSec } = song.loop;
+    const ready = durationKnown();
+    playButton.disabled = scrub.disabled = !ready;
+    scrub.max = ready ? video.duration : 0;
+    rate.disabled = prep.disabled = !ready || saving;
+    rate.value = savedRate;
+    prep.value = prepSec;
+    clearLoop.disabled = saving || (a === null && b === null);
+    loopPoints.textContent = `A ${a === null ? '미지정' : `${a.toFixed(3)}초`} · B ${b === null ? '미지정' : `${b.toFixed(3)}초${estimatedB ? ' (추정)' : ''}`}`;
+
+    const end = selectedEnd();
+    for (const button of pointButtons) {
+      const { point, action } = button.dataset;
+      const available = action === 'stamp' || (action === 'bar'
+        ? (point === 'a' ? selected?.start != null : Boolean(end))
+        : song.loop[point] !== null);
+      button.disabled = !ready || saving || !available;
+      if (point === 'b' && action === 'bar') {
+        button.textContent = end?.source === 'estimated' ? '선택 마디 끝 (추정)' : '선택 마디 끝';
+      }
+    }
+    const invalid = ready && a !== null && b !== null && !hasLoop();
+    loopState.textContent = loopError || (invalid ? 'A는 B보다 앞에, B는 곡 길이 안에 지정해 주세요.' : '');
+  }
+
+  function setPlaying(value) {
+    playing = value;
+    playButton.textContent = value ? '일시정지' : '재생';
+  }
+
+  function seek(sec) {
+    if (!durationKnown()) return;
+    const { a, b } = song.loop;
+    if (playing && (video.paused || (hasLoop() && (sec < a || sec >= b)))) setPlaying(false);
+    player.seek(sec);
+  }
+
+  async function saveLoop(changes, estimated = estimatedB) {
+    if (saving) return;
+    const loop = { ...song.loop, ...changes };
+    saving = true;
+    loopError = '';
+    showEditor();
+    try {
+      await repo.savePractice(song.id, bars, loop);
+      song.loop = loop;
+      estimatedB = estimated;
+      player.setLoop(loop);
+    } catch {
+      loopError = '반복 설정을 저장하지 못했습니다. 다시 시도해 주세요.';
+    } finally {
+      saving = false;
+      showEditor();
+    }
   }
 
   async function saveBar(changes) {
@@ -275,7 +367,7 @@ function showPractice(bundle, songButton) {
       await repo.savePractice(song.id, updated, song.loop);
       bars[slot] = selected = bar;
       if (index < 0) score.renderBars();
-      updateHighlight();
+      updateTime(video.currentTime);
       status.textContent = '마디를 저장했습니다.';
     } catch {
       status.textContent = '마디를 저장하지 못했습니다. 다시 시도해 주세요.';
@@ -285,12 +377,14 @@ function showPractice(bundle, songButton) {
     }
   }
 
+  function visibilityChanged() {
+    if (document.hidden) setPlaying(false);
+  }
+
   get('#practice-heading').textContent = song.title;
   close.addEventListener('click', () => {
-    video.pause();
-    video.removeAttribute('src');
-    video.load();
-    URL.revokeObjectURL(mediaUrl);
+    player.destroy();
+    document.removeEventListener('visibilitychange', visibilityChanged);
     score.destroy();
     panel.remove();
     library.hidden = registration.hidden = false;
@@ -307,21 +401,55 @@ function showPractice(bundle, songButton) {
   endForward.addEventListener('click', () => saveBar({ end: nudge(selectedEnd().sec, 1, video.duration) }));
   clearEnd.addEventListener('click', () => saveBar({ end: null }));
   gap.addEventListener('change', () => saveBar({ joinsNext: !gap.checked }));
-  video.addEventListener('timeupdate', updateHighlight);
+  playButton.addEventListener('click', () => {
+    setPlaying(!playing);
+    if (playing) {
+      mediaState.textContent = '';
+      void player.play();
+    } else player.pause();
+  });
+  scrub.addEventListener('input', () => seek(scrub.valueAsNumber));
+  rate.addEventListener('change', () => saveLoop({ rate: Number(rate.value) }));
+  prep.addEventListener('change', () => saveLoop({ prepSec: Number(prep.value) }));
+  clearLoop.addEventListener('click', () => saveLoop({ a: null, b: null }, false));
+  for (const button of pointButtons) {
+    button.addEventListener('click', () => {
+      const { point, action } = button.dataset;
+      let sec = video.currentTime;
+      let steps = 0;
+      let estimated = false;
+      if (action === 'bar') {
+        if (point === 'a') sec = selected.start;
+        else {
+          const range = rangeFor(bars, selected.id, selected.id, video.duration);
+          if (!range) return;
+          sec = range.b;
+          estimated = selectedEnd().source === 'estimated';
+        }
+      } else if (action !== 'stamp') {
+        sec = song.loop[point];
+        steps = action === 'back' ? -1 : 1;
+      }
+      void saveLoop({ [point]: nudge(sec, steps, video.duration) }, point === 'b' ? estimated : estimatedB);
+    });
+  }
+  document.addEventListener('visibilitychange', visibilityChanged);
+  video.addEventListener('ended', () => {
+    if (video.ended && !hasLoop()) setPlaying(false);
+  });
   video.addEventListener('durationchange', () => {
     showEditor();
-    updateHighlight();
-  });
-  video.addEventListener('error', () => {
-    get('#media-state').textContent = '미디어를 재생할 수 없습니다. MP3 또는 MP4(H.264 영상, AAC 음성)를 사용해 주세요.';
-    score.highlight(null);
-    showEditor();
+    updateTime(video.currentTime);
   });
 
   const media = assets.find(({ id }) => id === song.mediaId);
-  const mediaUrl = URL.createObjectURL(media.blob.slice(0, media.blob.size, media.mime));
+  if (![...rate.options].some((option) => Number(option.value) === song.loop.rate)) {
+    rate.add(new Option(`${song.loop.rate * 100}%`, song.loop.rate));
+  }
   video.classList.toggle('audio-media', media.mime.startsWith('audio/'));
-  video.src = mediaUrl;
+  player.load(media.blob.slice(0, media.blob.size, media.mime));
+  player.setLoop(song.loop);
+  showEditor();
   setZoom(100);
   library.hidden = registration.hidden = true;
   main.append(panel);
