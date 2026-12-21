@@ -1306,7 +1306,19 @@ on('#restore-file', 'change', async () => {
 });
 
 /* ---------- 시작 ---------- */
-globalThis.navigator?.serviceWorker?.register('./sw.js').catch(() => {
+const worker = globalThis.navigator?.serviceWorker;
+let outdated = false;
+// 새 버전이 준비되면 곡을 열어 두지 않았을 때 바로 바꾼다.
+function applyUpdate() {
+  if (outdated && !cur && !opening && !settle && !syncing && !document.querySelector('dialog[open]')) location.reload();
+}
+if (worker?.controller) {
+  worker.addEventListener('controllerchange', () => {
+    outdated = true;
+    applyUpdate();
+  });
+}
+worker?.register('./sw.js').catch(() => {
   showStatus($('#offline-state'), '오프라인 준비를 시작하지 못했습니다. 인터넷에 연결한 뒤 앱을 다시 열어 주세요.', 'warning');
 });
 
@@ -1327,8 +1339,18 @@ try {
   $('#new-song').disabled = $('#open-backup').disabled = $('#open-connect').disabled = false;
   scheduleSync();
   addEventListener('online', scheduleSync);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleSync(); });
-  setInterval(() => { if (!document.hidden) void syncNow(); }, 30_000);
+  document.addEventListener('visibilitychange', () => { 
+    if (document.hidden) return;
+    scheduleSync();
+    applyUpdate();
+    // 홈 화면 앱은 닫지 않고 되살아나는 일이 많아 새 버전을 직접 묻는다.
+    void worker?.getRegistration().then((registration) => registration?.update()).catch(() => {});
+  });
+  setInterval(() => {
+    if (document.hidden) return;
+    applyUpdate();
+    void syncNow();
+  }, 30_000);
 } catch (error) {
   showStatus($('#library-state'), error.name === 'QuotaExceededError'
     ? quotaMessage : '이 기기에서 곡 저장소를 열 수 없습니다.', 'error');

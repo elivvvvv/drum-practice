@@ -33,7 +33,7 @@ function connect({ endpoint, key }) {
   return async (method, path = '', body, base) => {
     const response = await fetch(root + path, {
       method, body, cache: 'no-store', credentials: 'omit', redirect: 'error',
-      headers: { 'X-Key': key, ...base && { 'X-Base': base } },
+      headers: { 'X-Key': key, 'X-Device': navigator.maxTouchPoints > 1 ? 'touch' : 'mac', ...base && { 'X-Base': base } },
     }).catch(() => {
       throw new SyncError('맥에 연결하지 못했습니다. 연결되면 저절로 맞춥니다.');
     });
