@@ -150,7 +150,6 @@ test('연습 탐색, 편집 전환, 마디 반복 저장과 마디 없는 곡의
     nodes.set('.transport-actions', transport);
     transport.append(nodes.get('#play-toggle'), nodes.get('#practice-actions'), nodes.get('#edit-actions'));
     nodes.get('#practice-actions').append(nodes.get('#loop-select'), nodes.get('#clear-loop'));
-    nodes.get('#step-actions').append(nodes.get('#go-to-edit'));
     score = new Element();
     score.classes.add('score-browsing');
     video = Object.assign(new Element(), {
@@ -167,6 +166,7 @@ test('연습 탐색, 편집 전환, 마디 반복 저장과 마디 없는 곡의
       querySelectorAll(selector) {
         if (selector === '[data-point]') return pointButtons;
         if (selector === '[data-zoom]') return zoomButtons;
+        if (selector === '.now-time') return [];
         return [nodes.get('#zoom-level')];
       },
     });
@@ -209,8 +209,8 @@ test('연습 탐색, 편집 전환, 마디 반복 저장과 마디 없는 곡의
   await open(0);
   assert.equal(video.hidden, false);
   assert.equal(get('practice-mode').attributes.get('aria-pressed'), 'true');
-  assert.match(get('step-text').textContent, /같은 마디를 두 번/);
-  assert.equal(get('loop-select').parentElement, get('step-actions'));
+  assert.equal(get('step-guide').hidden, true);
+  assert.equal(get('loop-select').parentElement, get('practice-actions'));
   await tapBar(2);
   assert.equal(video.currentTime, 6);
   assert.equal(get('bar-editor').hidden, true);
@@ -224,9 +224,9 @@ test('연습 탐색, 편집 전환, 마디 반복 저장과 마디 없는 곡의
   assert.equal(video.playbackRate, 0.8);
 
   await click('loop-select');
-  assert.equal(get('step-text').textContent, '시작 마디를 누르세요.');
+  assert.equal(get('loop-hint').textContent, '시작 마디를 누르세요.');
   await tapBar(1);
-  assert.equal(get('step-text').textContent, '끝 마디를 누르세요.');
+  assert.match(get('loop-hint').textContent, /^끝 마디를 누르세요.*같은 마디/);
   assert.equal(video.currentTime, 6);
   await tapBar(0);
   assert.match(get('loop-state').textContent, /다시 선택/);
@@ -235,7 +235,7 @@ test('연습 탐색, 편집 전환, 마디 반복 저장과 마디 없는 곡의
   await click('loop-select');
   await tapBar(2);
   await tapBar(2);
-  assert.match(get('loop-state').textContent, /끝을 찍으세요/);
+  assert.match(get('loop-state').textContent, /끝을 정하세요/);
   assert.equal(store.writes(), 0);
 
   await click('loop-select');
@@ -254,9 +254,9 @@ test('연습 탐색, 편집 전환, 마디 반복 저장과 마디 없는 곡의
   assert.equal(video.currentTime, 3);
   assert.equal(video.paused, true);
   assert.equal(video.playCalls, 0);
-  assert.equal(get('step-text').textContent, '반복 중: 2번 마디');
+  assert.equal(get('loop-hint').textContent, '2번 마디 반복 중');
   assert.equal(get('loop-state').textContent, '');
-  assert.equal(get('play-toggle').parentElement, get('step-actions'));
+  assert.equal(get('play-toggle').parentElement, nodes.get('.transport-actions'));
   assert.deepEqual(marksWith('looped'), [2]);
   await click('clear-loop');
   assert.deepEqual(store.loop('video'), { a: null, b: null, rate: 0.8, prepSec: 2 });
@@ -266,7 +266,7 @@ test('연습 탐색, 편집 전환, 마디 반복 저장과 마디 없는 곡의
   await click('loop-select');
   await tapBar(0);
   await tapBar(1);
-  assert.equal(get('step-text').textContent, '반복 중: 1–2번 마디');
+  assert.equal(get('loop-hint').textContent, '1–2번 마디 반복 중');
   assert.deepEqual(marksWith('looped'), [1, 2]);
   assert.deepEqual(marksWith('active'), [1]);
   video.currentTime = 3.5;
@@ -277,20 +277,20 @@ test('연습 탐색, 편집 전환, 마디 반복 저장과 마디 없는 곡의
   await click('back-to-songs');
   await open(0);
   await video.fire('durationchange');
-  assert.equal(get('step-text').textContent, '반복 중: 1–2번 마디');
+  assert.equal(get('loop-hint').textContent, '1–2번 마디 반복 중');
   assert.deepEqual(marksWith('looped'), [1, 2]);
   await click('practice-more');
   const moveB = panel.querySelectorAll('[data-point]').find(({ dataset }) =>
     dataset.point === 'b' && dataset.action === 'forward');
   await moveB.fire('click');
-  assert.equal(get('step-text').textContent, '반복 중: 1.0–4.1초');
+  assert.equal(get('loop-hint').textContent, '1.0–4.1초 반복 중');
   assert.deepEqual(marksWith('looped'), []);
   await click('close-more');
 
   await click('back-to-songs');
   await open(1);
   assert.equal(video.hidden, true);
-  assert.equal(get('step-text').textContent, '① 마디 편집에서 마디를 표시하세요');
+  assert.equal(get('step-text').textContent, '먼저 마디 편집에서 악보의 마디를 표시하세요.');
   assert.equal(get('loop-select').disabled, false);
   await click('loop-select');
   assert.equal(document.activeElement, get('go-to-edit'));
@@ -302,7 +302,7 @@ test('연습 탐색, 편집 전환, 마디 반복 저장과 마디 없는 곡의
     await button.fire('click');
   }
   assert.deepEqual(store.loop('audio'), { a: 2, b: 6, rate: 0.8, prepSec: 2 });
-  assert.equal(get('step-text').textContent, '반복 중: 2.0–6.0초');
+  assert.equal(get('loop-hint').textContent, '2.0–6.0초 반복 중');
   await click('close-more');
   await click('clear-loop');
   await click('go-to-edit');
@@ -326,7 +326,7 @@ test('연습 탐색, 편집 전환, 마디 반복 저장과 마디 없는 곡의
   assert.equal(video.currentTime, 0);
   assert.equal(video.paused, true);
   assert.equal(store.bars('audio')[0].start, 0);
-  assert.match(get('step-text').textContent, /^③.*0\.000초/);
+  assert.match(get('step-text').textContent, /^1번 마디 · 시작 0\.0초/);
   assert.equal(get('stamp-zero').hidden, true);
   assert.equal(get('stamp-end').hidden, false);
   assert.equal(score.children[0].children[1].children[0].className, 'score-mark');
@@ -338,7 +338,19 @@ test('연습 탐색, 편집 전환, 마디 반복 저장과 마디 없는 곡의
   await click('stamp-start');
   assert.equal(store.bars('audio')[1].start, 2.75);
   assert.equal(get('stamp-end').hidden, false);
+  assert.equal(get('stamp-start').hidden, true);
   await tapBar(0);
+  assert.equal(get('bar-details').hidden, false);
+  assert.equal(get('clear-end').hidden, true);
+  video.currentTime = 2;
+  await click('stamp-end');
+  assert.equal(store.bars('audio')[0].end, 2);
+  assert.equal(get('clear-end').hidden, false);
+  await click('clear-end');
+  assert.deepEqual([store.bars('audio')[0].end, store.bars('audio')[0].joinsNext], [null, true]);
+  video.currentTime = 0.5;
+  await click('restamp-start');
+  assert.equal(store.bars('audio')[0].start, 0.5);
   await click('play-toggle');
   video.currentTime = 2;
   await click('stamp-zero');
@@ -382,4 +394,12 @@ test('연습 탐색, 편집 전환, 마디 반복 저장과 마디 없는 곡의
   assert.equal(store.song('audio').scoreView, 'width');
   assert.equal(score.classes.has('fit-page'), false);
   await click('back-to-songs');
+});
+
+test('app.js가 찾는 연습 화면 id가 모두 index.html에 있다', async () => {
+  const [html, app] = await Promise.all(['../index.html', '../app.js']
+    .map((path) => readFile(new URL(path, import.meta.url), 'utf8')));
+  const missing = [...app.matchAll(/(?:get|querySelector)\('#([\w-]+)'\)/g)]
+    .map(([, id]) => id).filter((id) => !html.includes(` id="${id}"`));
+  assert.deepEqual(missing, []);
 });

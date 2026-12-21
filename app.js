@@ -317,7 +317,7 @@ function renderSongs(songs) {
   songList.replaceChildren();
   songList.hidden = songs.length === 0;
   libraryState.hidden = songs.length !== 0;
-  showStatus(libraryState, '등록한 곡이 없습니다. ① 곡 등록 · ② 마디 편집에서 마디 표시 · ③ 구간 반복으로 연습');
+  showStatus(libraryState, '등록한 곡이 없습니다. ① 곡 등록 · ② 마디 편집에서 마디 표시 · ③ 마디 반복으로 연습');
   for (const song of songs) {
     const row = document.createElement('li');
     const button = document.createElement('button');
@@ -365,16 +365,15 @@ function showPractice(bundle, songButton) {
   const drawButton = get('#draw-bar');
   const stepGuide = get('#step-guide');
   const stepText = get('#step-text');
-  const stepActions = get('#step-actions');
   const goToEdit = get('#go-to-edit');
   const editor = get('#bar-editor');
   const status = get('#practice-state');
   const barDetails = get('#bar-details');
   const barDialog = get('#bar-dialog');
   const barDetailsState = get('#bar-details-state');
-  const gap = get('#bar-gap');
   const stampStart = get('#stamp-start');
   const stampZero = get('#stamp-zero');
+  const restampStart = get('#restamp-start');
   const stampEnd = get('#stamp-end');
   const startBack = get('#start-back');
   const startForward = get('#start-forward');
@@ -387,7 +386,6 @@ function showPractice(bundle, songButton) {
   const fitPage = get('#fit-page');
   const scoreViewState = get('#score-view-state');
   const playButton = get('#play-toggle');
-  const transportActions = get('.transport-actions');
   const practiceActions = get('#practice-actions');
   const editActions = get('#edit-actions');
   const scrub = get('#scrub');
@@ -417,7 +415,7 @@ function showPractice(bundle, songButton) {
     const tempo = readTempo();
     tempoState.textContent = tempo
       ? `한 마디 ${(60 / tempo.bpm * tempo.beats).toFixed(2)}초. 마디를 하나 이상 찍은 뒤 [마디 추가]로 악보를 끌어 감싸면 시간이 자동으로 정해집니다.`
-      : 'BPM을 입력하면 다음 마디부터 시간이 자동으로 정해집니다. 비워 두면 직접 찍습니다.';
+      : '템포를 넣으면 다음 마디부터 시간이 자동으로 들어갑니다.';
   }
   for (const field of [tempoBpm, tempoBeats, tempoRow]) {
     field.addEventListener('input', () => {
@@ -429,7 +427,11 @@ function showPractice(bundle, songButton) {
     });
   }
   showTempo();
-  const loopPoints = get('#loop-points');
+  const loopA = get('#loop-a');
+  const loopB = get('#loop-b');
+  const loopGroup = get('#loop-group');
+  const loopHint = get('#loop-hint');
+  const nowTimes = panel.querySelectorAll('.now-time');
   const loopState = get('#loop-state');
   const loopSelect = get('#loop-select');
   const more = get('#practice-more');
@@ -511,6 +513,8 @@ function showPractice(bundle, songButton) {
     editMode.setAttribute('aria-pressed', String(editing));
     practiceActions.hidden = loopState.hidden = editing;
     tempoGroup.hidden = !editing;
+    loopGroup.hidden = editing;
+    panel.classList.toggle('editing', editing);
     editActions.hidden = status.hidden = !editing;
     loopSelection = null;
     loopWarning = '';
@@ -554,6 +558,8 @@ function showPractice(bundle, songButton) {
     return selected && endOf(bars, bars.indexOf(selected), video.duration);
   }
 
+  const seconds = (sec) => `${sec.toFixed(1)}초`;
+
   function showEditor() {
     const current = editing && !drawing ? selected : null;
     editor.hidden = !current;
@@ -569,75 +575,58 @@ function showPractice(bundle, songButton) {
     const index = bars.indexOf(current);
     const end = selectedEnd();
     const ready = durationKnown();
-    stampZero.hidden = selected.start === 0 || !(index === 0 || (index < 0 && !bars.some((bar) => bar.start !== null)));
-    stampEnd.hidden = index < 0;
-    barDetails.hidden = index < 0 || selected.start === null;
+    const saved = index >= 0;
+    stampStart.hidden = saved;
+    stampZero.hidden = saved || bars.length > 0;
+    stampEnd.hidden = barDetails.hidden = !saved;
     get('#bar-heading').textContent = `${index + 1}번 마디 수정`;
-    get('#bar-start').textContent = selected.start == null ? '시작 미지정' : `시작 ${selected.start.toFixed(3)}초`;
-    get('#bar-end').textContent = end
-      ? `끝 ${end.sec.toFixed(3)}초${end.source === 'estimated' ? ' (추정)' : ''}`
-      : '끝 미지정';
+    get('#bar-start').textContent = selected.start == null ? '없음' : seconds(selected.start);
+    get('#bar-end').textContent = end ? seconds(end.sec) : '없음';
+    get('#end-source').textContent = !end ? '끝을 정해야 이 마디를 반복할 수 있습니다.'
+      : { explicit: '끝을 직접 정했습니다.', next: '끝은 다음 마디 시작에 자동으로 맞춰집니다.', estimated: '끝은 앞 마디 길이로 추정했습니다.' }[end.source];
     stampStart.disabled = stampZero.disabled = !ready;
-    stampEnd.disabled = !ready;
+    restampStart.disabled = stampEnd.disabled = saving || !ready;
     endBack.disabled = endForward.disabled = saving || !ready || !end;
     startBack.disabled = startForward.disabled = saving || !ready;
-    clearEnd.disabled = saving || selected.end == null;
-    gap.disabled = saving;
-    gap.checked = !selected.joinsNext;
+    clearEnd.hidden = selected.end == null && selected.joinsNext;
+    clearEnd.disabled = saving;
   }
 
   function showStep(current, rangeLabel) {
     let step = '';
-    let message;
-    let action;
+    let message = '';
     if (editing) {
+      const tempo = readTempo() && bars.length;
       if (drawing) {
-        message = '① 악보에서 한 마디를 손가락으로 끌어 감싸세요.';
+        message = tempo ? '악보에서 다음 마디(또는 한 줄)를 손가락으로 끌어 감싸세요.' : '악보에서 한 마디를 손가락으로 끌어 감싸세요.';
       } else if (current?.start === null) {
         step = 'stamp';
-        message = '② 음악을 그 마디가 시작하는 곳에 두고 [여기서 시작]을 누르세요. (곡 처음이면 [처음부터 시작])';
-      } else if (current) {
+        message = `② 이 마디가 시작하는 곳에서 [여기서 시작]을 누르세요.${bars.length ? '' : ' 곡 맨 앞이면 [처음부터 시작]을 누르세요.'}`;
+      } else if (bars.length) {
         step = 'draw';
-        message = `③ 다음 마디도 같은 방법으로 표시하세요. (${bars.indexOf(current) + 1}번 마디 시작 ${current.start.toFixed(3)}초)${readTempo() ? ' 템포가 있어서 [마디 추가] 후 끌어 감싸기만 하면 됩니다.' : ' 더보기에서 템포(BPM)를 입력하면 시간이 자동으로 정해집니다.'}`;
+        message = current
+          ? `${bars.indexOf(current) + 1}번 마디 · 시작 ${seconds(current.start)}. [마디 추가]로 다음 마디를 표시하세요.${tempo ? '' : ' 더보기에 템포를 넣으면 시간이 자동으로 들어갑니다.'}`
+          : '[마디 추가]로 다음 마디를 표시하거나, 고칠 마디를 누르세요.';
       } else {
         step = 'draw';
-        message = '① [마디 추가]를 누르고 악보에서 한 마디를 손가락으로 끌어 감싸세요.';
+        message = '① [마디 추가]를 누르고 악보에서 첫 마디를 손가락으로 끌어 감싸세요.';
       }
-    } else if (loopSelection) {
-      message = loopSelection.firstId ? '끝 마디를 누르세요.' : '시작 마디를 누르세요.';
-    } else if (rangeLabel) {
-      message = rangeLabel;
-      action = playButton;
     } else if (!bars.length) {
-      message = '① 마디 편집에서 마디를 표시하세요';
-      action = goToEdit;
-    } else {
-      message = '② [구간 반복]을 누르고, 시작 마디와 끝 마디를 차례로 누르세요. (한 마디만 연습하려면 같은 마디를 두 번 누르세요.)';
-      action = loopSelect;
+      message = '먼저 마디 편집에서 악보의 마디를 표시하세요.';
     }
 
     stepGuide.dataset.step = step;
+    stepGuide.hidden = !message;
     if (stepText.textContent !== message) showStatus(stepText, message);
-    goToEdit.hidden = action !== goToEdit;
-    if (loopSelect.parentElement === stepActions && action !== loopSelect) {
-      const focused = document.activeElement === loopSelect;
-      practiceActions.insertBefore(loopSelect, clearLoop);
-      if (focused) loopSelect.focus({ preventScroll: true });
-    }
-    if (playButton.parentElement === stepActions && action !== playButton) {
-      const focused = document.activeElement === playButton;
-      transportActions.prepend(playButton);
-      if (focused) playButton.focus({ preventScroll: true });
-    }
-    if (action && action.parentElement !== stepActions) {
-      const focused = document.activeElement === action;
-      stepActions.append(action);
-      if (focused) action.focus({ preventScroll: true });
-    }
+    goToEdit.hidden = editing || bars.length > 0;
+    const hint = !loopSelection ? rangeLabel
+      : loopSelection.firstId ? '끝 마디를 누르세요. 한 마디면 같은 마디를 한 번 더.' : '시작 마디를 누르세요.';
+    if (loopHint.textContent !== hint) loopHint.textContent = hint;
   }
 
   function showBarStatus(message, tone) {
-    showStatus(status, message, tone);
+    // 아래 막대에는 경고·오류만 보여, 저장할 때마다 악보가 밀리지 않게 한다.
+    showStatus(status, tone ? message : '', tone);
     showStatus(barDetailsState, message, tone);
   }
 
@@ -645,6 +634,7 @@ function showPractice(bundle, songButton) {
     const duration = durationKnown() ? video.duration : 0;
     scrub.value = sec;
     playTime.textContent = `${sec.toFixed(1)} / ${duration.toFixed(1)}초`;
+    for (const node of nowTimes) node.textContent = `지금 위치: ${seconds(sec)}`;
     const current = duration ? activeBar(bars, sec, duration) : null;
     score.highlight(current);
     if (!editing) score.follow(current);
@@ -668,9 +658,10 @@ function showPractice(bundle, songButton) {
     const looping = hasLoop();
     loopSelect.hidden = looping && !loopSelection;
     loopSelect.disabled = saving || (!loopSelection && bars.length > 0 && !ready);
-    loopSelect.textContent = loopSelection ? '선택 취소' : '구간 반복';
+    loopSelect.textContent = loopSelection ? '선택 취소' : '마디 반복';
     loopSelect.setAttribute('aria-pressed', String(Boolean(loopSelection)));
-    loopPoints.textContent = `A ${a === null ? '미지정' : `${a.toFixed(3)}초`} · B ${b === null ? '미지정' : `${b.toFixed(3)}초${estimatedB ? ' (추정)' : ''}`}`;
+    loopA.textContent = a === null ? '없음' : seconds(a);
+    loopB.textContent = b === null ? '없음' : `${seconds(b)}${estimatedB ? ' (추정)' : ''}`;
 
     for (const button of pointButtons) {
       const { point, action } = button.dataset;
@@ -681,14 +672,14 @@ function showPractice(bundle, songButton) {
     if (range) {
       const { first, last } = range;
       const numbers = first === last ? `${first + 1}` : `${first + 1}–${last + 1}`;
-      rangeLabel = `반복 중: ${numbers}번 마디`;
+      rangeLabel = `${numbers}번 마디 반복 중`;
     } else if (looping) {
-      rangeLabel = `반복 중: ${a.toFixed(1)}–${b.toFixed(1)}초`;
+      rangeLabel = `${a.toFixed(1)}–${b.toFixed(1)}초 반복 중`;
     }
     score.setLoopBars(range ? bars.slice(range.first, range.last + 1) : []);
 
     const invalid = ready && a !== null && b !== null && !looping;
-    const invalidMessage = invalid ? 'A는 B보다 앞에, B는 곡 길이 안에 지정해 주세요.' : '';
+    const invalidMessage = invalid ? '반복 시작은 반복 끝보다 앞에, 끝은 곡 길이 안에 있어야 합니다.' : '';
     count.hidden = editing || !looping;
     showStatus(loopState, loopError || loopWarning || invalidMessage,
       loopError ? 'error' : loopWarning || invalid ? 'warning' : '');
@@ -742,7 +733,7 @@ function showPractice(bundle, songButton) {
       } else {
         const range = rangeFor(bars, loopSelection.firstId, id, video.duration);
         if (!range) {
-          loopWarning = '끝 시각을 정할 수 없습니다. 마디 편집에서 끝을 찍으세요.';
+          loopWarning = '이 마디의 끝을 알 수 없습니다. 마디 편집의 [마디 수정]에서 끝을 정하세요.';
         } else if (await saveLoop(range, endOf(bars, last, video.duration).source === 'estimated')) {
           loopSelection = null;
           if (!playing) seek(range.a);
@@ -771,7 +762,7 @@ function showPractice(bundle, songButton) {
       selected = added.at(-1);
       score.renderBars();
       updateTime(video.currentTime);
-      showBarStatus(added.length < parts.length
+      showStatus(status, added.length < parts.length
         ? `곡 끝까지 ${added.length}개만 추가했습니다. (템포 ${tempo.bpm})`
         : `${added.length}개 마디를 템포 ${tempo.bpm}으로 추가했습니다. 어긋나면 [마디 수정]에서 0.1초씩 조정하세요.`);
     } catch (error) {
@@ -797,7 +788,7 @@ function showPractice(bundle, songButton) {
     const previous = bars[slot - 1];
     const next = bars[slot + 1];
     if ((previous && bar.start <= previous.start) || (next && bar.start >= next.start)) {
-      showBarStatus('마디 시작 시각은 앞뒤 마디와 겹치지 않도록 순서대로 찍어 주세요.', 'warning');
+      showBarStatus('마디 시작은 앞 마디보다 뒤, 다음 마디보다 앞이어야 합니다.', 'warning');
       return;
     }
     if (bar.start >= video.duration || (bar.end != null && bar.end <= bar.start)) {
@@ -864,13 +855,13 @@ function showPractice(bundle, songButton) {
     seek(0);
     return saveBar({ start: 0 });
   });
+  restampStart.addEventListener('click', () => saveBar({ start: nudge(video.currentTime, 0, video.duration) }));
   stampEnd.addEventListener('click', () => saveBar({ end: nudge(video.currentTime, 0, video.duration) }));
   startBack.addEventListener('click', () => saveBar({ start: nudge(selected.start, -1, video.duration) }));
   startForward.addEventListener('click', () => saveBar({ start: nudge(selected.start, 1, video.duration) }));
   endBack.addEventListener('click', () => saveBar({ end: nudge(selectedEnd().sec, -1, video.duration) }));
   endForward.addEventListener('click', () => saveBar({ end: nudge(selectedEnd().sec, 1, video.duration) }));
-  clearEnd.addEventListener('click', () => saveBar({ end: null }));
-  gap.addEventListener('change', () => saveBar({ joinsNext: !gap.checked }));
+  clearEnd.addEventListener('click', () => saveBar({ end: null, joinsNext: true }));
   playButton.addEventListener('click', () => {
     setPlaying(!playing);
     if (playing) {

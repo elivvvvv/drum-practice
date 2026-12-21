@@ -28,6 +28,7 @@ export function mountScore(root, { bundle, onBarTap, onBox }) {
   let active = null;
   let selected = null;
   let followed = null;
+  let looped = [];
 
   for (const [index, pageId] of song.pageIds.entries()) {
     const { blob, mime } = assets.find(({ id }) => id === pageId);
@@ -122,6 +123,7 @@ export function mountScore(root, { bundle, onBarTap, onBox }) {
   return {
     renderBars,
     setLoopBars(loopBars) {
+      looped = loopBars;
       const ids = new Set(loopBars.map(({ id }) => id));
       for (const [id, mark] of marks) mark.classList.toggle('looped', ids.has(id));
     },
@@ -140,18 +142,22 @@ export function mountScore(root, { bundle, onBarTap, onBox }) {
     follow(id) {
       const bar = bars.find((item) => item.id === id);
       if (!bar) { followed = null; return; }
-      const row = bars.filter((item) => item.pageId === bar.pageId
-        && Math.abs(item.y + item.h / 2 - bar.y - bar.h / 2) < Math.max(item.h, bar.h) * 0.6);
-      const top = row.reduce((a, b) => (b.y < a.y ? b : a), bar);
-      const key = `${bar.pageId}:${top.id}`;
-      if (key === followed) return;
-      followed = key;
       let box = root.parentElement;
       while (box && !(box.scrollHeight > box.clientHeight + 2 && getComputedStyle(box).overflowY !== 'visible')) box = box.parentElement;
-      const rect = marks.get(top.id)?.getBoundingClientRect?.();
-      if (!box || !rect) return;
+      if (!box) return;
+      const rectOf = (item) => marks.get(item.id).getBoundingClientRect();
+      const rowTop = (of) => bars.filter((item) => item.pageId === of.pageId
+        && Math.abs(item.y + item.h / 2 - of.y - of.h / 2) < Math.max(item.h, of.h) * 0.6)
+        .reduce((a, b) => (b.y < a.y ? b : a), of);
+      // 반복 구간이 한 화면에 들어오면 첫 줄에 고정해, 처음으로 돌아갈 때 악보가 움직이지 않게 한다.
+      const loopTop = looped.includes(bar) && rowTop(looped[0]);
+      const top = loopTop && rectOf(looped.at(-1)).bottom - rectOf(loopTop).top <= box.clientHeight - 16
+        ? loopTop : rowTop(bar);
+      const key = `${top.pageId}:${top.id}`;
+      if (key === followed) return;
+      followed = key;
       const behavior = matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
-      box.scrollTo?.({ top: box.scrollTop + rect.top - box.getBoundingClientRect().top - 8, behavior });
+      box.scrollTo?.({ top: box.scrollTop + rectOf(top).top - box.getBoundingClientRect().top - 8, behavior });
     },
     highlight(id) {
       if (id === active) return;
