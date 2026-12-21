@@ -1,4 +1,6 @@
 import { openRepo } from './db.js';
+import { mountScore } from './score.js';
+import { activeBar, endOf, nudge } from './timing.js';
 
 const form = document.querySelector('#registration');
 const fields = document.querySelector('#registration-fields');
@@ -9,6 +11,9 @@ const pageList = document.querySelector('#page-list');
 const songList = document.querySelector('#song-list');
 const libraryState = document.querySelector('#library-state');
 const registrationState = document.querySelector('#registration-state');
+const main = document.querySelector('main');
+const library = songList.closest('section');
+const registration = form.closest('section');
 
 const pages = [];
 const imageTypes = ['image/png', 'image/jpeg'];
@@ -75,13 +80,252 @@ function renderSongs(songs) {
   libraryState.textContent = '등록한 곡이 없습니다.';
   for (const song of songs) {
     const row = document.createElement('li');
-    const title = document.createElement('strong');
+    const title = document.createElement('button');
     const count = document.createElement('span');
+    title.type = 'button';
     title.textContent = song.title;
+    title.addEventListener('click', () => openSong(song.id, title));
     count.textContent = `악보 ${song.pageIds.length}장`;
     row.append(title, count);
     songList.append(row);
   }
+}
+
+let openingSong = false;
+async function openSong(songId, button) {
+  if (openingSong) return;
+  openingSong = true;
+  button.disabled = true;
+  libraryState.hidden = false;
+  libraryState.textContent = '악보를 불러오는 중입니다.';
+  try {
+    const bundle = await repo.load(songId);
+    showPractice(bundle, button);
+    libraryState.hidden = true;
+  } catch {
+    libraryState.textContent = '곡을 열 수 없습니다. 다시 시도해 주세요.';
+  } finally {
+    openingSong = false;
+    button.disabled = false;
+  }
+}
+
+function showPractice(bundle, songButton) {
+  const { song, assets, bars } = bundle;
+  const panel = document.createElement('section');
+  panel.id = 'practice';
+  panel.setAttribute('aria-labelledby', 'practice-heading');
+  panel.innerHTML = `
+    <div class="practice-actions">
+      <button type="button" id="back-to-songs">곡 목록</button>
+      <h2 id="practice-heading"></h2>
+    </div>
+    <video controls playsinline preload="metadata" aria-label="곡 재생"></video>
+    <p id="media-state" role="status"></p>
+    <div class="practice-actions" role="group" aria-label="악보 조작">
+      <button type="button" id="zoom-out" aria-label="악보 축소">−</button>
+      <output id="zoom-level"></output>
+      <button type="button" id="zoom-in" aria-label="악보 확대">+</button>
+      <button type="button" id="draw-bar" aria-pressed="false">마디 영역 그리기</button>
+    </div>
+    <p id="draw-hint" hidden>악보에서 마디의 한 모서리부터 반대쪽 모서리까지 드래그하세요.</p>
+    <fieldset id="bar-editor" hidden>
+      <legend></legend>
+      <div class="practice-actions">
+        <span id="bar-start"></span>
+        <button type="button" id="stamp-start">지금 시작 찍기</button>
+        <button type="button" id="start-back" aria-label="시작 시각 0.1초 줄이기">−0.1초</button>
+        <button type="button" id="start-forward" aria-label="시작 시각 0.1초 늘리기">+0.1초</button>
+      </div>
+      <div class="practice-actions">
+        <span id="bar-end"></span>
+        <button type="button" id="stamp-end">끝 찍기</button>
+        <button type="button" id="end-back" aria-label="끝 시각 0.1초 줄이기">−0.1초</button>
+        <button type="button" id="end-forward" aria-label="끝 시각 0.1초 늘리기">+0.1초</button>
+        <button type="button" id="clear-end">끝 지우기</button>
+      </div>
+      <label class="bar-join"><input type="checkbox" id="bar-gap"> 다음 마디와 이어지지 않음</label>
+    </fieldset>
+    <p id="practice-state" role="status"></p>
+    <div class="score-scroll" tabindex="0" aria-label="악보">
+      <div class="score-browsing"></div>
+    </div>`;
+
+  const get = (selector) => panel.querySelector(selector);
+  const close = get('#back-to-songs');
+  const video = get('video');
+  const scoreRoot = get('.score-browsing');
+  const drawButton = get('#draw-bar');
+  const drawHint = get('#draw-hint');
+  const editor = get('#bar-editor');
+  const status = get('#practice-state');
+  const gap = get('#bar-gap');
+  const stampStart = get('#stamp-start');
+  const stampEnd = get('#stamp-end');
+  const startBack = get('#start-back');
+  const startForward = get('#start-forward');
+  const endBack = get('#end-back');
+  const endForward = get('#end-forward');
+  const clearEnd = get('#clear-end');
+  const zoomIn = get('#zoom-in');
+  const zoomOut = get('#zoom-out');
+  const durationKnown = () => Number.isFinite(video.duration) && video.duration > 0 && !video.error;
+  let selected = null;
+  let saving = false;
+  let drawing = false;
+  let zoom = 100;
+
+  const score = mountScore(scoreRoot, {
+    bundle,
+    onBarTap(id) {
+      if (drawing || saving) return;
+      selected = bars.find((bar) => bar.id === id);
+      video.currentTime = selected.start;
+      status.textContent = '';
+      showEditor();
+      updateHighlight();
+    },
+    onBox(pageId, box) {
+      if (!drawing || saving) return;
+      selected = {
+        id: crypto.randomUUID(), songId: song.id, pageId, ...box,
+        start: null, end: null, joinsNext: true,
+      };
+      setDrawing(false);
+      status.textContent = '곡을 재생하거나 탐색한 뒤 마디 시작을 찍으세요.';
+      showEditor();
+      if (!stampStart.disabled) stampStart.focus();
+    },
+  });
+
+  function setDrawing(value) {
+    drawing = value;
+    scoreRoot.classList.toggle('score-browsing', !value);
+    drawButton.setAttribute('aria-pressed', String(value));
+    drawButton.textContent = value ? '영역 그리기 취소' : '마디 영역 그리기';
+    drawHint.hidden = !value;
+  }
+
+  function setZoom(value) {
+    zoom = value;
+    scoreRoot.style.width = `${value}%`;
+    get('#zoom-level').textContent = `${value}%`;
+    zoomOut.disabled = value === 100;
+    zoomIn.disabled = value === 250;
+  }
+
+  function selectedEnd() {
+    return selected && endOf(bars, bars.indexOf(selected), video.duration);
+  }
+
+  function showEditor() {
+    editor.hidden = !selected;
+    editor.disabled = saving;
+    close.disabled = saving;
+    drawButton.disabled = saving;
+    if (!selected) return;
+
+    const index = bars.indexOf(selected);
+    const end = selectedEnd();
+    const ready = durationKnown();
+    get('legend').textContent = index < 0 ? '새 마디' : `${index + 1}번 마디`;
+    get('#bar-start').textContent = `시작 ${selected.start == null ? '미지정' : `${selected.start.toFixed(3)}초`}`;
+    get('#bar-end').textContent = end
+      ? `끝 ${end.sec.toFixed(3)}초${end.source === 'estimated' ? ' (추정)' : ''}`
+      : '끝 미지정';
+    stampStart.disabled = !ready;
+    startBack.disabled = startForward.disabled = stampEnd.disabled = !ready || index < 0;
+    endBack.disabled = endForward.disabled = !ready || !end;
+    clearEnd.disabled = selected.end == null;
+    gap.checked = !selected.joinsNext;
+  }
+
+  function updateHighlight() {
+    score.highlight(activeBar(bars, video.currentTime, video.duration));
+  }
+
+  async function saveBar(changes) {
+    if (!selected || saving) return;
+    const bar = { ...selected, ...changes };
+    if (bar.start == null) {
+      selected = bar;
+      showEditor();
+      return;
+    }
+
+    const index = bars.indexOf(selected);
+    const slot = index < 0 ? bars.length : index;
+    const previous = bars[slot - 1];
+    const next = bars[slot + 1];
+    if ((previous && bar.start <= previous.start) || (next && bar.start >= next.start)) {
+      status.textContent = '마디 시작 시각은 앞뒤 마디와 겹치지 않도록 순서대로 찍어 주세요.';
+      return;
+    }
+    if (bar.start >= video.duration || (bar.end != null && bar.end <= bar.start)) {
+      status.textContent = '마디 시작은 곡 끝보다 앞서야 하고, 마디 끝은 시작보다 뒤여야 합니다.';
+      return;
+    }
+
+    const updated = [...bars];
+    updated[slot] = bar;
+    saving = true;
+    showEditor();
+    status.textContent = '마디를 저장하는 중입니다.';
+    try {
+      await repo.savePractice(song.id, updated, song.loop);
+      bars[slot] = selected = bar;
+      if (index < 0) score.renderBars();
+      updateHighlight();
+      status.textContent = '마디를 저장했습니다.';
+    } catch {
+      status.textContent = '마디를 저장하지 못했습니다. 다시 시도해 주세요.';
+    } finally {
+      saving = false;
+      showEditor();
+    }
+  }
+
+  get('#practice-heading').textContent = song.title;
+  close.addEventListener('click', () => {
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+    URL.revokeObjectURL(mediaUrl);
+    score.destroy();
+    panel.remove();
+    library.hidden = registration.hidden = false;
+    songButton.focus();
+  });
+  zoomIn.addEventListener('click', () => setZoom(zoom + 25));
+  zoomOut.addEventListener('click', () => setZoom(zoom - 25));
+  drawButton.addEventListener('click', () => setDrawing(!drawing));
+  stampStart.addEventListener('click', () => saveBar({ start: nudge(video.currentTime, 0, video.duration) }));
+  stampEnd.addEventListener('click', () => saveBar({ end: nudge(video.currentTime, 0, video.duration) }));
+  startBack.addEventListener('click', () => saveBar({ start: nudge(selected.start, -1, video.duration) }));
+  startForward.addEventListener('click', () => saveBar({ start: nudge(selected.start, 1, video.duration) }));
+  endBack.addEventListener('click', () => saveBar({ end: nudge(selectedEnd().sec, -1, video.duration) }));
+  endForward.addEventListener('click', () => saveBar({ end: nudge(selectedEnd().sec, 1, video.duration) }));
+  clearEnd.addEventListener('click', () => saveBar({ end: null }));
+  gap.addEventListener('change', () => saveBar({ joinsNext: !gap.checked }));
+  video.addEventListener('timeupdate', updateHighlight);
+  video.addEventListener('durationchange', () => {
+    showEditor();
+    updateHighlight();
+  });
+  video.addEventListener('error', () => {
+    get('#media-state').textContent = '미디어를 재생할 수 없습니다. MP3 또는 MP4(H.264 영상, AAC 음성)를 사용해 주세요.';
+    score.highlight(null);
+    showEditor();
+  });
+
+  const media = assets.find(({ id }) => id === song.mediaId);
+  const mediaUrl = URL.createObjectURL(media.blob.slice(0, media.blob.size, media.mime));
+  video.classList.toggle('audio-media', media.mime.startsWith('audio/'));
+  video.src = mediaUrl;
+  setZoom(100);
+  library.hidden = registration.hidden = true;
+  main.append(panel);
+  close.focus();
 }
 
 pageInput.addEventListener('change', () => {

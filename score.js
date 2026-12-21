@@ -1,0 +1,127 @@
+export function pointAt(clientX, clientY, { left, top, width, height }) {
+  if (width <= 0 || height <= 0) return null;
+  const x = (clientX - left) / width;
+  const y = (clientY - top) / height;
+  return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : null;
+}
+
+export function boxFrom(p, q) {
+  return {
+    x: Math.min(p.x, q.x), y: Math.min(p.y, q.y),
+    w: Math.abs(p.x - q.x), h: Math.abs(p.y - q.y),
+  };
+}
+
+function place(element, { x, y, w, h }) {
+  Object.assign(element.style, {
+    left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%`,
+  });
+}
+
+export function mountScore(root, { bundle, onBarTap, onBox }) {
+  const { song, assets, bars } = bundle;
+  const urls = [];
+  const layers = new Map();
+  const marks = new Map();
+  let active = null;
+
+  for (const [index, pageId] of song.pageIds.entries()) {
+    const { blob, mime } = assets.find(({ id }) => id === pageId);
+    const url = URL.createObjectURL(blob.slice(0, blob.size, mime));
+    urls.push(url);
+    const page = document.createElement('div');
+    const image = document.createElement('img');
+    const layer = document.createElement('div');
+    const preview = document.createElement('span');
+    page.className = 'score-page';
+    image.alt = `${index + 1}번째 악보`;
+    image.draggable = false;
+    layer.className = 'score-layer';
+    preview.className = 'score-mark score-preview';
+    preview.hidden = true;
+    page.append(image, layer, preview);
+    root.append(page);
+    layers.set(pageId, layer);
+    image.src = url;
+
+    layer.addEventListener('click', (event) => {
+      const targetId = event.target.dataset.barId;
+      if (!targetId) return;
+      const point = event.detail && pointAt(event.clientX, event.clientY, image.getBoundingClientRect());
+      const hit = point && bars.find(({ pageId: id, x, y, w, h }) =>
+        id === pageId && point.x >= x && point.x <= x + w && point.y >= y && point.y <= y + h
+      );
+      onBarTap(hit?.id ?? targetId);
+    });
+
+    let drag;
+    function reset() {
+      drag = null;
+      preview.hidden = true;
+    }
+    image.addEventListener('pointerdown', (event) => {
+      if (drag || !event.isPrimary || event.button !== 0 || root.classList.contains('score-browsing')) return;
+      const rect = image.getBoundingClientRect();
+      const start = pointAt(event.clientX, event.clientY, rect);
+      if (!image.naturalWidth || !start) return;
+      drag = { id: event.pointerId, start, width: rect.width, height: rect.height };
+      image.setPointerCapture(event.pointerId);
+    });
+    function dragBox(event) {
+      const rect = image.getBoundingClientRect();
+      if (rect.width !== drag.width || rect.height !== drag.height) return null;
+      const point = pointAt(event.clientX, event.clientY, rect);
+      return point && boxFrom(drag.start, point);
+    }
+    image.addEventListener('pointermove', (event) => {
+      if (drag?.id !== event.pointerId) return;
+      const box = dragBox(event);
+      preview.hidden = !box;
+      if (box) place(preview, box);
+    });
+    image.addEventListener('pointerup', (event) => {
+      if (drag?.id !== event.pointerId) return;
+      const box = dragBox(event);
+      reset();
+      if (box?.w && box.h) onBox(pageId, box);
+    });
+    image.addEventListener('pointercancel', (event) => {
+      if (drag?.id === event.pointerId) reset();
+    });
+    image.addEventListener('lostpointercapture', reset);
+  }
+
+  function renderBars() {
+    for (const layer of layers.values()) layer.replaceChildren();
+    marks.clear();
+    active = null;
+    for (const [index, bar] of bars.entries()) {
+      const mark = document.createElement('span');
+      const button = document.createElement('button');
+      mark.className = 'score-mark';
+      button.className = 'score-hit';
+      button.type = 'button';
+      button.setAttribute('aria-label', `${index + 1}번 마디`);
+      button.dataset.barId = bar.id;
+      place(mark, bar);
+      place(button, { ...bar, x: bar.x + bar.w / 2, y: bar.y + bar.h / 2 });
+      layers.get(bar.pageId).append(mark, button);
+      marks.set(bar.id, mark);
+    }
+  }
+
+  renderBars();
+  return {
+    renderBars,
+    highlight(id) {
+      if (id === active) return;
+      marks.get(active)?.classList.remove('active');
+      marks.get(id)?.classList.add('active');
+      active = id;
+    },
+    destroy() {
+      root.replaceChildren();
+      for (const url of urls) URL.revokeObjectURL(url);
+    },
+  };
+}
