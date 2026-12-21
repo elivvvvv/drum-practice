@@ -1,0 +1,52 @@
+export function parseConnectionCode(code) {
+  const match = /^(https?:\/\/([^\s/?#\\@]+)\/drum\/?)[#]([\x21-\x7e]{1,4096})$/i.exec(code.trim());
+  if (!match) return null;
+  const [, address, authority, key] = match;
+  let server;
+  try {
+    server = new URL(address);
+  } catch {
+    return null;
+  }
+  if (server.protocol === 'http:' && !/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(authority)) return null;
+  return { endpoint: `${server.origin}/drum/mp3`, key };
+}
+
+export function isYouTubeLink(link) {
+  return !/[\x00-\x20\x7f\\]/.test(link) &&
+    /^https:\/\/(?:(?:(?:www|m|music)\.)?youtube\.com|youtu\.be)(?::443)?(?:[/?#]|$)/i.test(link);
+}
+
+const downloadFailed = 'MP3를 받지 못했습니다. 영상 링크를 확인하고 다시 시도해 주세요.';
+const serverErrors = new Map([
+  [400, '유튜브 영상의 공유 링크를 확인해 주세요.'],
+  [401, '연결 코드가 맞지 않습니다. 연결 설정에서 코드를 다시 저장해 주세요.'],
+  [413, '링크가 너무 깁니다. 유튜브에서 영상의 공유 링크를 복사해 주세요.'],
+  [429, '지금은 서버가 바쁩니다. 잠시 후 다시 시도해 주세요.'],
+]);
+
+export async function downloadBackingTrack({ endpoint, key }, link, signal) {
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Key': key },
+    body: JSON.stringify({ url: link }),
+    cache: 'no-store',
+    credentials: 'omit',
+    redirect: 'error',
+    signal,
+  }).catch(() => {
+    throw new Error('맥에 연결할 수 없습니다. 맥이 켜져 있는지와 인터넷 연결을 확인해 주세요.');
+  });
+
+  if (!response.ok) throw new Error(serverErrors.get(response.status) ?? downloadFailed);
+
+  try {
+    const title = decodeURIComponent(response.headers.get('X-Title') ?? '').trim();
+    const blob = await response.blob();
+    if (!blob.size || blob.type !== 'audio/mpeg') throw new Error(downloadFailed);
+    const name = title.replace(/[\/\\\x00-\x1f\x7f]/g, '-');
+    return { title, file: new File([blob], `${name || '유튜브 반주'}.mp3`, { type: 'audio/mpeg' }) };
+  } catch {
+    throw new Error(downloadFailed);
+  }
+}

@@ -63,7 +63,7 @@ test('하위 경로에서 시작 URL, 아이콘, 앱의 모든 자산을 찾고 
   assert.match(await read('app.js'), /\.register\(['"]\.\/sw\.js['"]\)/);
 
   const { entries } = await worker();
-  for (const name of ['scan.js', 'scan-ui.js']) assert.ok(entries.has(`${scope}${name}`));
+  for (const name of ['scan.js', 'scan-ui.js', 'youtube.js']) assert.ok(entries.has(`${scope}${name}`));
   const files = new Set(['./index.html', ...manifest.icons.map(({ src }) => src)]);
   for (const [, link] of html.matchAll(/(?:href|src)="([^"]+)"/g)) files.add(link);
   for (const file of files) {
@@ -84,8 +84,8 @@ test('하위 경로에서 시작 URL, 아이콘, 앱의 모든 자산을 찾고 
 test('캐시가 갱신되면 이 설치 경로의 이전 버전만 삭제한다', async () => {
   const { handlers, caches } = await worker();
   const [current] = caches.keys();
-  assert.equal(current, 'drum-practice:/drum/:v5');
-  const previous = 'drum-practice:/drum/:v4';
+  assert.equal(current, 'drum-practice:/drum/:v6');
+  const previous = 'drum-practice:/drum/:v5';
   caches.set(previous, {});
   const otherScope = 'drum-practice:/other/:v1';
   caches.set(otherScope, {});
@@ -111,10 +111,13 @@ test('오프라인에서 시작 화면과 앱 모듈만 응답하고 개인 미�
   assert.equal(await fetch(`${scope}app.js`), `cached ${scope}app.js`);
   assert.equal(await fetch(`${scope}scan.js`), `cached ${scope}scan.js`);
   assert.equal(await fetch(`${scope}scan-ui.js`), `cached ${scope}scan-ui.js`);
+  assert.equal(await fetch(`${scope}youtube.js`), `cached ${scope}youtube.js`);
   assert.equal(fetch(`${scope}song.mp4`), undefined);
   assert.equal(fetch(`blob:${scope}media`), undefined);
   assert.equal(fetch('https://example.test/another/', 'navigate'), undefined);
   assert.equal(fetch(`${scope}app.js`, 'same-origin', 'POST'), undefined);
+  assert.equal(fetch(`${scope}mp3`, 'same-origin', 'POST'), undefined);
+  assert.equal(fetch('https://server.example/drum/mp3', 'cors', 'POST'), undefined);
 });
 
 test('홈 화면 앱에서 영구 저장이 거절되면 한국어로 안내한다', async (t) => {

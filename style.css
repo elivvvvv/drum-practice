@@ -58,7 +58,7 @@ fieldset {
 
 button, input, select { font: inherit; color: inherit; }
 
-button, select, input[type='text'], .file-picker {
+button, select, input:is([type='text'], [type='url'], [type='password']), .file-picker {
   min-width: 44px;
   min-height: 44px;
   padding: 8px 12px;
@@ -142,7 +142,20 @@ main:has(.library:not([hidden])) {
 #registration-fields { display: grid; gap: 20px; }
 .registration-score .field-label { margin-top: 16px; }
 .registration-media { min-width: 0; }
-#media-filename:not(:empty) { margin-top: 6px; color: var(--muted); }
+#media-filename:not(:empty) {
+  margin-top: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.youtube-download { margin-top: 14px; }
+.youtube-download label { display: block; margin-bottom: 6px; }
+.download-row { display: flex; gap: 8px; }
+.download-row input { flex: 1; min-width: 0; }
+.download-row button { flex: none; }
+#connection-settings { margin-top: 4px; color: var(--muted); }
+#connection-settings summary { width: fit-content; min-height: 44px; padding: 10px 0; cursor: pointer; }
+#connection-settings :is(input, button) { color: var(--text); }
 .save { display: block; margin-top: 16px; min-height: 48px; }
 
 .file-picker {

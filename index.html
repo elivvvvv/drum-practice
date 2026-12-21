@@ -52,9 +52,27 @@
 
           <div class="registration-media">
             <p class="field-label">③ 반주 <span>(MP3, MP4)</span></p>
-            <label class="file-picker">음악·영상 선택<input id="media" type="file" accept=".mp3,.mp4,audio/mpeg,audio/mp4,video/mp4" aria-describedby="media-filename" required></label>
-            <p id="media-filename"></p>
-            <button class="primary save" type="submit">곡 저장</button>
+            <label class="file-picker">음악·영상 선택<input id="media" type="file" accept=".mp3,.mp4,audio/mpeg,audio/mp4,video/mp4" aria-describedby="media-filename"></label>
+            <p id="media-filename" role="status"></p>
+            <div class="youtube-download">
+              <label for="youtube-link">유튜브 링크에서 받기</label>
+              <div class="download-row">
+                <input id="youtube-link" type="url" aria-describedby="youtube-state" autocomplete="off" autocapitalize="none" spellcheck="false">
+                <button type="button" id="get-youtube">받기</button>
+                <button type="button" id="cancel-youtube" hidden>취소</button>
+              </div>
+              <p id="youtube-state" role="status"></p>
+              <details id="connection-settings">
+                <summary>연결 설정</summary>
+                <label for="connection-code">연결 코드</label>
+                <div class="download-row">
+                  <input id="connection-code" type="password" placeholder="https://호스트/drum#키" aria-describedby="connection-state" autocomplete="off" autocapitalize="none" spellcheck="false">
+                  <button type="button" id="save-connection">저장</button>
+                </div>
+                <p id="connection-state" role="status"></p>
+              </details>
+            </div>
+            <button class="primary save" type="submit" id="save-song">곡 저장</button>
           </div>
         </fieldset>
       </form>

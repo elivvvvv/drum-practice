@@ -4,6 +4,7 @@ import { createPlayer } from './player.js';
 import { editScan } from './scan-ui.js';
 import { mountScore } from './score.js';
 import { activeBar, barsForRange, endOf, nudge, rangeFor } from './timing.js';
+import { downloadBackingTrack, isYouTubeLink, parseConnectionCode } from './youtube.js';
 
 const form = document.querySelector('#registration');
 const fields = document.querySelector('#registration-fields');
@@ -14,6 +15,15 @@ const capturePage = document.querySelector('#capture-page');
 const scanDialog = document.querySelector('#scan-dialog');
 const mediaInput = document.querySelector('#media');
 const mediaFilename = document.querySelector('#media-filename');
+const youtubeLink = document.querySelector('#youtube-link');
+const getYoutube = document.querySelector('#get-youtube');
+const cancelYoutube = document.querySelector('#cancel-youtube');
+const youtubeState = document.querySelector('#youtube-state');
+const connectionSettings = document.querySelector('#connection-settings');
+const connectionCode = document.querySelector('#connection-code');
+const saveConnection = document.querySelector('#save-connection');
+const connectionState = document.querySelector('#connection-state');
+const saveSong = document.querySelector('#save-song');
 const pageList = document.querySelector('#page-list');
 const pagesDialog = document.querySelector('#pages-dialog');
 const managePages = document.querySelector('#manage-pages');
@@ -37,6 +47,10 @@ const library = songList.closest('section');
 const registration = form.closest('section');
 const openRegistration = document.querySelector('#open-registration');
 const closeRegistration = document.querySelector('#close-registration');
+const connectionStorageKey = 'drum-practice.youtube-connection';
+const connectionNeeded = '유튜브에서 받으려면 연결 설정에 연결 코드를 저장해 주세요.';
+let mediaFile;
+let youtubeRequest;
 
 function showStatus(node, message = '', tone = '') {
   const prefix = tone === 'error' ? '오류: ' : tone === 'warning' ? '주의: ' : '';
@@ -44,19 +58,122 @@ function showStatus(node, message = '', tone = '') {
   node.textContent = prefix + message;
 }
 
+function savedConnection() {
+  try {
+    return parseConnectionCode(localStorage.getItem(connectionStorageKey) ?? '');
+  } catch {
+    return null;
+  }
+}
+
+function setMedia(file) {
+  mediaFile = file;
+  mediaFilename.textContent = file?.name ?? '';
+}
+
+function setYoutubeBusy(busy) {
+  getYoutube.disabled = youtubeLink.disabled = connectionCode.disabled = saveConnection.disabled = saveSong.disabled = busy;
+  cancelYoutube.hidden = !busy;
+}
+
+function abortYoutube() {
+  if (!youtubeRequest) return;
+  const request = youtubeRequest;
+  youtubeRequest = null;
+  request.abort();
+  setYoutubeBusy(false);
+}
+
 openRegistration.addEventListener('click', () => {
   library.hidden = true;
   registration.hidden = false;
   showStatus(registrationState);
+  const connection = savedConnection();
+  showStatus(connectionState, connection ? '연결 코드가 저장되어 있습니다.' : '맥에서 받은 연결 코드를 붙여넣어 주세요.');
+  showStatus(youtubeState, connection ? '' : connectionNeeded);
   titleInput.focus();
 });
 
 closeRegistration.addEventListener('click', () => {
   if (fields.disabled) return;
+  abortYoutube();
+  connectionCode.value = '';
+  connectionSettings.open = false;
   registration.hidden = true;
   library.hidden = false;
   openRegistration.focus();
 });
+
+saveConnection.addEventListener('click', () => {
+  const code = connectionCode.value.trim();
+  if (!parseConnectionCode(code)) {
+    showStatus(connectionState, '연결 코드는 https://호스트/drum#키 형식으로 입력해 주세요.', 'error');
+    return;
+  }
+  try {
+    localStorage.setItem(connectionStorageKey, code);
+  } catch {
+    showStatus(connectionState, '이 기기에 연결 코드를 저장할 수 없습니다.', 'error');
+    return;
+  }
+  connectionCode.value = '';
+  showStatus(connectionState, '연결 코드를 저장했습니다.');
+  showStatus(youtubeState);
+});
+
+getYoutube.addEventListener('click', async () => {
+  if (fields.disabled || youtubeRequest) return;
+  const connection = savedConnection();
+  if (!connection) {
+    showStatus(youtubeState, connectionNeeded, 'warning');
+    connectionSettings.open = true;
+    connectionCode.focus();
+    return;
+  }
+  const link = youtubeLink.value.trim();
+  if (!isYouTubeLink(link)) {
+    showStatus(youtubeState, '유튜브 영상의 공유 링크를 입력해 주세요.', 'error');
+    youtubeLink.focus();
+    return;
+  }
+
+  const request = new AbortController();
+  youtubeRequest = request;
+  setYoutubeBusy(true);
+  showStatus(youtubeState, 'MP3를 받는 중입니다.');
+  cancelYoutube.focus();
+  try {
+    const { file, title } = await downloadBackingTrack(connection, link, request.signal);
+    if (youtubeRequest !== request) return;
+    mediaInput.value = '';
+    setMedia(file);
+    if (!titleInput.value.trim() && title) titleInput.value = title;
+    showStatus(youtubeState, 'MP3를 반주로 선택했습니다.');
+  } catch (error) {
+    if (youtubeRequest === request) showStatus(youtubeState, error.message, 'error');
+  } finally {
+    if (youtubeRequest === request) {
+      const restoreFocus = document.activeElement === cancelYoutube;
+      youtubeRequest = null;
+      setYoutubeBusy(false);
+      if (restoreFocus) getYoutube.focus();
+    }
+  }
+});
+
+cancelYoutube.addEventListener('click', () => {
+  abortYoutube();
+  showStatus(youtubeState, 'MP3 받기를 취소했습니다.');
+  getYoutube.focus();
+});
+
+for (const [input, button] of [[youtubeLink, getYoutube], [connectionCode, saveConnection]]) {
+  input.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    button.click();
+  });
+}
 
 openBackup.addEventListener('click', () => backupDialog.showModal());
 closeBackup.addEventListener('click', () => backupDialog.close());
@@ -665,7 +782,11 @@ pageInput.addEventListener('change', () => {
 });
 
 mediaInput.addEventListener('change', () => {
-  mediaFilename.textContent = mediaInput.files[0]?.name ?? '';
+  const file = mediaInput.files[0];
+  if (!file) return;
+  abortYoutube();
+  setMedia(file);
+  showStatus(youtubeState);
   showStatus(registrationState);
 });
 
@@ -775,7 +896,7 @@ restoreFile.addEventListener('change', async () => {
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
-  if (fields.disabled) return;
+  if (fields.disabled || youtubeRequest) return;
   const title = titleInput.value.trim();
   if (!title) {
     showStatus(registrationState, '곡명을 입력해 주세요.', 'error');
@@ -787,7 +908,7 @@ form.addEventListener('submit', async (event) => {
     pageInput.focus();
     return;
   }
-  const file = mediaInput.files[0];
+  const file = mediaFile;
   const mime = file && fileType(file, mediaTypes);
   if (!file?.size || !mime) {
     showStatus(registrationState, '미디어는 비어 있지 않은 MP3 또는 MP4 파일을 선택해 주세요.', 'error');
@@ -808,7 +929,8 @@ form.addEventListener('submit', async (event) => {
     songs.push(song);
     renderSongs(songs);
     form.reset();
-    mediaFilename.textContent = '';
+    setMedia();
+    connectionSettings.open = false;
     pages.length = 0;
     renderPages();
     showStatus(registrationState);
