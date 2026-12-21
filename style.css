@@ -55,8 +55,9 @@ fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .song b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 20px; }
 .song span { flex: none; color: var(--sub); font-weight: 500; }
 .song .todo { color: var(--red); font-weight: 650; }
-.home-foot { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 15px; }
-.home-foot button { flex: none; margin-left: auto; }
+.home-foot { margin-top: auto; display: flex; align-items: center; justify-content: end; flex-wrap: wrap; gap: 8px 16px; font-size: 15px; }
+.home-foot div { flex: 1 1 260px; }
+.home-foot button { flex: none; }
 
 /* 만들기 단계: 세로는 위아래, 가로는 좌우 */
 .step { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 16px; }
@@ -91,9 +92,7 @@ fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .row { display: flex; gap: 8px; }
 .row input { flex: 1; }
 .links { display: grid; justify-items: start; gap: 4px; }
-.links > button, summary { padding: 0; text-decoration: underline; text-underline-offset: 4px; font-weight: 600; }
-summary { width: fit-content; min-height: 48px; padding-block: 11px; cursor: pointer; }
-details { width: 100%; }
+.links > button { padding: 0; text-decoration: underline; text-underline-offset: 4px; font-weight: 600; }
 
 .paper-body { container-type: size; place-items: center; overflow: visible; }
 .paper {

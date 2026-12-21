@@ -3,6 +3,7 @@ import { openRepo } from './db.js';
 import { createPlayer } from './player.js';
 import { editScan } from './scan-ui.js';
 import { boxFrom, fitLines, insertLine, lineAt, overlaps, pointAt } from './score.js';
+import { syncSongs, SyncError } from './sync.js';
 import { barsForRange, buildBars, endSec, fillStarts, linesOf } from './timing.js';
 import { downloadBackingTrack, isYouTubeLink, parseConnectionCode } from './youtube.js';
 
@@ -82,16 +83,25 @@ function renderSongs() {
 }
 
 function removeSong(item) {
+  const { id } = item.song;
   songs.splice(songs.indexOf(item), 1);
+  deleting = id;
   renderSongs();
   const restore = () => {
-    songs.push(item);
+    if (deleting === id) deleting = null;
+    if (!songs.some(({ song }) => song.id === id)) songs.push(item);
     renderSongs();
   };
   toast(`‘${item.song.title}’ 곡을 지웠습니다.`, restore, async () => {
+    if (deleting === id) deleting = null;
+    syncState.removed.push(id);
+    saveSyncState();
     try {
-      await repo.deleteSong(item.song.id);
+      await repo.deleteSong(id);
+      scheduleSync();
     } catch {
+      syncState.removed = syncState.removed.filter((removed) => removed !== id);
+      saveSyncState();
       restore();
       toast('곡을 지우지 못했습니다. 다시 시도해 주세요.');
     }
@@ -108,8 +118,105 @@ function goHome() {
   renderSongs();
   showScreen('home');
   $('#home h1').focus();
+  if (songsStale) void loadSongs();
+  scheduleSync();
   return closed;
 }
+
+/* ---------- 기기끼리 맞추기 ---------- */
+const syncStorageKey = 'drum-practice.sync';
+let syncState = { base: {}, sent: {}, removed: [] };
+let deleting = null; // 되돌릴 수 있는 동안 목록에서만 뺀 곡
+let songsStale = false;
+let syncing = false;
+let syncTimer;
+
+function readSyncState() {
+  try {
+    syncState = { base: {}, sent: {}, removed: [], ...JSON.parse(localStorage.getItem(syncStorageKey)) };
+  } catch { /* 기록이 없으면 처음부터 맞춘다. 곡은 합쳐질 뿐 지워지지 않는다. */ }
+}
+
+function saveSyncState() {
+  try {
+    localStorage.setItem(syncStorageKey, JSON.stringify(syncState));
+  } catch { /* 다음에 열 때 다시 견준다. */ }
+}
+
+// 열어 둔 곡은 다른 기기에서 바뀌어도 닫을 때까지 바꾸지 않는다.
+function hold(id) {
+  let release;
+  const ready = new Promise((resolve, reject) => {
+    navigator.locks.request(`drum-song:${id}`, { mode: 'shared' }, () => {
+      resolve();
+      return new Promise((done) => { release = done; });
+    }).catch(reject);
+  });
+  return { ready, release: () => ready.then(() => release()) };
+}
+
+async function loadSongs() {
+  songsStale = true;
+  const list = await repo.list();
+  const counts = await repo.countBars(list.map(({ id }) => id));
+  if (cur) return;
+  songsStale = false;
+  const next = list.map((song, index) => ({ song, ready: counts[index] > 0 }))
+    .filter(({ song: { id } }) => id !== deleting && !syncState.removed.includes(id));
+  songs = next;
+  renderSongs();
+}
+
+function showSync(message, tone = '') {
+  const node = $('#sync-state');
+  if (node.textContent !== message) showStatus(node, message, tone);
+}
+
+function scheduleSync() {
+  if (!savedConnection()) return showSync('지금은 이 기기에만 저장됩니다. [기기 연결]을 하면 다른 기기에서도 보입니다.');
+  if (!syncing) showSync('곡을 맞추는 중입니다…');
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(syncNow, 1000);
+}
+
+async function syncNow() {
+  const connection = savedConnection();
+  // 연주 중에는 소리가 끊기지 않게 기다린다. 멈춘 뒤 다음 차례에 맞춘다.
+  if (!connection || player?.playing) return;
+  if (syncing) return scheduleSync();
+  syncing = true;
+  try {
+    await navigator.locks.request('drum-sync', { ifAvailable: true }, async (free) => {
+      if (!free) return;
+      readSyncState();
+      let result;
+      for (let round = 0; round < 4 && (!result || result.again); round++) {
+        result = await syncSongs({
+          repo, connection, state: syncState, saveState: saveSyncState,
+          skip: (id) => id === deleting,
+          lock: (id, work) => navigator.locks.request(`drum-song:${id}`, { ifAvailable: true }, (idle) => idle && work()),
+        });
+        if (result.changed) await loadSongs();
+      }
+      if (result.failure) {
+        showSync(result.failure.name === 'QuotaExceededError' ? quotaMessage : '맞추지 못한 곡이 있습니다. 잠시 뒤 다시 시도합니다.', 'error');
+      } else showSync('✓ 연결한 기기에서 모두 같은 곡이 보입니다.', 'good');
+    });
+  } catch (error) {
+    if (error.changed) await loadSongs();
+    showSync(error instanceof SyncError ? error.message : '곡을 맞추지 못했습니다. 잠시 뒤 다시 시도합니다.', 'warning');
+  } finally {
+    syncing = false;
+  }
+}
+
+const connectDialog = $('#connect-dialog');
+function openConnect(message = '') {
+  showStatus($('#connection-state'), message || (savedConnection() ? '이 기기는 연결되어 있습니다.' : ''), message ? 'warning' : '');
+  connectDialog.showModal();
+}
+on('#open-connect', 'click', () => openConnect());
+on('#close-connect', 'click', () => connectDialog.close());
 
 async function readPage({ id, mime, blob }) {
   const image = new Image();
@@ -129,13 +236,15 @@ async function openSong(item, button) {
   opening = button.disabled = true;
   void settleToast();
   showStatus($('#library-state'), '악보를 불러오는 중입니다.');
+  const held = hold(item.song.id);
   try {
+    await held.ready;
     const { song, assets, bars } = await repo.load(item.song.id);
     const byId = new Map(assets.map((asset) => [asset.id, asset]));
     const pages = await Promise.all(song.pageIds.map((id) => readPage(byId.get(id))));
     cur = {
       id: song.id, song, title: song.title, pages, media: byId.get(song.mediaId), bars, loop: song.loop,
-      lines: song.draft?.lines ?? [], saved: true, dirty: false, edit: false, link: '',
+      lines: song.draft?.lines ?? [], saved: true, dirty: false, edit: false, link: '', held,
     };
     showStatus($('#library-state'));
     mountMedia();
@@ -145,6 +254,7 @@ async function openSong(item, button) {
     }
   } catch {
     cur = null;
+    void held.release();
     showStatus($('#library-state'), '곡을 열 수 없습니다. 다시 시도해 주세요.', 'error');
   } finally {
     opening = button.disabled = false;
@@ -218,11 +328,12 @@ function leave() {
   const from = step;
   const closed = goHome();
   if (closed.saved && !closed.dirty) toast('여기까지 저장했습니다. 곡을 누르면 이어집니다.');
-  else if (closed.pages.length) {
+  if ((closed.saved && !closed.dirty) || !closed.pages.length) void closed.held.release();
+  else {
     toast(closed.saved ? '바꾼 내용은 저장하지 않았습니다.' : '저장하지 않은 곡을 닫았습니다.', () => {
       cur = closed;
       showStep(from);
-    });
+    }, () => closed.held.release());
   }
 }
 
@@ -241,8 +352,9 @@ on('#step-next', 'click', () => ({
 
 on('#new-song', 'click', () => {
   void settleToast();
+  const id = crypto.randomUUID();
   cur = {
-    id: crypto.randomUUID(), title: '', pages: [], media: null, bars: [], loop: { ...NO_LOOP },
+    id, held: hold(id), title: '', pages: [], media: null, bars: [], loop: { ...NO_LOOP },
     lines: [], saved: false, dirty: true, edit: false, link: '',
   };
   showStep('pages');
@@ -364,7 +476,6 @@ on('#capture-page', 'change', () => {
 /* ---------- 2 음악 ---------- */
 const connectionStorageKey = 'drum-practice.youtube-connection';
 const youtubeState = $('#youtube-state');
-const connectionState = $('#connection-state');
 let youtubeRequest;
 
 function savedConnection() {
@@ -384,12 +495,11 @@ function renderMusic() {
   $('#title').value = cur.title;
   $('#pick-media').textContent = media ? '다른 음악 파일로 바꾸기' : '내 음악 파일에서 고르기';
   showStatus(youtubeState, media ? '✓ 음악을 가져왔습니다.' : '', media ? 'good' : '');
-  showStatus(connectionState, savedConnection() ? '연결 코드가 저장되어 있습니다.' : '');
   setYoutubeBusy(false);
 }
 
 function setYoutubeBusy(busy) {
-  for (const id of ['#get-youtube', '#youtube-link', '#connection-code', '#save-connection', '#pick-media']) $(id).disabled = busy;
+  for (const id of ['#get-youtube', '#youtube-link', '#pick-media']) $(id).disabled = busy;
   $('#cancel-youtube').hidden = !busy;
   $('#get-youtube').hidden = busy;
   nextButton('곡 저장하고 다음', !busy && Boolean(cur?.media));
@@ -416,8 +526,9 @@ on('#title', 'input', () => {
 });
 on('#save-connection', 'click', () => {
   const input = $('#connection-code');
+  const connectionState = $('#connection-state');
   if (!parseConnectionCode(input.value.trim())) {
-    showStatus(connectionState, '연결 코드는 https://호스트/drum#키 형식으로 입력해 주세요.', 'error');
+    showStatus(connectionState, '연결 코드가 아닙니다. 파일에 적힌 글자를 처음부터 끝까지 붙여 넣어 주세요.', 'error');
     return;
   }
   try {
@@ -427,8 +538,9 @@ on('#save-connection', 'click', () => {
     return;
   }
   input.value = '';
-  showStatus(connectionState, '연결 코드를 저장했습니다.', 'good');
-  showStatus(youtubeState);
+  connectDialog.close();
+  if (step === 'music') showStatus(youtubeState, '연결했습니다. [가져오기]를 눌러 주세요.', 'good');
+  scheduleSync();
 });
 on('#get-youtube', 'click', async () => {
   if (youtubeRequest) return;
@@ -440,9 +552,7 @@ on('#get-youtube', 'click', async () => {
     return;
   }
   if (!connection) {
-    showStatus(youtubeState, '처음 한 번만 아래에 연결 코드를 저장해 주세요.', 'warning');
-    $('#connection-settings').open = true;
-    $('#connection-code').focus();
+    openConnect('유튜브 음악은 맥이 받아 줍니다. 처음 한 번만 연결해 주세요.');
     return;
   }
 
@@ -460,6 +570,7 @@ on('#get-youtube', 'click', async () => {
     youtubeRequest = null;
     setYoutubeBusy(false);
     showStatus(youtubeState, error.message, 'error');
+    if (error.status === 401) openConnect(error.message);
   }
 });
 on('#cancel-youtube', 'click', () => {
@@ -509,6 +620,7 @@ async function saveSong() {
     await repo.saveSong({ song: record, assets, bars: [] });
     Object.assign(song, { song: record, title, saved: true, dirty: false });
     const item = songs.find(({ song: { id } }) => id === song.id);
+    scheduleSync();
     if (item) item.song = record;
     else songs.push({ song: record, ready: false });
     if (cur === song) showStep('lines');
@@ -524,6 +636,7 @@ async function saveDraft() {
   if (cur.edit) return;
   try {
     await repo.savePractice(cur.id, [], cur.loop, draftOf(cur.lines));
+    scheduleSync();
   } catch (error) {
     say(saveFailed(error), 'error');
   }
@@ -798,6 +911,7 @@ async function complete() {
   let saved = false;
   try {
     await repo.savePractice(song.id, bars, loop);
+    scheduleSync();
     Object.assign(song, { bars, loop, edit: true, changed: false });
     songs.find((item) => item.song.id === song.id).ready = true;
     if (cur === song) song.lines = linesOf(bars, video.duration);
@@ -1033,6 +1147,7 @@ async function setLoop(changes) {
   updateTime();
   try {
     await repo.savePractice(song.id, song.bars, song.loop);
+    scheduleSync();
   } catch (error) {
     toast(saveFailed(error));
   }
@@ -1056,7 +1171,7 @@ function finishPicking() {
   player.seek(a);
 }
 
-on('#back-to-songs', 'click', goHome);
+on('#back-to-songs', 'click', () => goHome().held.release());
 on('#play-toggle', 'click', () => {
   if (player.playing) player.pause();
   else {
@@ -1178,8 +1293,8 @@ on('#restore-file', 'change', async () => {
   try {
     bundles = rekey(await unpack(file), () => crypto.randomUUID());
     await repo.addAll(bundles);
-    songs.push(...bundles.map(({ song, bars }) => ({ song, ready: bars.length > 0 })));
-    renderSongs();
+    await loadSongs();
+    scheduleSync();
     showStatus(backupState, `곡 ${bundles.length}개를 내 곡에 추가했습니다.`, 'good');
   } catch (error) {
     const message = !bundles ? '백업 파일이 손상되었거나 지원하지 않는 형식입니다.'
@@ -1201,17 +1316,19 @@ if (globalThis.matchMedia?.('(display-mode: standalone)').matches || globalThis.
     .then(() => navigator.storage?.persist?.())
     .catch(() => false)
     .then((persistent) => {
-      if (!persistent) showStatus($('#storage-state'), '이 기기가 곡을 지울 수도 있습니다. 가끔 백업을 만들어 두세요.', 'warning');
+      if (!persistent && !savedConnection()) showStatus($('#storage-state'), '이 기기가 곡을 지울 수도 있습니다. 가끔 백업을 만들어 두세요.', 'warning');
     });
 }
 
 try {
   repo = await openRepo();
-  const list = await repo.list();
-  const counts = await repo.countBars(list.map(({ id }) => id));
-  songs = list.map((song, index) => ({ song, ready: counts[index] > 0 }));
-  renderSongs();
-  $('#new-song').disabled = $('#open-backup').disabled = false;
+  readSyncState();
+  await loadSongs();
+  $('#new-song').disabled = $('#open-backup').disabled = $('#open-connect').disabled = false;
+  scheduleSync();
+  addEventListener('online', scheduleSync);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleSync(); });
+  setInterval(() => { if (!document.hidden) void syncNow(); }, 30_000);
 } catch (error) {
   showStatus($('#library-state'), error.name === 'QuotaExceededError'
     ? quotaMessage : '이 기기에서 곡 저장소를 열 수 없습니다.', 'error');

@@ -1,0 +1,189 @@
+import { rekey } from './backup.js';
+
+// 모든 기기의 곡을 맥에 있는 서버와 맞춘다. 이 기기의 저장소가 늘 작업용 원본이고,
+// 곡마다 마지막으로 맞춘 내용(base)을 기억해 어느 쪽이 바뀌었는지 가린다.
+const DELETED = '{"deleted":true}';
+
+// 키 순서와 상관없이 같은 내용이면 같은 글자가 되게 한다.
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map((item) => canonical(item ?? null)).join()}]`;
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  return `{${Object.keys(value).filter((key) => value[key] !== undefined).sort()
+    .map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join()}}`;
+}
+
+async function hash(text) {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+// 빠르기와 반복은 content에서 빼서, 그것만 다른 곡을 충돌로 보지 않는다.
+export async function describeSong({ song, assets, bars }) {
+  const files = assets.map(({ id, mime, blob, size = blob.size }) => ({ id, mime, size }));
+  const ordered = bars.toSorted((a, b) => (a.id < b.id ? -1 : 1));
+  const { loop, ...rest } = song;
+  const text = canonical({ song, assets: files, bars: ordered });
+  return { text, rev: await hash(text), content: await hash(canonical({ song: rest, assets: files, bars: ordered })) };
+}
+
+export class SyncError extends Error {}
+
+function connect({ endpoint, key }) {
+  const root = endpoint.replace(/\/mp3$/, '/sync');
+  return async (method, path = '', body, base) => {
+    const response = await fetch(root + path, {
+      method, body, cache: 'no-store', credentials: 'omit', redirect: 'error',
+      headers: { 'X-Key': key, ...base && { 'X-Base': base } },
+    }).catch(() => {
+      throw new SyncError('맥에 연결하지 못했습니다. 연결되면 저절로 맞춥니다.');
+    });
+    if (response.status === 401) throw new SyncError('연결 코드가 맞지 않습니다. [기기 연결]에서 다시 저장해 주세요.');
+    if (response.status === 507) throw new SyncError('맥의 저장 공간이 부족해 맞추지 못했습니다.');
+    if (!response.ok && response.status !== 409) throw new Error(`동기화 실패 ${response.status}`);
+    return response;
+  };
+}
+
+// state: { base: {곡 ID: {rev, content}}, sent: {답을 기다리는 곡}, removed: [지운 곡 ID] }
+// lock(id, work): 그 곡이 열려 있지 않을 때만 work를 실행하고, 실행했는지 알려 준다.
+export async function syncSongs({ repo, connection, state, saveState, lock, skip = () => false }) {
+  const call = connect(connection);
+  const deletedRev = await hash(DELETED);
+  const { songs: remote, files } = await (await call('GET')).json();
+  const local = new Set((await repo.list()).map(({ id }) => id));
+  let changed = false;
+  let again = false;
+  let failure = null;
+
+  const setBase = (id, base) => {
+    if (base) state.base[id] = { rev: base.rev, content: base.content };
+    else delete state.base[id];
+    delete state.sent[id];
+    saveState();
+  };
+
+  async function push(id, bundle, mine) {
+    for (const { id: file, blob } of bundle.assets) {
+      if (files[file] === blob.size) continue;
+      await call('PUT', `/files/${file}`, blob);
+      files[file] = blob.size;
+    }
+    state.sent[id] = { rev: mine.rev, content: mine.content };
+    saveState();
+    const response = await call('PUT', `/songs/${id}`, mine.text, remote[id]);
+    if (response.status === 409) again = true;
+    else setBase(id, mine);
+  }
+
+  async function fetchSong(id) {
+    const { song, assets, bars } = JSON.parse(await (await call('GET', `/songs/${id}`)).text());
+    return { song, assets, bars, info: await describeSong({ song, assets, bars }) };
+  }
+
+  // 파일을 모두 받은 뒤, 그사이 이 기기에서 바뀌지 않았을 때만 한 번에 바꾼다.
+  async function pull(id, theirs, mine, keepCopy) {
+    const have = new Map(mine ? (await repo.load(id)).assets.map((asset) => [asset.id, asset]) : []);
+    const assets = [];
+    for (const { id: file, mime, size } of theirs.assets) {
+      let blob = have.get(file)?.blob;
+      if (!blob) {
+        const data = await (await call('GET', `/files/${file}`)).blob().catch(() => {
+          throw new SyncError('맥과 연결이 끊겼습니다. 연결되면 저절로 맞춥니다.');
+        });
+        blob = data.slice(0, data.size, mime);
+      }
+      if (blob.size !== size) throw new Error('파일이 잘렸습니다.');
+      assets.push({ id: file, mime, blob });
+    }
+    const bundle = { song: theirs.song, assets, bars: theirs.bars };
+    await lock(id, async () => {
+      const now = mine && await repo.load(id).catch(() => null);
+      if (mine && (!now || (await describeSong(now)).rev !== mine.rev)) {
+        again = true;
+        return;
+      }
+      if (state.removed.includes(id) || skip(id)) return;
+      if (keepCopy) {
+        const [copy] = rekey([now], () => crypto.randomUUID());
+        copy.song.title += ' (이 기기에서 고친 것)';
+        await repo.addAll([copy]);
+        again = true;
+      }
+      await repo.saveSong(bundle);
+      setBase(id, theirs.info);
+      changed = true;
+    });
+  }
+
+  async function remove(id) {
+    const base = state.base[id];
+    const known = remote[id];
+    if (known && known !== deletedRev) {
+      // 다른 기기에서 그 뒤에 고친 곡이면 지우지 않고 다시 받는다.
+      const same = !base || base.rev === known || (await fetchSong(id)).info.content === base.content;
+      if (same && (await call('PUT', `/songs/${id}`, DELETED, known)).status === 409) {
+        again = true;
+        return;
+      }
+      if (!same) again = true;
+    }
+    // 저장소에서 지우기 직전에 앱이 꺼졌을 수 있다.
+    if (local.has(id)) {
+      await repo.deleteSong(id);
+      changed = true;
+    }
+    state.removed = state.removed.filter((item) => item !== id);
+    setBase(id, null);
+  }
+
+  async function syncSong(id) {
+    // 저장은 됐는데 답만 못 받았던 곡
+    if (remote[id] && state.sent[id]?.rev === remote[id]) setBase(id, state.sent[id]);
+    if (state.removed.includes(id)) return remove(id);
+    const theirRev = remote[id];
+    if (!local.has(id)) {
+      // 직접 지운 기록이 없으면 이 기기에서 사라진 것이므로 다시 받는다.
+      if (theirRev && theirRev !== deletedRev) return pull(id, await fetchSong(id));
+      if (state.base[id]) setBase(id, null);
+      return;
+    }
+    const base = state.base[id];
+    const bundle = await repo.load(id);
+    const mine = await describeSong(bundle);
+    if (theirRev === mine.rev) {
+      if (base?.rev !== mine.rev) setBase(id, mine);
+      return;
+    }
+    if (theirRev === deletedRev && base?.content === mine.content) {
+      await lock(id, async () => {
+        const now = await repo.load(id).catch(() => null);
+        if (!now || skip(id)) return;
+        if ((await describeSong(now)).content !== mine.content) {
+          again = true;
+          return;
+        }
+        await repo.deleteSong(id);
+        setBase(id, null);
+        changed = true;
+      });
+      return;
+    }
+    if (!theirRev || theirRev === deletedRev || theirRev === base?.rev) return push(id, bundle, mine);
+    const theirs = await fetchSong(id);
+    if (base?.rev === mine.rev) return pull(id, theirs, mine);
+    if (theirs.info.content === mine.content || theirs.info.content === base?.content) return push(id, bundle, mine);
+    return pull(id, theirs, mine, base?.content !== mine.content);
+  }
+
+  for (const id of new Set([...state.removed, ...local, ...Object.keys(remote)])) {
+    if (skip(id)) continue;
+    try {
+      await syncSong(id);
+    } catch (error) {
+      if (error instanceof SyncError) throw Object.assign(error, { changed });
+      // 한 곡이 잘못되어도 나머지는 맞춘다.
+      failure = error;
+    }
+  }
+  return { changed, again, failure };
+}

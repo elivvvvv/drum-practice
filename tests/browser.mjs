@@ -219,11 +219,10 @@ async function newSong() {
   await run(`(() => { window.calls = []; window.realFetch = fetch; window.fetch = (u, o) => String(u).includes('/drum/') ? new Promise((done) => calls.push({ done, ...o })) : realFetch(u, o); })()`);
   await run(`document.querySelector('#youtube-link').value = 'https://youtu.be/example'; document.querySelector('#youtube-link').dispatchEvent(new Event('input'))`);
   await tap('#get-youtube');
-  assert.match(await text('#youtube-state'), /연결 코드/);
+  assert.match(await text('#connection-state'), /연결해 주세요/);
   await check('연결 코드');
   await run(`document.querySelector('#connection-code').value = 'https://server.example/drum#test'`);
   await tap('#save-connection');
-  await run(`document.querySelector('#connection-settings').open = false`);
   await tap('#get-youtube');
   await check('가져오는 중');
   await tap('#cancel-youtube');

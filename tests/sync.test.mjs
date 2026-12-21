@@ -1,0 +1,214 @@
+import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
+import test from 'node:test';
+import { validateBundle } from '../db.js';
+import { syncSongs, SyncError } from '../sync.js';
+
+const sha = (text) => createHash('sha256').update(text).digest('hex');
+const DELETED = '{"deleted":true}';
+
+// server.py와 같은 규칙으로 답하는 가짜 서버
+function makeServer(t) {
+  const server = { songs: new Map(), files: new Map(), down: false, loseReply: false, uploads: 0 };
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  globalThis.fetch = async (url, { method, body, headers }) => {
+    if (server.down) throw new TypeError('offline');
+    if (headers['X-Key'] !== 'key') return new Response('{}', { status: 401 });
+    const [, kind, id] = /\/drum\/sync(?:\/(songs|files)\/(.+))?$/.exec(url);
+    const rev = (name) => (server.songs.has(name) ? sha(server.songs.get(name)) : '');
+    if (!kind) {
+      return Response.json({
+        songs: Object.fromEntries([...server.songs.keys()].map((name) => [name, rev(name)])),
+        files: Object.fromEntries([...server.files].map(([name, blob]) => [name, blob.size])),
+      });
+    }
+    if (method === 'GET') return new Response(server[kind].get(id), { status: server[kind].has(id) ? 200 : 404 });
+    if (kind === 'files') {
+      server.uploads++;
+      if (server.breakUpload) throw new TypeError('cut');
+      server.files.set(id, body);
+      return Response.json({});
+    }
+    const record = JSON.parse(body);
+    if (!record.deleted && !record.assets.every((asset) => server.files.get(asset.id)?.size === asset.size)) return new Response('{}', { status: 422 });
+    if (rev(id) !== sha(body) && rev(id) !== (headers['X-Base'] ?? '')) return Response.json({}, { status: 409 });
+    server.songs.set(id, body);
+    if (server.loseReply) throw new TypeError('lost');
+    return Response.json({});
+  };
+  return server;
+}
+
+function makeDevice() {
+  const songs = new Map();
+  const repo = {
+    list: async () => [...songs.values()].map(({ song }) => song),
+    load: async (id) => {
+      if (!songs.has(id)) throw new Error('없음');
+      return { ...songs.get(id), bars: songs.get(id).bars.toSorted((a, b) => a.start - b.start) };
+    },
+    saveSong: async (bundle) => { validateBundle(bundle); songs.set(bundle.song.id, { ...bundle, bars: bundle.bars.toSorted((a, b) => a.start - b.start) }); },
+    addAll: async (bundles) => { for (const bundle of bundles) await repo.saveSong(bundle); },
+    deleteSong: async (id) => { songs.delete(id); },
+  };
+  const device = {
+    songs, repo, state: { base: {}, sent: {}, removed: [] }, open: new Set(), beforeLock: null,
+    once: () => syncSongs({
+      repo, state: device.state, saveState() {}, connection: { endpoint: 'https://mac/drum/mp3', key: 'key' },
+      lock: async (id, work) => { device.beforeLock?.(); if (!device.open.has(id)) await work(); },
+    }),
+    async sync() {
+      let result;
+      for (let i = 0; i < 4 && (!result || result.again); i++) result = await device.once();
+      assert.equal(result.failure, null);
+    },
+    edit(id, change) {
+      const next = structuredClone({ song: songs.get(id).song, bars: songs.get(id).bars });
+      change(next);
+      songs.set(id, { ...songs.get(id), ...next });
+    },
+    remove(id) { device.state.removed.push(id); songs.delete(id); },
+    titles: () => [...songs.values()].map(({ song }) => song.title).sort(),
+    async add(title) {
+      const [id, page, media] = [randomUUID(), randomUUID(), randomUUID()];
+      await repo.addAll([{
+        song: { id, title, pageIds: [page], mediaId: media, loop: { a: null, b: null, rate: 1, prepSec: 0 } },
+        assets: [{ id: page, mime: 'image/png', blob: new Blob([`${title} page`], { type: 'image/png' }) },
+          { id: media, mime: 'audio/mpeg', blob: new Blob([`${title} sound`], { type: 'audio/mpeg' }) }],
+        bars: [0, 1].map((i) => ({ id: randomUUID(), songId: id, pageId: page, x: i / 2, y: 0, w: 0.5, h: 0.1, start: i * 2 + 0.123456789, end: null, joinsNext: true })),
+      }]);
+      return id;
+    },
+  };
+  return device;
+}
+
+const setRate = (rate) => ({ song }) => { song.loop.rate = rate; };
+const setStart = (start) => ({ bars }) => { bars[0].start = start; };
+
+async function pair(t) {
+  const server = makeServer(t);
+  const [mac, ipad] = [makeDevice(), makeDevice()];
+  const id = await mac.add('곡');
+  await mac.sync();
+  await ipad.sync();
+  return { server, mac, ipad, id };
+}
+
+test('처음 맞추면 양쪽 곡이 합쳐지고 파일까지 같다', async (t) => {
+  const { server, mac, ipad, id } = await pair(t);
+  await ipad.add('아이패드 곡');
+  await ipad.sync();
+  await mac.sync();
+  assert.deepEqual(mac.titles(), ['곡', '아이패드 곡']);
+  assert.deepEqual(ipad.titles(), mac.titles());
+  assert.equal(await ipad.songs.get(id).assets[1].blob.text(), '곡 sound');
+  assert.equal(ipad.songs.get(id).assets[0].blob.type, 'image/png');
+  const { uploads } = server;
+  await mac.sync();
+  await ipad.sync();
+  assert.equal(server.uploads, uploads);
+});
+
+test('고친 것과 지운 것이 전달된다', async (t) => {
+  const { mac, ipad, id } = await pair(t);
+  ipad.edit(id, setStart(0.5));
+  await ipad.sync();
+  await mac.sync();
+  assert.equal(mac.songs.get(id).bars[0].start, 0.5);
+  mac.remove(id);
+  await mac.sync();
+  await ipad.sync();
+  assert.deepEqual([mac.songs.size, ipad.songs.size, mac.state.removed.length], [0, 0, 0]);
+});
+
+test('기기 저장소가 비워져도 지운 것으로 보지 않고 다시 받는다', async (t) => {
+  const { mac, ipad, id } = await pair(t);
+  ipad.songs.clear();
+  await ipad.sync();
+  await mac.sync();
+  assert.ok(ipad.songs.has(id) && mac.songs.has(id));
+  // 서버가 비워지면 기기에 있는 곡을 다시 올린다.
+  const empty = makeServer(t);
+  await mac.sync();
+  assert.ok(empty.songs.has(id) && mac.songs.has(id));
+});
+
+test('한쪽은 빠르기만, 다른 쪽은 마디를 바꾸면 마디를 지키고 사본을 만들지 않는다', async (t) => {
+  for (const loopFirst of [true, false]) {
+    const { mac, ipad, id } = await pair(t);
+    mac.edit(id, setRate(0.7));
+    ipad.edit(id, setStart(0.9));
+    for (const device of loopFirst ? [mac, ipad, mac] : [ipad, mac, ipad]) await device.sync();
+    for (const device of [mac, ipad]) {
+      assert.deepEqual(device.titles(), ['곡']);
+      assert.equal(device.songs.get(id).bars[0].start, 0.9);
+    }
+  }
+});
+
+test('양쪽에서 마디를 다르게 고치면 둘 다 남긴다', async (t) => {
+  const { mac, ipad, id } = await pair(t);
+  mac.edit(id, setStart(0.1));
+  ipad.edit(id, setStart(0.2));
+  for (const device of [mac, ipad, mac]) await device.sync();
+  assert.deepEqual(mac.titles(), ['곡', '곡 (이 기기에서 고친 것)']);
+  assert.deepEqual(ipad.titles(), mac.titles());
+  assert.equal(mac.songs.get(id).bars[0].start, 0.1);
+  const copy = [...mac.songs.values()].find(({ song }) => song.id !== id);
+  assert.equal(copy.bars[0].start, 0.2);
+});
+
+test('지운 곡을 다른 기기에서 고쳤으면 고친 쪽을 살린다', async (t) => {
+  for (const removeFirst of [true, false]) {
+    const { mac, ipad, id } = await pair(t);
+    mac.remove(id);
+    ipad.edit(id, setStart(0.8));
+    for (const device of removeFirst ? [mac, ipad, mac] : [ipad, mac, ipad]) await device.sync();
+    assert.equal(mac.songs.get(id)?.bars[0].start, 0.8);
+    assert.equal(ipad.songs.get(id)?.bars[0].start, 0.8);
+  }
+});
+
+test('응답을 못 받았거나 올리다 끊겨도 다음에 이어서 맞춘다', async (t) => {
+  const { server, mac, ipad, id } = await pair(t);
+  mac.edit(id, setStart(0.3));
+  server.loseReply = true;
+  await assert.rejects(mac.sync(), SyncError);
+  server.loseReply = false;
+  mac.edit(id, setStart(0.4));
+  await mac.sync();
+  await ipad.sync();
+  assert.deepEqual([mac.titles(), ipad.titles()], [['곡'], ['곡']]);
+  assert.equal(ipad.songs.get(id).bars[0].start, 0.4);
+
+  await mac.add('새 곡');
+  server.breakUpload = true;
+  await assert.rejects(mac.sync(), SyncError);
+  server.breakUpload = false;
+  server.down = true;
+  await assert.rejects(mac.sync(), /맥에 연결/);
+  server.down = false;
+  await mac.sync();
+  await ipad.sync();
+  assert.deepEqual(ipad.titles(), ['곡', '새 곡']);
+});
+
+test('열어 둔 곡은 바꾸지 않고, 받는 사이 고친 것도 잃지 않는다', async (t) => {
+  const { mac, ipad, id } = await pair(t);
+  mac.edit(id, setStart(0.6));
+  await mac.sync();
+  ipad.open.add(id);
+  await ipad.sync();
+  assert.equal(ipad.songs.get(id).bars[0].start, 0.123456789);
+  ipad.open.clear();
+  ipad.beforeLock = () => {
+    ipad.beforeLock = null;
+    ipad.edit(id, setStart(0.7));
+  };
+  await ipad.sync();
+  await mac.sync();
+  assert.deepEqual(mac.titles(), ['곡', '곡 (이 기기에서 고친 것)']);
+  assert.deepEqual([...ipad.songs.values()].map(({ bars }) => bars[0].start).sort(), [0.6, 0.7]);
+});

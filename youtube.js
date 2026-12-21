@@ -20,7 +20,7 @@ export function isYouTubeLink(link) {
 const downloadFailed = 'MP3를 받지 못했습니다. 영상 링크를 확인하고 다시 시도해 주세요.';
 const serverErrors = new Map([
   [400, '유튜브 영상의 공유 링크를 확인해 주세요.'],
-  [401, '연결 코드가 맞지 않습니다. 연결 설정에서 코드를 다시 저장해 주세요.'],
+  [401, '연결 코드가 맞지 않습니다. 코드를 다시 붙여 넣어 주세요.'],
   [413, '링크가 너무 깁니다. 유튜브에서 영상의 공유 링크를 복사해 주세요.'],
   [429, '지금은 서버가 바쁩니다. 잠시 후 다시 시도해 주세요.'],
 ]);
@@ -38,7 +38,7 @@ export async function downloadBackingTrack({ endpoint, key }, link, signal) {
     throw new Error('맥에 연결할 수 없습니다. 맥이 켜져 있는지와 인터넷 연결을 확인해 주세요.');
   });
 
-  if (!response.ok) throw new Error(serverErrors.get(response.status) ?? downloadFailed);
+  if (!response.ok) throw Object.assign(new Error(serverErrors.get(response.status) ?? downloadFailed), { status: response.status });
 
   try {
     const title = decodeURIComponent(response.headers.get('X-Title') ?? '').trim();

@@ -22,10 +22,12 @@
       <ul id="song-list" class="songs"></ul>
       <footer class="home-foot">
         <div>
+          <p id="sync-state" role="status"></p>
           <p id="install-hint">Safari의 공유 메뉴에서 ‘홈 화면에 추가’를 누르면 앱처럼 쓸 수 있습니다.</p>
           <p id="offline-state" role="status"></p>
           <p id="storage-state" role="status"></p>
         </div>
+        <button type="button" class="plain" id="open-connect" aria-haspopup="dialog" disabled>기기 연결</button>
         <button type="button" class="plain" id="open-backup" aria-haspopup="dialog" disabled>백업·복원</button>
       </footer>
     </main>
@@ -72,15 +74,6 @@
           <div class="links">
             <button type="button" class="plain" id="pick-media">내 음악 파일에서 고르기</button>
             <input id="media" type="file" accept=".mp3,.mp4,audio/mpeg,audio/mp4,video/mp4" hidden>
-            <details id="connection-settings">
-              <summary>유튜브 연결 코드</summary>
-              <label for="connection-code">맥에서 받은 연결 코드</label>
-              <div class="row">
-                <input id="connection-code" type="password" placeholder="https://호스트/drum#키" aria-describedby="connection-state" autocomplete="off" autocapitalize="none" spellcheck="false">
-                <button type="button" id="save-connection">저장</button>
-              </div>
-              <p id="connection-state" role="status"></p>
-            </details>
           </div>
         </div>
       </section>
@@ -153,6 +146,17 @@
       <button type="button" id="fix-lines">줄 표시 고치기·지우기</button>
       <button type="button" id="fix-sync">시작 다시 맞추기</button>
       <button type="button" class="plain" id="close-fix">닫기</button>
+    </div>
+  </dialog>
+  <dialog class="ask" id="connect-dialog" aria-labelledby="connect-heading">
+    <h2 id="connect-heading">기기 연결</h2>
+    <p>맥과 아이패드에 같은 연결 코드를 한 번씩 넣으면 곡, 악보, 마디가 모두 똑같이 보입니다. 코드는 iCloud Drive의 ‘드럼반주’ 폴더 안 ‘연결코드’ 파일에 있습니다.</p>
+    <div class="stack">
+      <label for="connection-code">연결 코드</label>
+      <input id="connection-code" type="password" placeholder="여기를 눌러 붙여 넣기" aria-describedby="connection-state" autocomplete="off" autocapitalize="none" spellcheck="false">
+      <p id="connection-state" role="status"></p>
+      <button type="button" class="go" id="save-connection">연결하기</button>
+      <button type="button" class="plain" id="close-connect">닫기</button>
     </div>
   </dialog>
   <dialog class="ask" id="backup-dialog" aria-labelledby="backup-heading">
