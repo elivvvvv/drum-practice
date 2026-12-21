@@ -40,6 +40,13 @@
       <h2 id="library-heading">내 곡</h2>
       <p id="library-state">곡 목록을 불러오는 중입니다.</p>
       <ul id="song-list" class="rows" hidden></ul>
+      <fieldset id="backup-fields" aria-label="백업과 복원" disabled>
+        <button type="button" id="prepare-backup">전체 백업 준비</button>
+        <button type="button" id="share-backup" hidden>공유</button>
+        <label for="restore-file">백업 복원</label>
+        <input type="file" id="restore-file">
+      </fieldset>
+      <p id="backup-state" role="status"></p>
     </section>
 
     <section aria-labelledby="registration-heading">

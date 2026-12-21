@@ -1,3 +1,4 @@
+import { pack, rekey, unpack } from './backup.js';
 import { openRepo } from './db.js';
 import { createPlayer } from './player.js';
 import { mountScore } from './score.js';
@@ -11,6 +12,11 @@ const mediaInput = document.querySelector('#media');
 const pageList = document.querySelector('#page-list');
 const songList = document.querySelector('#song-list');
 const libraryState = document.querySelector('#library-state');
+const backupFields = document.querySelector('#backup-fields');
+const prepareBackup = document.querySelector('#prepare-backup');
+const shareBackup = document.querySelector('#share-backup');
+const restoreFile = document.querySelector('#restore-file');
+const backupState = document.querySelector('#backup-state');
 const registrationState = document.querySelector('#registration-state');
 const main = document.querySelector('main');
 const library = songList.closest('section');
@@ -474,10 +480,87 @@ try {
   repo = await openRepo();
   songs = await repo.list();
   renderSongs(songs);
-  fields.disabled = false;
+  fields.disabled = backupFields.disabled = false;
 } catch {
   libraryState.textContent = '이 기기에서 곡 저장소를 열 수 없습니다.';
 }
+
+let backupFile;
+prepareBackup.addEventListener('click', async () => {
+  backupFields.disabled = shareBackup.hidden = true;
+  backupFile = null;
+  backupState.textContent = '전체 백업을 준비하는 중입니다.';
+  try {
+    const bundles = [];
+    for (const { id } of await repo.list()) bundles.push(await repo.load(id));
+    const blob = pack(bundles);
+    backupFile = new File([blob], '드럼-연습-백업.drum', { type: blob.type });
+    shareBackup.hidden = false;
+    backupState.textContent = `곡 ${bundles.length}개의 백업을 준비했습니다.`;
+  } catch {
+    backupState.textContent = '백업을 준비하지 못했습니다. 다시 시도해 주세요.';
+  } finally {
+    backupFields.disabled = false;
+  }
+});
+
+shareBackup.addEventListener('click', async () => {
+  if (!backupFile) return;
+  backupFields.disabled = true;
+  try {
+    const data = { files: [backupFile] };
+    try {
+      if (navigator.share && (!navigator.canShare || navigator.canShare(data))) {
+        await navigator.share(data);
+        backupState.textContent = '백업 파일 공유를 완료했습니다.';
+        return;
+      }
+    } catch (error) {
+      if (error.name === 'AbortError') return;
+    }
+
+    const link = document.createElement('a');
+    const url = URL.createObjectURL(backupFile);
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    link.href = url;
+    link.download = backupFile.name;
+    link.hidden = true;
+    document.body.append(link);
+    try {
+      link.click();
+    } finally {
+      link.remove();
+    }
+    backupState.textContent = '백업 파일 다운로드를 시작했습니다.';
+  } catch {
+    backupState.textContent = '백업 파일을 다운로드하지 못했습니다. 다시 시도해 주세요.';
+  } finally {
+    backupFields.disabled = false;
+  }
+});
+
+restoreFile.addEventListener('change', async () => {
+  const file = restoreFile.files[0];
+  restoreFile.value = '';
+  if (!file) return;
+
+  backupFields.disabled = true;
+  backupState.textContent = '백업 파일을 확인하는 중입니다.';
+  let bundles;
+  try {
+    bundles = rekey(await unpack(file), () => crypto.randomUUID());
+    await repo.addAll(bundles);
+    for (const { song } of bundles) songs.push(song);
+    renderSongs(songs);
+    backupState.textContent = `곡 ${bundles.length}개를 내 곡에 추가했습니다.`;
+  } catch (error) {
+    if (!bundles) backupState.textContent = '백업 파일이 손상되었거나 지원하지 않는 형식입니다.';
+    else if (error.name === 'QuotaExceededError') backupState.textContent = '이 기기의 저장 공간이 부족합니다.';
+    else backupState.textContent = '백업을 복원하지 못했습니다. 다시 시도해 주세요.';
+  } finally {
+    backupFields.disabled = false;
+  }
+});
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
