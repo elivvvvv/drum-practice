@@ -92,6 +92,15 @@ export async function openRepo() {
       return songs.result;
     },
 
+    async countBars(songIds) {
+      const tx = db.transaction('bars');
+      const done = finished(tx);
+      const index = tx.objectStore('bars').index('songId');
+      const counts = songIds.map((id) => index.count(id));
+      await done;
+      return counts.map((count) => count.result);
+    },
+
     async load(songId) {
       const tx = db.transaction(['songs', 'assets', 'bars']);
       const done = finished(tx);

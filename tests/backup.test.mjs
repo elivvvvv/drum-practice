@@ -114,12 +114,14 @@ test('모든 ID와 참조를 새 값으로 바꾸며 입력은 유지한다', ()
 test('복원 화면은 잘린 파일을 저장하지 않고 같은 백업을 매번 새 곡으로 한 번에 추가한다', async (t) => {
   const nodes = new Map();
   const transactions = [];
-  function element() {
+  const stored = bundle();
+  function element(tag) {
     return {
-      files: [], listeners: {},
+      tag, children: [], files: [], listeners: {},
       closest() { return {}; },
       addEventListener(type, listener) { this.listeners[type] = listener; },
-      append() {}, replaceChildren() {},
+      append(...children) { this.children.push(...children); },
+      replaceChildren() { this.children = []; },
     };
   }
   const document = {
@@ -137,7 +139,12 @@ test('복원 화면은 잘린 파일을 저장하지 않고 같은 백업을 매
           const tx = {
             objectStore(name) {
               return {
-                getAll: () => ({ result: [] }),
+                getAll: () => ({ result: [stored.song] }),
+                index(indexName) {
+                  assert.equal(name, 'bars');
+                  assert.equal(indexName, 'songId');
+                  return { count: (id) => ({ result: stored.bars.filter((bar) => bar.songId === id).length }) };
+                },
                 add: (record) => records[name].push(record),
               };
             },
@@ -155,6 +162,11 @@ test('복원 화면은 잘린 파일을 저장하지 않고 같은 백업을 매
   t.after(() => { delete globalThis.document; delete globalThis.indexedDB; });
   await import('../app.js');
   const input = document.querySelector('#restore-file');
+  const list = document.querySelector('#song-list');
+  const [songRow] = list.children;
+  const [songButton] = songRow.children;
+  assert.equal(songButton.tag, 'button');
+  assert.deepEqual(songButton.children.map((child) => child.textContent), ['드럼 연습', '마디 1개']);
   const file = pack([bundle()]);
 
   input.files = [file.slice(0, -1)];
@@ -166,6 +178,8 @@ test('복원 화면은 잘린 파일을 저장하지 않고 같은 백업을 매
     await input.listeners.change();
   }
   assert.equal(transactions.length, 2);
+  assert.deepEqual(list.children.map((row) => row.children[0].children[1].textContent),
+    ['마디 1개', '마디 1개', '마디 1개']);
   const ids = new Set();
   for (const { songs, assets, bars } of transactions) {
     assert.equal(songs.length, 1);

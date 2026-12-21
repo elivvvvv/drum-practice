@@ -4,153 +4,152 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#171E28">
   <title>드럼 연습</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./icons/192.png">
   <link rel="stylesheet" href="./style.css">
-  <style>
-    .practice-transport {
-      position: sticky;
-      bottom: 0;
-      z-index: 1;
-      padding: 8px 0 max(8px, env(safe-area-inset-bottom));
-      border-top: 1px solid var(--line);
-      background: white;
-    }
-    .practice-transport input[type='range'] {
-      flex: 1 1 10rem;
-      border: 0;
-      accent-color: var(--accent);
-    }
-    .practice-transport label { display: inline; margin: 0; }
-    .practice-transport select, .practice-transport summary {
-      min-width: 44px;
-      min-height: 44px;
-      padding: 8px;
-      font: inherit;
-      color: inherit;
-    }
-    .practice-transport summary { cursor: pointer; }
-    #loop-state:empty, #offline-state:empty, #storage-state:empty { margin: 0; }
-  </style>
   <script type="module" src="./app.js"></script>
 </head>
 <body>
   <main>
     <h1>드럼 연습</h1>
 
-    <section aria-labelledby="library-heading">
+    <section class="library" aria-labelledby="library-heading">
       <h2 id="library-heading">내 곡</h2>
-      <p id="library-state">곡 목록을 불러오는 중입니다.</p>
-      <ul id="song-list" class="rows" hidden></ul>
-      <fieldset id="backup-fields" aria-label="백업과 복원" disabled>
-        <button type="button" id="prepare-backup">전체 백업 준비</button>
-        <button type="button" id="share-backup" hidden>공유</button>
-        <label for="restore-file">백업 복원</label>
-        <input type="file" id="restore-file">
-      </fieldset>
-      <p id="backup-state" role="status"></p>
+      <button class="primary" type="button" id="open-registration" disabled>곡 등록</button>
+      <div class="library-songs">
+        <p id="library-state" role="status">곡 목록을 불러오는 중입니다.</p>
+        <ul id="song-list" class="rows" hidden></ul>
+      </div>
+      <details class="backup">
+        <summary>백업·복원</summary>
+        <fieldset id="backup-fields" aria-label="백업과 복원" disabled>
+          <button type="button" id="prepare-backup">전체 백업 준비</button>
+          <button type="button" id="share-backup" hidden>공유</button>
+          <label class="file-picker">백업 복원<input type="file" id="restore-file"></label>
+        </fieldset>
+        <p id="backup-state" role="status"></p>
+      </details>
     </section>
 
-    <section aria-labelledby="registration-heading">
-      <h2 id="registration-heading">곡 등록</h2>
-      <p id="install-hint">Safari에서 공유 메뉴의 ‘홈 화면에 추가’를 선택하세요. 홈 화면에서 드럼 연습을 열고 곡을 등록하세요.</p>
-      <p id="offline-state" role="status"></p>
-      <p id="storage-state" role="status"></p>
-      <form id="registration">
+    <section class="registration" aria-labelledby="registration-heading" hidden>
+      <header class="screen-header">
+        <button type="button" id="close-registration">곡 목록</button>
+        <h2 id="registration-heading">곡 등록</h2>
+      </header>
+      <form id="registration" novalidate>
         <fieldset id="registration-fields" disabled>
-          <label for="title">곡명</label>
-          <input id="title" type="text" required>
+          <div class="registration-score">
+            <label for="title">곡명</label>
+            <input id="title" type="text" required>
 
-          <label for="pages">악보 추가 (PNG, JPG)</label>
-          <input id="pages" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" multiple>
-          <button type="button" id="take-page">악보 찍기</button>
-          <input id="capture-page" type="file" accept="image/*" capture="environment" hidden>
-          <ol id="page-list" class="rows" aria-label="악보 순서" hidden></ol>
+            <p class="field-label">악보 (PNG, JPG)</p>
+            <div class="page-actions">
+              <label class="file-picker">사진 선택<input id="pages" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" multiple></label>
+              <button type="button" id="take-page">촬영</button>
+              <input id="capture-page" type="file" accept="image/*" capture="environment" hidden>
+            </div>
+            <ol id="page-list" class="rows" aria-label="악보 순서" hidden></ol>
+          </div>
 
-          <label for="media">미디어 (MP3, MP4)</label>
-          <input id="media" type="file" accept=".mp3,.mp4,audio/mpeg,audio/mp4,video/mp4" required>
-
-          <button class="save" type="submit">곡 저장</button>
+          <div class="registration-media">
+            <p class="field-label">미디어 (MP3, MP4)</p>
+            <label class="file-picker">미디어 선택<input id="media" type="file" accept=".mp3,.mp4,audio/mpeg,audio/mp4,video/mp4" aria-describedby="media-filename" required></label>
+            <p id="media-filename"></p>
+            <button class="primary save" type="submit">곡 저장</button>
+          </div>
         </fieldset>
       </form>
       <p id="registration-state" role="status"></p>
     </section>
+
+    <aside class="app-notices">
+      <p id="install-hint">Safari의 공유 메뉴에서 ‘홈 화면에 추가’를 선택한 뒤 홈 화면에서 앱을 열어 곡을 등록하세요.</p>
+      <p id="offline-state" role="status"></p>
+      <p id="storage-state" role="status"></p>
+    </aside>
   </main>
   <dialog id="scan-dialog" aria-labelledby="scan-heading">
-    <h2 id="scan-heading">악보 보정</h2>
-    <p id="scan-status" role="status"></p>
-    <div id="scan-original" hidden>
-      <div id="scan-surface"></div>
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-        <polygon id="scan-outline" vector-effect="non-scaling-stroke"></polygon>
-      </svg>
-      <button type="button" class="scan-handle" aria-label="왼쪽 위 모서리"></button>
-      <button type="button" class="scan-handle" aria-label="오른쪽 위 모서리"></button>
-      <button type="button" class="scan-handle" aria-label="오른쪽 아래 모서리"></button>
-      <button type="button" class="scan-handle" aria-label="왼쪽 아래 모서리"></button>
-    </div>
-    <div id="scan-result" role="img" aria-label="원근 보정 미리보기" hidden></div>
-    <div id="scan-options" hidden>
-      <label class="scan-option"><input type="checkbox" id="scan-enhance"> 밝기·대비 정리</label>
-    </div>
-    <div class="page-actions">
-      <button type="button" id="scan-preview" hidden>펴서 자르기</button>
-      <button type="button" id="scan-back" hidden>모서리 다시 맞추기</button>
-      <button type="button" id="scan-use" hidden>사용</button>
-      <button type="button" id="scan-retake-button" hidden>다시 찍기</button>
-      <input type="file" id="scan-retake" accept="image/*" capture="environment" hidden>
+    <header class="screen-header">
       <button type="button" id="scan-cancel" autofocus>취소</button>
+      <h2 id="scan-heading">악보 보정</h2>
+    </header>
+    <div class="scan-body">
+      <div class="scan-image">
+        <div id="scan-original" hidden>
+          <div id="scan-surface"></div>
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            <polygon id="scan-outline" vector-effect="non-scaling-stroke"></polygon>
+          </svg>
+          <button type="button" class="scan-handle" aria-label="왼쪽 위 모서리"></button>
+          <button type="button" class="scan-handle" aria-label="오른쪽 위 모서리"></button>
+          <button type="button" class="scan-handle" aria-label="오른쪽 아래 모서리"></button>
+          <button type="button" class="scan-handle" aria-label="왼쪽 아래 모서리"></button>
+        </div>
+        <div id="scan-result" role="img" aria-label="원근 보정 미리보기" hidden></div>
+      </div>
+      <div class="scan-controls">
+        <p id="scan-status" role="status"></p>
+        <div id="scan-options" hidden>
+          <label class="check-option"><input type="checkbox" id="scan-enhance"> 밝기·대비 정리</label>
+        </div>
+        <div class="page-actions">
+          <button type="button" id="scan-back" hidden>모서리 다시 조정</button>
+          <button type="button" id="scan-retake-button" hidden>다시 찍기</button>
+          <input type="file" id="scan-retake" accept="image/*" capture="environment" hidden>
+        </div>
+        <button class="primary" type="button" id="scan-preview" hidden>보정 미리보기</button>
+        <button class="primary" type="button" id="scan-use" hidden>악보에 추가</button>
+      </div>
     </div>
   </dialog>
   <template id="practice-transport">
-    <footer class="practice-transport" aria-label="재생과 반복">
-      <div class="practice-actions">
-        <input type="range" id="scrub" aria-label="재생 위치" min="0" max="0" step="any" value="0" disabled>
-        <span id="play-time">0.0 / 0.0초</span>
+    <div class="loop-controls" role="group" aria-labelledby="loop-heading">
+      <h3 id="loop-heading">A/B 구간</h3>
+      <p id="loop-points"></p>
+      <div class="loop-buttons">
+        <button type="button" data-point="a" data-action="stamp">현재 시각을 A로</button>
+        <button type="button" data-point="b" data-action="stamp">현재 시각을 B로</button>
+        <button type="button" data-point="a" data-action="bar">선택 마디 시작</button>
+        <button type="button" data-point="b" data-action="bar">선택 마디 끝</button>
       </div>
-      <div class="practice-actions">
-        <button type="button" id="play-toggle" disabled>재생</button>
-        <div>
-          <label for="play-rate">속도</label>
-          <select id="play-rate">
-            <option value="0.5">50%</option>
-            <option value="0.6">60%</option>
-            <option value="0.7">70%</option>
-            <option value="0.8">80%</option>
-            <option value="0.9">90%</option>
-            <option value="1">100%</option>
-          </select>
+      <details class="loop-adjust">
+        <summary>A/B 미세 조정</summary>
+        <div class="loop-buttons" role="group" aria-label="A 미세 조정">
+          <button type="button" data-point="a" data-action="back" aria-label="A를 0.1초 앞당기기">A −0.1초</button>
+          <button type="button" data-point="a" data-action="forward" aria-label="A를 0.1초 늦추기">A +0.1초</button>
         </div>
-        <div>
-          <label for="prep-time">준비</label>
-          <select id="prep-time">
-            <option value="0">0초</option>
-            <option value="1">1초</option>
-            <option value="2">2초</option>
-          </select>
+        <div class="loop-buttons" role="group" aria-label="B 미세 조정">
+          <button type="button" data-point="b" data-action="back" aria-label="B를 0.1초 앞당기기">B −0.1초</button>
+          <button type="button" data-point="b" data-action="forward" aria-label="B를 0.1초 늦추기">B +0.1초</button>
         </div>
+      </details>
+      <button class="danger" type="button" id="clear-loop">A/B 지우기</button>
+      <p id="loop-state" role="status"></p>
+    </div>
+    <footer class="practice-transport" aria-label="재생">
+      <div class="playback-settings">
+        <label for="play-rate">속도</label>
+        <select id="play-rate">
+          <option value="0.5">50%</option>
+          <option value="0.6">60%</option>
+          <option value="0.7">70%</option>
+          <option value="0.8">80%</option>
+          <option value="0.9">90%</option>
+          <option value="1">100%</option>
+        </select>
+        <label for="prep-time">시작·반복 전 쉬기</label>
+        <select id="prep-time">
+          <option value="0">0초</option>
+          <option value="1">1초</option>
+          <option value="2">2초</option>
+        </select>
+      </div>
+      <div class="playback-actions">
+        <button class="primary" type="button" id="play-toggle" disabled>재생</button>
         <output id="loop-count" aria-live="off">반복 0회</output>
       </div>
-      <details>
-        <summary>A/B 구간 <span id="loop-points"></span></summary>
-        <div class="practice-actions" role="group" aria-label="A 시작">
-          <strong>A</strong>
-          <button type="button" data-point="a" data-action="stamp" aria-label="현재 시각을 A로 지정">지금 찍기</button>
-          <button type="button" data-point="a" data-action="bar">선택 마디 시작</button>
-          <button type="button" data-point="a" data-action="back" aria-label="A를 0.1초 앞당기기">−0.1초</button>
-          <button type="button" data-point="a" data-action="forward" aria-label="A를 0.1초 늦추기">+0.1초</button>
-        </div>
-        <div class="practice-actions" role="group" aria-label="B 끝">
-          <strong>B</strong>
-          <button type="button" data-point="b" data-action="stamp" aria-label="현재 시각을 B로 지정">지금 찍기</button>
-          <button type="button" data-point="b" data-action="bar">선택 마디 끝</button>
-          <button type="button" data-point="b" data-action="back" aria-label="B를 0.1초 앞당기기">−0.1초</button>
-          <button type="button" data-point="b" data-action="forward" aria-label="B를 0.1초 늦추기">+0.1초</button>
-        </div>
-        <button type="button" id="clear-loop">A/B 지우기</button>
-      </details>
-      <p id="loop-state" role="status"></p>
     </footer>
   </template>
 </body>

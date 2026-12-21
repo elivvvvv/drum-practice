@@ -13,6 +13,7 @@ const takePage = document.querySelector('#take-page');
 const capturePage = document.querySelector('#capture-page');
 const scanDialog = document.querySelector('#scan-dialog');
 const mediaInput = document.querySelector('#media');
+const mediaFilename = document.querySelector('#media-filename');
 const pageList = document.querySelector('#page-list');
 const songList = document.querySelector('#song-list');
 const libraryState = document.querySelector('#library-state');
@@ -25,12 +26,34 @@ const registrationState = document.querySelector('#registration-state');
 const main = document.querySelector('main');
 const library = songList.closest('section');
 const registration = form.closest('section');
+const openRegistration = document.querySelector('#open-registration');
+const closeRegistration = document.querySelector('#close-registration');
+
+function showStatus(node, message = '', tone = '') {
+  const prefix = tone === 'error' ? '오류: ' : tone === 'warning' ? '주의: ' : '';
+  node.className = tone;
+  node.textContent = prefix + message;
+}
+
+openRegistration.addEventListener('click', () => {
+  library.hidden = true;
+  registration.hidden = false;
+  showStatus(registrationState);
+  titleInput.focus();
+});
+
+closeRegistration.addEventListener('click', () => {
+  if (fields.disabled) return;
+  registration.hidden = true;
+  library.hidden = false;
+  openRegistration.focus();
+});
 
 const serviceWorker = globalThis.navigator?.serviceWorker;
 if (serviceWorker) {
   serviceWorker.register('./sw.js').catch(() => {
-    document.querySelector('#offline-state').textContent =
-      '오프라인 준비를 시작하지 못했습니다. 인터넷에 연결한 뒤 앱을 다시 열어 주세요.';
+    showStatus(document.querySelector('#offline-state'),
+      '오프라인 준비를 시작하지 못했습니다. 인터넷에 연결한 뒤 앱을 다시 열어 주세요.', 'warning');
   });
 }
 
@@ -41,8 +64,8 @@ if (globalThis.matchMedia?.('(display-mode: standalone)').matches || globalThis.
     .catch(() => false)
     .then((persistent) => {
       if (!persistent) {
-        document.querySelector('#storage-state').textContent =
-          '영구 저장을 사용할 수 없습니다. 곡과 연습 기록을 지키려면 전체 백업을 저장해 주세요.';
+        showStatus(document.querySelector('#storage-state'),
+          '영구 저장을 사용할 수 없습니다. 곡과 연습 기록을 지키려면 전체 백업을 저장해 주세요.', 'warning');
       }
     });
 }
@@ -88,6 +111,7 @@ function renderPages() {
       const target = index + offset;
       button.type = 'button';
       button.textContent = label;
+      if (offset === 0) button.className = 'danger';
       button.setAttribute('aria-label', `${label} (${file.name}, ${index + 1}번째 악보)`);
       button.disabled = target < 0 || target >= pages.length;
       button.addEventListener('click', () => {
@@ -115,7 +139,7 @@ function renderPages() {
 async function scanPage(file, index, trigger) {
   if (fields.disabled) return;
   fields.disabled = true;
-  registrationState.textContent = '';
+  showStatus(registrationState);
   try {
     const result = await editScan(file, { root: scanDialog, allowRetake: index === null });
     if (result.action === 'use') {
@@ -123,32 +147,38 @@ async function scanPage(file, index, trigger) {
       else pages[index] = result.file;
       renderPages();
       if (index !== null) trigger = pageList.children[index].querySelector('button:last-child');
-      registrationState.textContent = index === null ? '촬영한 악보를 추가했습니다.' : '보정한 악보로 바꿨습니다.';
+      showStatus(registrationState, index === null ? '촬영한 악보를 추가했습니다.' : '보정한 악보로 바꿨습니다.');
     } else if (result.action === 'error') {
-      registrationState.textContent = result.message;
+      showStatus(registrationState, result.message, 'error');
     }
   } catch {
-    registrationState.textContent = '악보 보정을 열 수 없습니다. 다시 시도해 주세요.';
+    showStatus(registrationState, '악보 보정을 열 수 없습니다. 다시 시도해 주세요.', 'error');
   } finally {
     fields.disabled = false;
     trigger?.focus();
   }
 }
 
+const barCounts = new Map();
+
 function renderSongs(songs) {
   songList.replaceChildren();
   songList.hidden = songs.length === 0;
   libraryState.hidden = songs.length !== 0;
-  libraryState.textContent = '등록한 곡이 없습니다.';
+  showStatus(libraryState, '등록한 곡이 없습니다.');
+  openRegistration.textContent = songs.length ? '곡 등록' : '첫 곡 등록';
   for (const song of songs) {
     const row = document.createElement('li');
-    const title = document.createElement('button');
+    const button = document.createElement('button');
+    const title = document.createElement('span');
     const count = document.createElement('span');
-    title.type = 'button';
+    button.className = 'song-row';
+    button.type = 'button';
     title.textContent = song.title;
-    title.addEventListener('click', () => openSong(song.id, title));
-    count.textContent = `악보 ${song.pageIds.length}장`;
-    row.append(title, count);
+    count.textContent = `마디 ${barCounts.get(song.id) ?? 0}개`;
+    button.addEventListener('click', () => openSong(song.id, button));
+    button.append(title, count);
+    row.append(button);
     songList.append(row);
   }
 }
@@ -159,13 +189,13 @@ async function openSong(songId, button) {
   openingSong = true;
   button.disabled = true;
   libraryState.hidden = false;
-  libraryState.textContent = '악보를 불러오는 중입니다.';
+  showStatus(libraryState, '악보를 불러오는 중입니다.');
   try {
     const bundle = await repo.load(songId);
     showPractice(bundle, button);
     libraryState.hidden = true;
   } catch {
-    libraryState.textContent = '곡을 열 수 없습니다. 다시 시도해 주세요.';
+    showStatus(libraryState, '곡을 열 수 없습니다. 다시 시도해 주세요.', 'error');
   } finally {
     openingSong = false;
     button.disabled = false;
@@ -178,43 +208,56 @@ function showPractice(bundle, songButton) {
   panel.id = 'practice';
   panel.setAttribute('aria-labelledby', 'practice-heading');
   panel.innerHTML = `
-    <div class="practice-actions">
+    <header class="screen-header">
       <button type="button" id="back-to-songs">곡 목록</button>
       <h2 id="practice-heading"></h2>
-    </div>
-    <video playsinline preload="metadata" aria-label="곡 재생"></video>
-    <p id="media-state" role="status"></p>
-    <div class="practice-actions" role="group" aria-label="악보 조작">
-      <button type="button" id="zoom-out" aria-label="악보 축소">−</button>
-      <output id="zoom-level"></output>
-      <button type="button" id="zoom-in" aria-label="악보 확대">+</button>
-      <button type="button" id="draw-bar" aria-pressed="false">마디 영역 그리기</button>
-    </div>
-    <p id="draw-hint" hidden>악보에서 마디의 한 모서리부터 반대쪽 모서리까지 드래그하세요.</p>
-    <fieldset id="bar-editor" hidden>
-      <legend></legend>
-      <div class="practice-actions">
-        <span id="bar-start"></span>
-        <button type="button" id="stamp-start">지금 시작 찍기</button>
-        <button type="button" id="start-back" aria-label="시작 시각 0.1초 줄이기">−0.1초</button>
-        <button type="button" id="start-forward" aria-label="시작 시각 0.1초 늘리기">+0.1초</button>
+    </header>
+    <div class="score-panel">
+      <div class="score-tools" role="group" aria-label="악보 조작">
+        <button type="button" id="draw-bar" aria-pressed="false">마디 추가</button>
+        <button type="button" id="zoom-out" aria-label="악보 축소">−</button>
+        <output id="zoom-level"></output>
+        <button type="button" id="zoom-in" aria-label="악보 확대">+</button>
       </div>
-      <div class="practice-actions">
-        <span id="bar-end"></span>
-        <button type="button" id="stamp-end">끝 찍기</button>
-        <button type="button" id="end-back" aria-label="끝 시각 0.1초 줄이기">−0.1초</button>
-        <button type="button" id="end-forward" aria-label="끝 시각 0.1초 늘리기">+0.1초</button>
-        <button type="button" id="clear-end">끝 지우기</button>
+      <p id="draw-hint" hidden>악보에서 마디의 한 모서리부터 반대쪽 모서리까지 드래그하세요.</p>
+      <div class="score-scroll" tabindex="0" aria-label="악보">
+        <div class="score-browsing"></div>
       </div>
-      <label class="bar-join"><input type="checkbox" id="bar-gap"> 다음 마디와 이어지지 않음</label>
-    </fieldset>
-    <p id="practice-state" role="status"></p>
-    <div class="score-scroll" tabindex="0" aria-label="악보">
-      <div class="score-browsing"></div>
+      <div class="score-scrub">
+        <input type="range" id="scrub" aria-label="재생 위치" min="0" max="0" step="any" value="0" disabled>
+        <span id="play-time">0.0 / 0.0초</span>
+      </div>
+    </div>
+    <div class="practice-controls">
+      <div class="practice-settings">
+        <fieldset id="bar-editor" hidden>
+          <legend></legend>
+          <div class="practice-actions">
+            <span id="bar-start"></span>
+            <button type="button" id="stamp-start">마디 시작 찍기</button>
+            <button type="button" id="start-back" aria-label="시작 시각 0.1초 줄이기">−0.1초</button>
+            <button type="button" id="start-forward" aria-label="시작 시각 0.1초 늘리기">+0.1초</button>
+          </div>
+          <div class="practice-actions">
+            <span id="bar-end"></span>
+            <button type="button" id="stamp-end">끝 찍기</button>
+            <button type="button" id="end-back" aria-label="끝 시각 0.1초 줄이기">−0.1초</button>
+            <button type="button" id="end-forward" aria-label="끝 시각 0.1초 늘리기">+0.1초</button>
+            <button class="danger" type="button" id="clear-end">끝 지우기</button>
+          </div>
+          <label class="check-option"><input type="checkbox" id="bar-gap"> 다음 마디와 이어지지 않음</label>
+        </fieldset>
+        <p id="practice-state" role="status"></p>
+        <video playsinline preload="metadata" aria-label="곡 재생"></video>
+        <p id="media-state" role="status"></p>
+      </div>
     </div>`;
-  panel.append(document.querySelector('#practice-transport').content.cloneNode(true));
 
   const get = (selector) => panel.querySelector(selector);
+  const transport = document.querySelector('#practice-transport').content.cloneNode(true);
+  const settings = get('.practice-settings');
+  settings.append(transport.querySelector('.loop-controls'));
+  get('.practice-controls').append(transport);
   const close = get('#back-to-songs');
   const video = get('video');
   const scoreRoot = get('.score-browsing');
@@ -258,8 +301,9 @@ function showPractice(bundle, songButton) {
       if (drawing || saving) return;
       selected = bars.find((bar) => bar.id === id);
       seek(selected.start);
-      status.textContent = '';
+      showStatus(status);
       showEditor();
+      settings.scrollTop = 0;
     },
     onBox(pageId, box) {
       if (!drawing || saving) return;
@@ -268,9 +312,10 @@ function showPractice(bundle, songButton) {
         start: null, end: null, joinsNext: true,
       };
       setDrawing(false);
-      status.textContent = '곡을 재생하거나 탐색한 뒤 마디 시작을 찍으세요.';
+      showStatus(status, '곡을 재생하거나 탐색한 뒤 마디 시작을 찍으세요.');
       showEditor();
-      if (!stampStart.disabled) stampStart.focus();
+      settings.scrollTop = 0;
+      if (!stampStart.disabled) stampStart.focus({ preventScroll: true });
     },
   });
 
@@ -279,7 +324,7 @@ function showPractice(bundle, songButton) {
     onCount: (value) => { count.textContent = `반복 ${value}회`; },
     onError(message) {
       setPlaying(false);
-      mediaState.textContent = message;
+      showStatus(mediaState, message, 'error');
       showEditor();
       updateTime(video.currentTime);
     },
@@ -289,7 +334,7 @@ function showPractice(bundle, songButton) {
     drawing = value;
     scoreRoot.classList.toggle('score-browsing', !value);
     drawButton.setAttribute('aria-pressed', String(value));
-    drawButton.textContent = value ? '영역 그리기 취소' : '마디 영역 그리기';
+    drawButton.textContent = value ? '그리기 취소' : '마디 추가';
     drawHint.hidden = !value;
   }
 
@@ -363,7 +408,9 @@ function showPractice(bundle, songButton) {
       }
     }
     const invalid = ready && a !== null && b !== null && !hasLoop();
-    loopState.textContent = loopError || (invalid ? 'A는 B보다 앞에, B는 곡 길이 안에 지정해 주세요.' : '');
+    if (loopError) showStatus(loopState, loopError, 'error');
+    else if (invalid) showStatus(loopState, 'A는 B보다 앞에, B는 곡 길이 안에 지정해 주세요.', 'warning');
+    else showStatus(loopState);
   }
 
   function setPlaying(value) {
@@ -412,11 +459,11 @@ function showPractice(bundle, songButton) {
     const previous = bars[slot - 1];
     const next = bars[slot + 1];
     if ((previous && bar.start <= previous.start) || (next && bar.start >= next.start)) {
-      status.textContent = '마디 시작 시각은 앞뒤 마디와 겹치지 않도록 순서대로 찍어 주세요.';
+      showStatus(status, '마디 시작 시각은 앞뒤 마디와 겹치지 않도록 순서대로 찍어 주세요.', 'warning');
       return;
     }
     if (bar.start >= video.duration || (bar.end != null && bar.end <= bar.start)) {
-      status.textContent = '마디 시작은 곡 끝보다 앞서야 하고, 마디 끝은 시작보다 뒤여야 합니다.';
+      showStatus(status, '마디 시작은 곡 끝보다 앞서야 하고, 마디 끝은 시작보다 뒤여야 합니다.', 'warning');
       return;
     }
 
@@ -424,16 +471,16 @@ function showPractice(bundle, songButton) {
     updated[slot] = bar;
     saving = true;
     showEditor();
-    status.textContent = '마디를 저장하는 중입니다.';
+    showStatus(status, '마디를 저장하는 중입니다.');
     try {
       await repo.savePractice(song.id, updated, song.loop);
       bars[slot] = selected = bar;
       if (index < 0) score.renderBars();
       updateTime(video.currentTime);
-      status.textContent = '마디를 저장했습니다.';
+      showStatus(status, '마디를 저장했습니다.');
     } catch (error) {
-      status.textContent = error.name === 'QuotaExceededError'
-        ? quotaMessage : '마디를 저장하지 못했습니다. 다시 시도해 주세요.';
+      showStatus(status, error.name === 'QuotaExceededError'
+        ? quotaMessage : '마디를 저장하지 못했습니다. 다시 시도해 주세요.', 'error');
     } finally {
       saving = false;
       showEditor();
@@ -450,7 +497,9 @@ function showPractice(bundle, songButton) {
     document.removeEventListener('visibilitychange', visibilityChanged);
     score.destroy();
     panel.remove();
-    library.hidden = registration.hidden = false;
+    library.hidden = false;
+    barCounts.set(song.id, bars.length);
+    songButton.lastElementChild.textContent = `마디 ${bars.length}개`;
     songButton.focus();
   });
   zoomIn.addEventListener('click', () => setZoom(zoom + 25));
@@ -467,7 +516,7 @@ function showPractice(bundle, songButton) {
   playButton.addEventListener('click', () => {
     setPlaying(!playing);
     if (playing) {
-      mediaState.textContent = '';
+      showStatus(mediaState);
       void player.play();
     } else player.pause();
   });
@@ -509,7 +558,10 @@ function showPractice(bundle, songButton) {
   if (![...rate.options].some((option) => Number(option.value) === song.loop.rate)) {
     rate.add(new Option(`${song.loop.rate * 100}%`, song.loop.rate));
   }
-  video.classList.toggle('audio-media', media.mime.startsWith('audio/'));
+  if (media.mime.startsWith('audio/')) {
+    video.classList.add('audio-media');
+    video.setAttribute('aria-hidden', 'true');
+  }
   player.load(media.blob.slice(0, media.blob.size, media.mime));
   player.setLoop(song.loop);
   showEditor();
@@ -524,12 +576,17 @@ pageInput.addEventListener('change', () => {
   const files = [...pageInput.files];
   pageInput.value = '';
   if (files.some((file) => !file.size || !fileType(file, imageTypes))) {
-    registrationState.textContent = '악보는 비어 있지 않은 PNG 또는 JPG 파일을 선택해 주세요.';
+    showStatus(registrationState, '악보는 비어 있지 않은 PNG 또는 JPG 파일을 선택해 주세요.', 'error');
     return;
   }
   pages.push(...files);
   renderPages();
-  registrationState.textContent = '';
+  showStatus(registrationState);
+});
+
+mediaInput.addEventListener('change', () => {
+  mediaFilename.textContent = mediaInput.files[0]?.name ?? '';
+  showStatus(registrationState);
 });
 
 takePage.addEventListener('click', () => capturePage.click());
@@ -544,27 +601,31 @@ let songs;
 try {
   repo = await openRepo();
   songs = await repo.list();
+  if (songs.length) {
+    const counts = await repo.countBars(songs.map(({ id }) => id));
+    songs.forEach(({ id }, index) => barCounts.set(id, counts[index]));
+  }
   renderSongs(songs);
-  fields.disabled = backupFields.disabled = false;
+  fields.disabled = backupFields.disabled = openRegistration.disabled = false;
 } catch (error) {
-  libraryState.textContent = error.name === 'QuotaExceededError'
-    ? quotaMessage : '이 기기에서 곡 저장소를 열 수 없습니다.';
+  showStatus(libraryState, error.name === 'QuotaExceededError'
+    ? quotaMessage : '이 기기에서 곡 저장소를 열 수 없습니다.', 'error');
 }
 
 let backupFile;
 prepareBackup.addEventListener('click', async () => {
   backupFields.disabled = shareBackup.hidden = true;
   backupFile = null;
-  backupState.textContent = '전체 백업을 준비하는 중입니다.';
+  showStatus(backupState, '전체 백업을 준비하는 중입니다.');
   try {
     const bundles = [];
     for (const { id } of await repo.list()) bundles.push(await repo.load(id));
     const blob = pack(bundles);
     backupFile = new File([blob], '드럼-연습-백업.drum', { type: blob.type });
     shareBackup.hidden = false;
-    backupState.textContent = `곡 ${bundles.length}개의 백업을 준비했습니다.`;
+    showStatus(backupState, `곡 ${bundles.length}개의 백업을 준비했습니다.`);
   } catch {
-    backupState.textContent = '백업을 준비하지 못했습니다. 다시 시도해 주세요.';
+    showStatus(backupState, '백업을 준비하지 못했습니다. 다시 시도해 주세요.', 'error');
   } finally {
     backupFields.disabled = false;
   }
@@ -578,7 +639,7 @@ shareBackup.addEventListener('click', async () => {
     try {
       if (navigator.share && (!navigator.canShare || navigator.canShare(data))) {
         await navigator.share(data);
-        backupState.textContent = '백업 파일 공유를 완료했습니다.';
+        showStatus(backupState, '백업 파일 공유를 완료했습니다.');
         return;
       }
     } catch (error) {
@@ -597,9 +658,9 @@ shareBackup.addEventListener('click', async () => {
     } finally {
       link.remove();
     }
-    backupState.textContent = '백업 파일 다운로드를 시작했습니다.';
+    showStatus(backupState, '백업 파일 다운로드를 시작했습니다.');
   } catch {
-    backupState.textContent = '백업 파일을 다운로드하지 못했습니다. 다시 시도해 주세요.';
+    showStatus(backupState, '백업 파일을 다운로드하지 못했습니다. 다시 시도해 주세요.', 'error');
   } finally {
     backupFields.disabled = false;
   }
@@ -611,18 +672,21 @@ restoreFile.addEventListener('change', async () => {
   if (!file) return;
 
   backupFields.disabled = true;
-  backupState.textContent = '백업 파일을 확인하는 중입니다.';
+  showStatus(backupState, '백업 파일을 확인하는 중입니다.');
   let bundles;
   try {
     bundles = rekey(await unpack(file), () => crypto.randomUUID());
     await repo.addAll(bundles);
-    for (const { song } of bundles) songs.push(song);
+    for (const { song, bars } of bundles) {
+      songs.push(song);
+      barCounts.set(song.id, bars.length);
+    }
     renderSongs(songs);
-    backupState.textContent = `곡 ${bundles.length}개를 내 곡에 추가했습니다.`;
+    showStatus(backupState, `곡 ${bundles.length}개를 내 곡에 추가했습니다.`);
   } catch (error) {
-    if (!bundles) backupState.textContent = '백업 파일이 손상되었거나 지원하지 않는 형식입니다.';
-    else if (error.name === 'QuotaExceededError') backupState.textContent = quotaMessage;
-    else backupState.textContent = '백업을 복원하지 못했습니다. 다시 시도해 주세요.';
+    const message = !bundles ? '백업 파일이 손상되었거나 지원하지 않는 형식입니다.'
+      : error.name === 'QuotaExceededError' ? quotaMessage : '백업을 복원하지 못했습니다. 다시 시도해 주세요.';
+    showStatus(backupState, message, 'error');
   } finally {
     backupFields.disabled = false;
   }
@@ -633,25 +697,25 @@ form.addEventListener('submit', async (event) => {
   if (fields.disabled) return;
   const title = titleInput.value.trim();
   if (!title) {
-    registrationState.textContent = '곡명을 입력해 주세요.';
+    showStatus(registrationState, '곡명을 입력해 주세요.', 'error');
     titleInput.focus();
     return;
   }
   if (pages.length === 0) {
-    registrationState.textContent = '악보를 한 장 이상 선택해 주세요.';
+    showStatus(registrationState, '악보를 한 장 이상 선택해 주세요.', 'error');
     pageInput.focus();
     return;
   }
   const file = mediaInput.files[0];
   const mime = file && fileType(file, mediaTypes);
   if (!file?.size || !mime) {
-    registrationState.textContent = '미디어는 비어 있지 않은 MP3 또는 MP4 파일을 선택해 주세요.';
+    showStatus(registrationState, '미디어는 비어 있지 않은 MP3 또는 MP4 파일을 선택해 주세요.', 'error');
     mediaInput.focus();
     return;
   }
 
-  fields.disabled = true;
-  registrationState.textContent = '곡을 저장하는 중입니다.';
+  fields.disabled = closeRegistration.disabled = true;
+  showStatus(registrationState, '곡을 저장하는 중입니다.');
   try {
     const pageAssets = pages.map((page) => makeAsset(page, fileType(page, imageTypes)));
     const media = makeAsset(file, mime);
@@ -663,14 +727,20 @@ form.addEventListener('submit', async (event) => {
     songs.push(song);
     renderSongs(songs);
     form.reset();
+    mediaFilename.textContent = '';
     pages.length = 0;
     renderPages();
-    registrationState.textContent = '곡을 저장했습니다.';
+    showStatus(registrationState);
+    registration.hidden = true;
+    library.hidden = false;
+    libraryState.hidden = false;
+    showStatus(libraryState, '곡을 저장했습니다.');
+    songList.lastElementChild.firstElementChild.focus();
   } catch (error) {
-    registrationState.textContent = error.name === 'QuotaExceededError'
+    showStatus(registrationState, error.name === 'QuotaExceededError'
       ? quotaMessage
-      : '곡을 저장할 수 없습니다. 다시 시도해 주세요.';
+      : '곡을 저장할 수 없습니다. 다시 시도해 주세요.', 'error');
   } finally {
-    fields.disabled = false;
+    fields.disabled = closeRegistration.disabled = false;
   }
 });

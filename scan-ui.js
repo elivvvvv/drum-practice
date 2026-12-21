@@ -88,6 +88,7 @@ export function editScan(file, { root, allowRetake }) {
   const preview = get('preview');
   const result = get('result');
   const use = get('use');
+  use.textContent = allowRetake ? '악보에 추가' : '보정 적용';
   const back = get('back');
   const options = get('options');
   const enhance = get('enhance');
@@ -149,6 +150,7 @@ export function editScan(file, { root, allowRetake }) {
     controls();
     enhance.checked = false;
     retakeButton.disabled = true;
+    status.className = '';
     status.textContent = '사진을 불러오는 중입니다.';
     pending = (async () => {
       try {
@@ -160,8 +162,9 @@ export function editScan(file, { root, allowRetake }) {
         surface.append(canvas);
         placeHandles();
         controls();
+        status.className = detection.automatic ? '' : 'warning';
         status.textContent = detection.automatic ? '추정한 모서리를 확인하고 손잡이로 맞추세요.'
-          : '종이 모서리를 찾지 못했습니다. 손잡이를 끌어 맞추세요.';
+          : '주의: 종이 모서리를 찾지 못했습니다. 손잡이를 끌어 맞추세요.';
       } catch {
         finish({ action: 'error', message: '사진을 열거나 처리할 수 없습니다. PNG 또는 JPG 사진을 선택해 주세요.' });
       } finally {
@@ -187,13 +190,15 @@ export function editScan(file, { root, allowRetake }) {
       const { data } = canvas.getContext('2d').getImageData(0, 0, width, height);
       warped = warpPerspective(data, width, height, quad);
       if (!warped) {
-        status.textContent = '모서리가 교차하거나 너무 가깝습니다. 손잡이를 다시 맞추세요.';
+        status.className = 'warning';
+        status.textContent = '주의: 모서리가 교차하거나 너무 가깝습니다. 손잡이를 다시 맞추세요.';
         return;
       }
       output = canvasAt(warped.width, warped.height);
       showResult();
       result.append(output);
       controls();
+      status.className = '';
       status.textContent = '';
       enhance.focus();
     } catch {
@@ -206,6 +211,7 @@ export function editScan(file, { root, allowRetake }) {
     output = warped = null;
     result.replaceChildren();
     controls();
+    status.className = '';
     status.textContent = '손잡이를 끌어 모서리를 맞추세요.';
     handles[0].focus();
   });
