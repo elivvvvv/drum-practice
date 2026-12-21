@@ -89,3 +89,12 @@ test('한 단계에 0.1초씩 보정하고 곡의 시작과 끝에서 제한한�
   assert.equal(nudge(0.05, -1, 20), 0);
   assert.equal(nudge(19.95, 1, 20), 20);
 });
+
+test('템포로 이어지는 마디 시작을 계산하고 곡 끝에서 멈춘다', async () => {
+  const { tempoStarts, splitBox } = await import('../timing.js');
+  assert.deepEqual(tempoStarts(1, 120, 4, 3, 100), [3, 5, 7]);
+  assert.deepEqual(tempoStarts(1, 120, 4, 3, 5.5), [3, 5]);
+  assert.deepEqual(tempoStarts(1, 120, 4, 3, 2), []);
+  assert.deepEqual(splitBox({ x: 0.1, y: 0.2, w: 0.8, h: 0.1 }, 4).map(({ x }) => Number(x.toFixed(2))), [0.1, 0.3, 0.5, 0.7]);
+  assert.equal(splitBox({ x: 0.1, y: 0.2, w: 0.8, h: 0.1 }, 2)[1].w, 0.4);
+});

@@ -3,7 +3,7 @@ import { openRepo } from './db.js';
 import { createPlayer } from './player.js';
 import { editScan } from './scan-ui.js';
 import { mountScore } from './score.js';
-import { activeBar, barsForRange, endOf, nudge, rangeFor } from './timing.js';
+import { activeBar, barsForRange, endOf, nudge, rangeFor, splitBox, tempoStarts } from './timing.js';
 import { downloadBackingTrack, isYouTubeLink, parseConnectionCode } from './youtube.js';
 
 const form = document.querySelector('#registration');
@@ -394,6 +394,41 @@ function showPractice(bundle, songButton) {
   const playTime = get('#play-time');
   const rate = get('#play-rate');
   const prep = get('#prep-time');
+  const tempoGroup = get('#tempo-group');
+  const tempoBpm = get('#tempo-bpm');
+  const tempoBeats = get('#tempo-beats');
+  const tempoRow = get('#tempo-row');
+  const tempoState = get('#tempo-state');
+  const tempoKey = `drum-practice.tempo.${song.id}`;
+  try {
+    const saved = JSON.parse(localStorage.getItem(tempoKey) ?? 'null');
+    if (saved) {
+      tempoBpm.value = saved.bpm ?? '';
+      tempoBeats.value = saved.beats ?? '4';
+      tempoRow.value = saved.row ?? '1';
+    }
+  } catch { /* 저장된 템포가 없거나 읽을 수 없으면 비워 둡니다. */ }
+  function readTempo() {
+    const bpm = Number(tempoBpm.value);
+    return Number.isFinite(bpm) && bpm >= 30 && bpm <= 300
+      ? { bpm, beats: Number(tempoBeats.value) || 4, row: Number(tempoRow.value) || 1 } : null;
+  }
+  function showTempo() {
+    const tempo = readTempo();
+    tempoState.textContent = tempo
+      ? `한 마디 ${(60 / tempo.bpm * tempo.beats).toFixed(2)}초. 마디를 하나 이상 찍은 뒤 [마디 추가]로 악보를 끌어 감싸면 시간이 자동으로 정해집니다.`
+      : 'BPM을 입력하면 다음 마디부터 시간이 자동으로 정해집니다. 비워 두면 직접 찍습니다.';
+  }
+  for (const field of [tempoBpm, tempoBeats, tempoRow]) {
+    field.addEventListener('input', () => {
+      try {
+        localStorage.setItem(tempoKey, JSON.stringify({ bpm: tempoBpm.value, beats: tempoBeats.value, row: tempoRow.value }));
+      } catch { /* 저장 공간이 없어도 이번 화면에서는 쓸 수 있습니다. */ }
+      showTempo();
+      showEditor();
+    });
+  }
+  showTempo();
   const loopPoints = get('#loop-points');
   const loopState = get('#loop-state');
   const loopSelect = get('#loop-select');
@@ -434,6 +469,12 @@ function showPractice(bundle, songButton) {
     },
     onBox(pageId, box) {
       if (!drawing || saving) return;
+      const tempo = readTempo();
+      if (tempo && bars.length) {
+        setDrawing(false);
+        addByTempo(pageId, box, tempo);
+        return;
+      }
       selected = {
         id: crypto.randomUUID(), songId: song.id, pageId, ...box,
         start: null, end: null, joinsNext: true,
@@ -469,6 +510,7 @@ function showPractice(bundle, songButton) {
     practiceMode.setAttribute('aria-pressed', String(!editing));
     editMode.setAttribute('aria-pressed', String(editing));
     practiceActions.hidden = loopState.hidden = editing;
+    tempoGroup.hidden = !editing;
     editActions.hidden = status.hidden = !editing;
     loopSelection = null;
     loopWarning = '';
@@ -556,7 +598,7 @@ function showPractice(bundle, songButton) {
         message = '② 음악을 그 마디가 시작하는 곳에 두고 [여기서 시작]을 누르세요. (곡 처음이면 [처음부터 시작])';
       } else if (current) {
         step = 'draw';
-        message = `③ 다음 마디도 같은 방법으로 표시하세요. (${bars.indexOf(current) + 1}번 마디 시작 ${current.start.toFixed(3)}초)`;
+        message = `③ 다음 마디도 같은 방법으로 표시하세요. (${bars.indexOf(current) + 1}번 마디 시작 ${current.start.toFixed(3)}초)${readTempo() ? ' 템포가 있어서 [마디 추가] 후 끌어 감싸기만 하면 됩니다.' : ' 더보기에서 템포(BPM)를 입력하면 시간이 자동으로 정해집니다.'}`;
       } else {
         step = 'draw';
         message = '① [마디 추가]를 누르고 악보에서 한 마디를 손가락으로 끌어 감싸세요.';
@@ -708,6 +750,37 @@ function showPractice(bundle, songButton) {
       }
     }
     showEditor();
+  }
+
+  async function addByTempo(pageId, box, tempo) {
+    const parts = splitBox(box, tempo.row);
+    const starts = tempoStarts(bars.at(-1).start, tempo.bpm, tempo.beats, parts.length, video.duration);
+    if (!starts.length) {
+      showBarStatus('곡 끝을 넘어서 마디를 더 추가할 수 없습니다.', 'warning');
+      return;
+    }
+    const added = starts.map((start, i) => ({
+      id: crypto.randomUUID(), songId: song.id, pageId, ...parts[i], start, end: null, joinsNext: true,
+    }));
+    saving = true;
+    showEditor();
+    showBarStatus('마디를 저장하는 중입니다.');
+    try {
+      await repo.savePractice(song.id, [...bars, ...added], song.loop);
+      bars.push(...added);
+      selected = added.at(-1);
+      score.renderBars();
+      updateTime(video.currentTime);
+      showBarStatus(added.length < parts.length
+        ? `곡 끝까지 ${added.length}개만 추가했습니다. (템포 ${tempo.bpm})`
+        : `${added.length}개 마디를 템포 ${tempo.bpm}으로 추가했습니다. 어긋나면 [마디 수정]에서 0.1초씩 조정하세요.`);
+    } catch (error) {
+      showBarStatus(error.name === 'QuotaExceededError'
+        ? quotaMessage : '마디를 저장하지 못했습니다. 다시 시도해 주세요.', 'error');
+    } finally {
+      saving = false;
+      showEditor();
+    }
   }
 
   async function saveBar(changes) {

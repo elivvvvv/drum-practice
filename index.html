@@ -231,6 +231,16 @@
           </div>
           <p id="more-state" role="status"></p>
         </div>
+        <fieldset class="sheet-group tempo-group" id="tempo-group" hidden>
+          <legend>자동 시간 (마디 편집)</legend>
+          <label for="tempo-bpm">템포(BPM)</label>
+          <input id="tempo-bpm" type="number" inputmode="numeric" min="30" max="300" placeholder="예: 120">
+          <label for="tempo-beats">한 마디 박 수</label>
+          <select id="tempo-beats"><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option><option>7</option></select>
+          <label for="tempo-row">한 줄의 마디 수</label>
+          <select id="tempo-row"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select>
+          <p id="tempo-state" role="status"></p>
+        </fieldset>
         <div class="page-actions zoom-actions">
           <label for="prep-time">반복 사이 쉬기</label>
           <select id="prep-time">

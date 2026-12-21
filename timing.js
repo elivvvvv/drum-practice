@@ -66,3 +66,18 @@ export function barsForRange(bars, a, b, duration) {
 export function nudge(sec, steps, duration) {
   return Math.min(duration, Math.max(0, sec + steps / 10));
 }
+
+export function tempoStarts(lastStart, bpm, beats, count, duration) {
+  const barSec = (60 / bpm) * beats;
+  const starts = [];
+  for (let i = 1; i <= count; i++) {
+    const start = Math.round((lastStart + barSec * i) * 1000) / 1000;
+    if (!(start < duration)) break;
+    starts.push(start);
+  }
+  return starts;
+}
+
+export function splitBox({ x, y, w, h }, count) {
+  return Array.from({ length: count }, (_, i) => ({ x: x + (w * i) / count, y, w: w / count, h }));
+}
