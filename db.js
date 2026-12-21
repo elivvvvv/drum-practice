@@ -1,3 +1,5 @@
+import { KINDS } from './repeats.js';
+
 function isId(value) {
   return typeof value === 'string' && value.length > 0;
 }
@@ -19,6 +21,18 @@ function validateDraft(song, draft) {
     Number.isInteger(line.count) && line.count >= 1 && line.count <= 16 &&
     (line.start === null || isTime(line.start)));
   if (!valid) throw new Error('줄 표시가 올바르지 않습니다.');
+}
+
+// 반복 기호가 있는 곡에만 있다. 악보에 적힌 줄과 기호이고, 마디는 연주 순서대로 따로 저장한다.
+function validateScore(song, score) {
+  if (score == null) return;
+  const valid = Array.isArray(score.lines) && score.lines.every((line) => line &&
+    song.pageIds.includes(line.pageId) && isBox(line) && Number.isInteger(line.count) && line.count >= 1 &&
+    (line.cells === undefined || (Array.isArray(line.cells) && line.cells.length === line.count && line.cells.every((cell) => cell && isBox(cell)))) &&
+    (line.marks === undefined || (Array.isArray(line.marks) && line.marks.every((mark) => mark && KINDS.includes(mark.kind) &&
+      Number.isInteger(mark.bar) && mark.bar >= 0 && mark.bar < line.count &&
+      (mark.times === undefined || (Number.isInteger(mark.times) && mark.times >= 2 && mark.times <= 8))))));
+  if (!valid) throw new Error('반복 기호가 올바르지 않습니다.');
 }
 
 function validatePractice(song, bars, loop) {
@@ -75,6 +89,7 @@ export function validateBundle(bundle) {
   if (byId.size !== pages.size + 1) throw new Error('곡에 연결되지 않은 파일이 있습니다.');
   validatePractice(song, bars, song.loop);
   validateDraft(song, song.draft);
+  validateScore(song, song.score);
 }
 
 function finished(transaction) {
@@ -205,15 +220,18 @@ export async function openRepo() {
       });
     },
 
-    async savePractice(songId, bars, loop, draft = null) {
-      const practice = structuredClone({ bars, loop, draft });
+    // score를 주지 않으면 그대로 두고, null이면 지운다.
+    async savePractice(songId, bars, loop, draft = null, score = undefined) {
+      const practice = structuredClone({ bars, loop, draft, score });
       await replaceSong(songId, (stores, old) => {
         if (!old) throw new Error('곡을 찾을 수 없습니다.');
         validatePractice(old, practice.bars, practice.loop);
         validateDraft(old, practice.draft);
         for (const bar of practice.bars) stores.bars.add(bar);
-        const { draft: _, ...song } = old;
-        stores.songs.put({ ...song, loop: practice.loop, ...practice.draft && { draft: practice.draft } });
+        const { draft: _, score: before, ...song } = old;
+        const next = practice.score === undefined ? before : practice.score;
+        validateScore(old, next);
+        stores.songs.put({ ...song, loop: practice.loop, ...practice.draft && { draft: practice.draft }, ...next && { score: next } });
       });
     },
   };

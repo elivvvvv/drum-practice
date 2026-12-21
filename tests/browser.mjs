@@ -103,16 +103,16 @@ async function check(name) {
     const root = dialog ?? document.body;
     const seen = (e) => e.checkVisibility({ visibilityProperty: true });
     const label = (e) => e.id || e.ariaLabel || e.textContent;
-    const controls = [...root.querySelectorAll('button, input, summary')].filter((e) => seen(e) && !e.matches('.hit-bar, [type=checkbox]'));
+    const controls = [...root.querySelectorAll('button, input, summary')].filter((e) => seen(e) && !e.matches('.hit-bar, .cell, [type=checkbox]'));
     for (const e of controls) {
       const r = e.getBoundingClientRect();
       if (r.width < 44 || r.height < 43.9) out.push('작음 ' + label(e) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height));
-      if (!e.closest('.songs, .thumbs, .body') || e.closest('.paper-body, .sync')) if (r.right > innerWidth + 1 || r.bottom > innerHeight + 1 || r.left < -1 || r.top < -1) out.push('화면 밖 ' + label(e));
+      if (!e.closest('.songs, .thumbs, .body, .mark-list') || e.closest('.paper-body, .sync')) if (r.right > innerWidth + 1 || r.bottom > innerHeight + 1 || r.left < -1 || r.top < -1) out.push('화면 밖 ' + label(e));
       if (e.tagName === 'BUTTON' && e.scrollWidth > e.clientWidth + 1 && !e.matches('.song')) out.push('글자 넘침 ' + label(e));
     }
     for (const [i, a] of controls.entries()) for (const b of controls.slice(i + 1)) {
       const p = a.getBoundingClientRect(), q = b.getBoundingClientRect();
-      if (!a.closest('#toast, .thumbs') && !b.closest('#toast, .thumbs') && p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1) out.push('겹침 ' + label(a) + ' / ' + label(b));
+      if (!a.closest('#toast, .thumbs, .mark-list') && !b.closest('#toast, .thumbs, .mark-list') && p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1) out.push('겹침 ' + label(a) + ' / ' + label(b));
     }
     for (const e of root.querySelectorAll('button, p, h1, h2, b, span, output, label, small, i')) {
       if (!seen(e) || e.closest('.later, button:disabled, fieldset:disabled') || ![...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
@@ -476,6 +476,131 @@ async function libraryAndBackup() {
   assert.deepEqual(left, [0, 0, 0]);
 }
 
+// 도돌이표·괄호·달세뇨·코다를 넣으면 그 순서대로 맞추고 넘긴다.
+async function repeatSigns() {
+  await run(`(async () => {
+    const repo = await (await import('./db.js')).openRepo();
+    const page = { id: crypto.randomUUID(), mime: 'image/png', blob: await makePage(3) };
+    const media = { id: crypto.randomUUID(), mime: 'audio/mpeg', blob: makeSound(40) };
+    const lines = [0, 1, 2].map((i) => ({ pageId: page.id, x: .05, y: .2 + i * .25, w: .9, h: .1, count: 4, start: null }));
+    await repo.addAll([{ song: { id: crypto.randomUUID(), title: '기호 곡', pageIds: [page.id], mediaId: media.id, loop: { a: null, b: null, rate: 1, prepSec: 0 }, draft: { lines } }, assets: [page, media], bars: [] }]);
+  })()`);
+  await open();
+  await openSong('기호 곡');
+  const mark = async (cell, ...kinds) => {
+    await tap(`[data-cell="${cell}"]`);
+    for (const kind of kinds) {
+      await run(`document.querySelector('[data-kind="${kind}"]').scrollIntoView({ block: 'center' })`);
+      await tap(`[data-kind="${kind}"]`);
+    }
+  };
+  const close = () => tap('#close-mark');
+  await tap('#open-marks');
+  await check('기호 넣기 전');
+  await mark('0-0', 'segno', 'start');
+  await check('기호 고르기');
+  await close();
+  assert.match(await text('#step-state'), /D\.S\./);
+  assert.equal(await run(`document.querySelector('#step-next').disabled`), true);
+  await mark('0-3', 'end1', 'repeat');
+  await tap('#times-more');
+  assert.equal(await text('#times'), '모두 3번 연주');
+  await tap('#times-less');
+  await close();
+  await mark('1-0', 'end2'); await close();
+  await mark('1-1', 'tocoda'); await close();
+  await mark('1-3', 'dc', 'ds'); await close();
+  await mark('2-0', 'coda'); await close();
+  assert.equal(await text('#step-state'), '');
+  assert.equal(await text('#step-help'), '연주 순서: 1줄 → 1줄(1–3마디) → 2줄 → 1줄(1–3마디) → 2줄(1–2마디) → 3줄');
+  await check('기호 넣은 뒤');
+  await tap('#mark-again');
+  assert.match(await text('#step-help'), /2줄 → 1줄 → 1줄\(1–3마디\) → 2줄\(1–2마디\)/);
+  await tap('#mark-again');
+  await tap('#step-next');
+  await check('기호가 있는 줄 표시');
+  assert.equal(await text('#open-marks'), '반복 기호 고치기');
+  await tap('#step-next');
+  await until(`!document.querySelector('#sync-play').disabled`);
+  await tap('#sync-play');
+  await at(2);
+  await tap('#pad');
+  assert.match(await text('#sync-target'), /도돌이표로 돌아가서 1번째 줄/);
+  await check('돌아가는 줄 맞추기');
+  await at(6);
+  await tap('#pad');
+  // 치던 곡을 다시 열어도 순서와 맞춘 곳이 남는다.
+  await tap('#step-exit');
+  await open();
+  await openSong('기호 곡');
+  assert.match(await text('#step-help'), /6줄 중 2줄/);
+  await until(`!document.querySelector('#sync-play').disabled`);
+  await tap('#sync-play');
+  await at(9);
+  await tap('#pad');
+  await tap('#sync-fill');
+  await until(`!document.querySelector('#sync-done').hidden`);
+  const saved = await stored('기호 곡');
+  assert.equal(saved.bars.length, 20);
+  assert.equal(saved.song.score.lines.length, 3);
+  const x = (i) => Math.round(saved.bars[i].x * 1000);
+  assert.deepEqual([x(4), x(11), x(14), x(16)], [x(0), x(0), x(7), x(0)]);
+  await tap('#step-next');
+  await until(`!document.querySelector('#play-toggle').disabled`);
+  await check('기호 곡 첫 두 줄');
+  assert.match(await text('.via'), /도돌이표/);
+  assert.match(await text('.cap'), /2번째 줄/);
+  await at(saved.bars[11].start + 0.1);
+  await until(`document.querySelector('#sheet [data-line]').dataset.line === '2'`);
+  await check('기호 곡 달세뇨');
+  assert.match(await run(`document.querySelectorAll('.via')[0].textContent`), /세뇨로/);
+  await tap('#loop-toggle');
+  await tap('[data-bar="10"]');
+  await tap('[data-bar="11"]');
+  assert.match(await text('#tip'), /8번에서 1번 마디까지/);
+  await tap('#loop-toggle');
+  await tap('#loop-toggle');
+  assert.deepEqual((await stored('기호 곡')).song.score, saved.song.score);
+
+  // 기호를 고치다 나오면 그대로, 뺐다 다시 넣으면 맞춘 시작도 그대로다.
+  await tap('#open-fix');
+  await tap('#fix-marks');
+  await mark('1-3', 'ds');
+  await close();
+  await tap('#step-back');
+  assert.deepEqual((await stored('기호 곡')).bars, saved.bars);
+  await tap('#open-fix');
+  await tap('#fix-marks');
+  await mark('1-3', 'ds', 'ds');
+  await close();
+  await tap('#step-next');
+  await until(`!document.querySelector('#practice').hidden`);
+  assert.deepEqual((await stored('기호 곡')).bars.map(({ start }) => start), saved.bars.map(({ start }) => start));
+
+  // 기호를 모두 빼면 순서가 달라진 곳부터만 다시 맞춘다.
+  await tap('#open-fix');
+  await tap('#fix-marks');
+  await mark('0-0', 'segno', 'start'); await close();
+  await mark('0-3', 'end1', 'repeat'); await close();
+  await mark('1-0', 'end2'); await close();
+  await mark('1-1', 'tocoda'); await close();
+  await mark('1-3', 'ds'); await close();
+  await mark('2-0', 'coda'); await close();
+  assert.equal(await text('#step-help'), '연주 순서: 1–3줄');
+  await tap('#step-next');
+  assert.match(await text('#step-help'), /3줄 중 1줄/);
+  await until(`!document.querySelector('#sync-play').disabled`);
+  await tap('#sync-play');
+  for (const sec of [6, 10]) { await at(sec); await tap('#pad'); }
+  await until(`!document.querySelector('#sync-done').hidden`);
+  const plain = await stored('기호 곡');
+  assert.equal(plain.song.score, undefined);
+  assert.equal(plain.bars.length, 12);
+  await tap('#step-next');
+  await tap('#back-to-songs');
+  assert.equal((await stored('<b>시험</b> 곡')).song.score, undefined);
+}
+
 // 영상 곡이면 영상이 보이고, 치다가 음악이 끝나면 남은 줄을 채운다.
 async function videoSong() {
   await run(`(async () => {
@@ -549,7 +674,7 @@ try {
   await send('Page.enable');
   await resize(width, height);
   await open();
-  for (const part of [newSong, practice, oldSongs, videoSong, libraryAndBackup]) {
+  for (const part of [newSong, practice, oldSongs, repeatSigns, videoSong, libraryAndBackup]) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }

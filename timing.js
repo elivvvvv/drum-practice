@@ -49,9 +49,15 @@ export function splitBox({ x, y, w, h }, count) {
 }
 
 // 연주 순서대로 이어진 마디를 줄로 묶는다. 저장된 마디는 바꾸지 않는다.
-export function linesOf(bars, duration) {
+// 반복 기호로 펼친 곡은 줄마다 마디가 몇 개인지(counts) 이미 안다.
+export function linesOf(bars, duration, counts) {
   const rows = [];
-  for (const [index, bar] of bars.entries()) {
+  let taken = 0;
+  for (const count of counts ?? []) {
+    rows.push(bars.slice(taken, taken + count).map((bar, i) => ({ bar, index: taken + i })));
+    taken += count;
+  }
+  for (const [index, bar] of counts ? [] : bars.entries()) {
     const row = rows.at(-1);
     const last = row?.at(-1).bar;
     const joins = last && last.pageId === bar.pageId && bar.x > last.x &&
@@ -101,15 +107,15 @@ export function buildBars(lines, duration, songId, newId) {
     const last = line.bars?.at(-1);
     if (last && (next === null || next > last.start)) {
       const kept = { ...last };
-      if (next === null) kept.end ??= line.end;
+      if (next === null) kept.end ??= line.end ?? null;
       else if (kept.end === null && line.end < next - 1e-6) kept.end = line.end;
       else if (kept.end > next) Object.assign(kept, { end: null, joinsNext: true });
       return [...line.bars.slice(0, -1), kept];
     }
     const end = Math.min(duration, next ?? Infinity, line.end ?? next ?? line.start + length * line.count);
     const gap = next !== null && end < next;
-    return splitBox(line, line.count).map((box, i) => ({
-      id: newId(), songId, pageId: line.pageId, ...box,
+    return (line.cells ?? splitBox(line, line.count)).map(({ x, y, w, h }, i) => ({
+      id: newId(), songId, pageId: line.pageId, x, y, w, h,
       start: line.start + ((end - line.start) * i) / line.count,
       end: (next === null || gap) && i === line.count - 1 ? end : null, joinsNext: true,
     }));

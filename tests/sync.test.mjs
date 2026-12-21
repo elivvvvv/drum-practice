@@ -160,6 +160,20 @@ test('양쪽에서 마디를 다르게 고치면 둘 다 남긴다', async (t) =
   assert.equal(copy.bars[0].start, 0.2);
 });
 
+test('반복 기호가 있는 곡도 전달되고 사본의 악보를 가리킨다', async (t) => {
+  const { mac, ipad, id } = await pair(t);
+  const addScore = (kind) => ({ song }) => {
+    song.score = { lines: [{ pageId: song.pageIds[0], x: 0, y: 0, w: 1, h: 0.1, count: 2, marks: [{ bar: 1, kind }] }] };
+  };
+  mac.edit(id, addScore('repeat'));
+  ipad.edit(id, addScore('dc'));
+  for (const device of [mac, ipad, mac]) await device.sync();
+  assert.equal(ipad.songs.get(id).song.score.lines[0].marks[0].kind, 'repeat');
+  const copy = [...mac.songs.values()].find(({ song }) => song.id !== id).song;
+  assert.equal(copy.score.lines[0].marks[0].kind, 'dc');
+  assert.equal(copy.score.lines[0].pageId, copy.pageIds[0]);
+});
+
 test('지운 곡을 다른 기기에서 고쳤으면 고친 쪽을 살린다', async (t) => {
   for (const removeFirst of [true, false]) {
     const { mac, ipad, id } = await pair(t);

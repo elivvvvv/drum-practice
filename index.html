@@ -103,11 +103,13 @@
           <output id="page-number"></output>
           <button type="button" id="page-next" aria-label="다음 쪽">›</button>
         </div>
-        <div class="count" data-step="lines" role="group" aria-label="한 줄에 들어 있는 마디 수">
+        <div class="count" data-step="lines" role="group" aria-label="한 줄에 들어 있는 마디 수" id="bar-count">
           <button type="button" id="count-less" aria-label="마디 수 줄이기">−</button>
           <output id="count"></output>
           <button type="button" id="count-more" aria-label="마디 수 늘리기">+</button>
         </div>
+        <button type="button" data-step="lines" id="open-marks">반복 기호 넣기</button>
+        <button type="button" data-step="lines" id="mark-again"></button>
         <button type="button" data-step="sync" id="sync-undo">방금 친 것 취소</button>
         <button type="button" data-step="sync" id="sync-fill">남은 줄 자동으로 채우기</button>
         <button type="button" data-step="sync" id="sync-redo">다시 맞추기</button>
@@ -144,8 +146,24 @@
     <h2 id="fix-heading">무엇을 고칠까요?</h2>
     <div class="stack">
       <button type="button" id="fix-lines">줄 표시 고치기·지우기</button>
+      <button type="button" id="fix-marks">반복 기호 넣기·고치기</button>
       <button type="button" id="fix-sync">시작 다시 맞추기</button>
       <button type="button" class="plain" id="close-fix">닫기</button>
+    </div>
+  </dialog>
+  <dialog class="ask" id="mark-dialog" aria-labelledby="mark-heading">
+    <h2 id="mark-heading"></h2>
+    <h3 id="front-heading">마디 앞쪽에 있는 기호</h3>
+    <div class="mark-list" id="marks-front" role="group" aria-labelledby="front-heading"></div>
+    <h3 id="back-heading">마디 끝에 있는 기호</h3>
+    <div class="mark-list" id="marks-back" role="group" aria-labelledby="back-heading"></div>
+    <div class="mark-foot">
+    <div class="count" id="mark-times" role="group" aria-label="반복 횟수">
+      <button type="button" id="times-less" aria-label="반복 줄이기">−</button>
+      <output id="times"></output>
+      <button type="button" id="times-more" aria-label="반복 늘리기">+</button>
+    </div>
+    <button type="button" class="go" id="close-mark">확인</button>
     </div>
   </dialog>
   <dialog class="ask" id="connect-dialog" aria-labelledby="connect-heading">

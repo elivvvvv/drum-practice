@@ -90,15 +90,15 @@ export function rekey(bundles, newId) {
   return bundles.map(({ song, assets, bars }) => {
     const songId = newId();
     const assetIds = new Map(assets.map(({ id }) => [id, newId()]));
+    const moved = (part) => ({ ...part, lines: part.lines.map((line) => ({ ...line, pageId: assetIds.get(line.pageId) })) });
     return {
       song: {
         ...song,
         id: songId,
         pageIds: song.pageIds.map((id) => assetIds.get(id)),
         mediaId: assetIds.get(song.mediaId),
-        ...song.draft && {
-          draft: { ...song.draft, lines: song.draft.lines.map((line) => ({ ...line, pageId: assetIds.get(line.pageId) })) },
-        },
+        ...song.draft && { draft: moved(song.draft) },
+        ...song.score && { score: moved(song.score) },
       },
       assets: assets.map((asset) => ({ ...asset, id: assetIds.get(asset.id) })),
       bars: bars.map((bar) => ({ ...bar, id: newId(), songId, pageId: assetIds.get(bar.pageId) })),
