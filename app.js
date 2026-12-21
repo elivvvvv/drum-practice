@@ -603,7 +603,9 @@ function showPractice(bundle, songButton) {
     const duration = durationKnown() ? video.duration : 0;
     scrub.value = sec;
     playTime.textContent = `${sec.toFixed(1)} / ${duration.toFixed(1)}초`;
-    score.highlight(duration ? activeBar(bars, sec, duration) : null);
+    const current = duration ? activeBar(bars, sec, duration) : null;
+    score.highlight(current);
+    if (!editing) score.follow(current);
   }
 
   function hasLoop() {

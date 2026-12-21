@@ -27,6 +27,7 @@ export function mountScore(root, { bundle, onBarTap, onBox }) {
   draft.className = 'score-mark score-draft';
   let active = null;
   let selected = null;
+  let followed = null;
 
   for (const [index, pageId] of song.pageIds.entries()) {
     const { blob, mime } = assets.find(({ id }) => id === pageId);
@@ -135,6 +136,22 @@ export function mountScore(root, { bundle, onBarTap, onBox }) {
         place(draft, bar);
         layers.get(bar.pageId).append(draft);
       } else draft.remove();
+    },
+    follow(id) {
+      const bar = bars.find((item) => item.id === id);
+      if (!bar) { followed = null; return; }
+      const row = bars.filter((item) => item.pageId === bar.pageId
+        && Math.abs(item.y + item.h / 2 - bar.y - bar.h / 2) < Math.max(item.h, bar.h) * 0.6);
+      const top = row.reduce((a, b) => (b.y < a.y ? b : a), bar);
+      const key = `${bar.pageId}:${top.id}`;
+      if (key === followed) return;
+      followed = key;
+      let box = root.parentElement;
+      while (box && !(box.scrollHeight > box.clientHeight + 2 && getComputedStyle(box).overflowY !== 'visible')) box = box.parentElement;
+      const rect = marks.get(top.id)?.getBoundingClientRect?.();
+      if (!box || !rect) return;
+      const behavior = matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+      box.scrollTo?.({ top: box.scrollTop + rect.top - box.getBoundingClientRect().top - 8, behavior });
     },
     highlight(id) {
       if (id === active) return;
