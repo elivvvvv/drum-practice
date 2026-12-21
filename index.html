@@ -155,16 +155,22 @@
           <button type="button" id="edit-mode" aria-pressed="false">마디 편집</button>
         </div>
       </header>
+      <div class="step-guide" id="step-guide">
+        <p id="step-text" role="status"></p>
+        <div class="step-actions" id="step-actions">
+          <button class="primary" type="button" id="go-to-edit" aria-describedby="step-text" hidden>마디 편집으로</button>
+        </div>
+      </div>
       <div class="score-scroll" tabindex="0" aria-label="악보">
-        <div class="score-browsing"></div>
+        <div class="score-pages score-browsing"></div>
       </div>
       <div class="practice-controls">
         <video playsinline preload="metadata" aria-label="곡 영상"></video>
         <footer class="practice-transport" aria-label="재생 및 마디 조작">
-          <p id="draw-hint" hidden role="status"></p>
           <div class="score-scrub">
             <input type="range" id="scrub" aria-label="재생 위치" min="0" max="0" step="any" value="0" disabled>
             <span id="play-time">0.0 / 0.0초</span>
+            <output id="loop-count" aria-live="off" hidden>반복 0회</output>
           </div>
           <div class="transport-actions">
             <button class="primary" type="button" id="play-toggle" disabled>재생</button>
@@ -180,30 +186,33 @@
               </select>
               <button type="button" id="loop-select" aria-pressed="false">구간 반복</button>
               <button type="button" id="clear-loop" hidden>반복 해제</button>
-              <button type="button" id="practice-more" aria-haspopup="dialog">더보기</button>
             </div>
             <div class="mode-actions" id="edit-actions" hidden>
               <button type="button" id="draw-bar" aria-pressed="false">마디 그리기</button>
               <fieldset id="bar-editor" aria-label="선택 마디 조작" hidden>
                 <button type="button" id="stamp-start">시작 찍기</button>
+                <button type="button" id="stamp-zero">곡 처음(0초)에 시작</button>
                 <button type="button" id="stamp-end" hidden>끝 찍기</button>
                 <button type="button" id="bar-details" aria-haspopup="dialog" hidden>세부 조정</button>
               </fieldset>
             </div>
+            <button type="button" id="practice-more" aria-haspopup="dialog">더보기</button>
           </div>
-          <div class="loop-feedback" id="loop-feedback">
-            <p id="loop-state" role="status"></p>
-            <output id="loop-count" aria-live="off">반복 0회</output>
-          </div>
+          <p id="loop-state" role="status"></p>
           <p id="practice-state" role="status" hidden></p>
           <p id="media-state" role="status"></p>
         </footer>
       </div>
       <dialog class="sheet" id="more-dialog" aria-labelledby="more-heading">
         <header class="screen-header">
-          <h2 id="more-heading">연습 더보기</h2>
+          <h2 id="more-heading">더보기</h2>
           <button type="button" id="close-more" autofocus>닫기</button>
         </header>
+        <div class="page-actions" role="group" aria-label="악보 보기 방식">
+          <button type="button" id="fit-width" aria-pressed="true">폭에 맞춤</button>
+          <button type="button" id="fit-page" aria-pressed="false">한 쪽 전체 보기</button>
+        </div>
+        <p id="score-view-state" role="status"></p>
         <div class="page-actions zoom-actions" role="group" aria-label="악보 크기">
           <button type="button" id="zoom-out" data-zoom="-25">악보 축소</button>
           <button type="button" id="zoom-in" data-zoom="25">악보 확대</button>

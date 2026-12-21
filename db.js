@@ -173,5 +173,17 @@ export async function openRepo() {
         throw failure ?? error;
       }
     },
+
+    async saveScoreView(songId, scoreView) {
+      const tx = db.transaction('songs', 'readwrite');
+      const done = finished(tx);
+      const songs = tx.objectStore('songs');
+      const song = songs.get(songId);
+      song.onsuccess = () => {
+        if (song.result) songs.put({ ...song.result, scoreView });
+        else tx.abort();
+      };
+      await done;
+    },
   };
 }

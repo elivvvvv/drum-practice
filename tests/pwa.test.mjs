@@ -84,8 +84,8 @@ test('하위 경로에서 시작 URL, 아이콘, 앱의 모든 자산을 찾고 
 test('캐시가 갱신되면 이 설치 경로의 이전 버전만 삭제한다', async () => {
   const { handlers, caches } = await worker();
   const [current] = caches.keys();
-  assert.equal(current, 'drum-practice:/drum/:v6');
-  const previous = 'drum-practice:/drum/:v5';
+  assert.equal(current, 'drum-practice:/drum/:v7');
+  const previous = 'drum-practice:/drum/:v6';
   caches.set(previous, {});
   const otherScope = 'drum-practice:/other/:v1';
   caches.set(otherScope, {});

@@ -317,8 +317,7 @@ function renderSongs(songs) {
   songList.replaceChildren();
   songList.hidden = songs.length === 0;
   libraryState.hidden = songs.length !== 0;
-  showStatus(libraryState, '등록한 곡이 없습니다.');
-  openRegistration.textContent = songs.length ? '곡 등록' : '첫 곡 등록';
+  showStatus(libraryState, '등록한 곡이 없습니다. ① 곡 등록 · ② 마디 편집에서 시작 찍기 · ③ 구간 반복으로 연습');
   for (const song of songs) {
     const row = document.createElement('li');
     const button = document.createElement('button');
@@ -360,11 +359,14 @@ function showPractice(bundle, songButton) {
   const get = (selector) => panel.querySelector(selector);
   const video = get('video');
   const close = get('#back-to-songs');
-  const scoreRoot = get('.score-browsing');
+  const scoreRoot = get('.score-pages');
   const practiceMode = get('#practice-mode');
   const editMode = get('#edit-mode');
   const drawButton = get('#draw-bar');
-  const drawHint = get('#draw-hint');
+  const stepGuide = get('#step-guide');
+  const stepText = get('#step-text');
+  const stepActions = get('#step-actions');
+  const goToEdit = get('#go-to-edit');
   const editor = get('#bar-editor');
   const status = get('#practice-state');
   const barDetails = get('#bar-details');
@@ -372,6 +374,7 @@ function showPractice(bundle, songButton) {
   const barDetailsState = get('#bar-details-state');
   const gap = get('#bar-gap');
   const stampStart = get('#stamp-start');
+  const stampZero = get('#stamp-zero');
   const stampEnd = get('#stamp-end');
   const startBack = get('#start-back');
   const startForward = get('#start-forward');
@@ -380,7 +383,13 @@ function showPractice(bundle, songButton) {
   const clearEnd = get('#clear-end');
   const zoomButtons = panel.querySelectorAll('[data-zoom]');
   const zoomLevels = panel.querySelectorAll('.zoom-level');
+  const fitWidth = get('#fit-width');
+  const fitPage = get('#fit-page');
+  const scoreViewState = get('#score-view-state');
   const playButton = get('#play-toggle');
+  const transportActions = get('.transport-actions');
+  const practiceActions = get('#practice-actions');
+  const editActions = get('#edit-actions');
   const scrub = get('#scrub');
   const playTime = get('#play-time');
   const rate = get('#play-rate');
@@ -459,8 +468,8 @@ function showPractice(bundle, songButton) {
     editing = value;
     practiceMode.setAttribute('aria-pressed', String(!editing));
     editMode.setAttribute('aria-pressed', String(editing));
-    get('#practice-actions').hidden = get('#loop-feedback').hidden = editing;
-    get('#edit-actions').hidden = status.hidden = drawHint.hidden = !editing;
+    practiceActions.hidden = loopState.hidden = editing;
+    editActions.hidden = status.hidden = !editing;
     loopSelection = null;
     loopWarning = '';
     setDrawing(false);
@@ -468,9 +477,35 @@ function showPractice(bundle, songButton) {
 
   function setZoom(value) {
     zoom = value;
-    scoreRoot.style.width = `${value}%`;
+    scoreRoot.style.setProperty('--score-zoom', value / 100);
     for (const level of zoomLevels) level.textContent = `${value}%`;
     for (const button of zoomButtons) button.disabled = Number(button.dataset.zoom) < 0 ? value === 100 : value === 250;
+  }
+
+  function showScoreView() {
+    const fullPage = song.scoreView === 'page';
+    scoreRoot.classList.toggle('fit-page', fullPage);
+    fitWidth.setAttribute('aria-pressed', String(!fullPage));
+    fitPage.setAttribute('aria-pressed', String(fullPage));
+    // Keep the selected control focusable while the dialog is open.
+    for (const button of [fitWidth, fitPage]) button.setAttribute('aria-disabled', String(saving));
+  }
+
+  async function saveScoreView(view) {
+    if (saving || view === (song.scoreView === 'page' ? 'page' : 'width')) return;
+    saving = true;
+    showEditor();
+    showStatus(scoreViewState);
+    try {
+      await repo.saveScoreView(song.id, view);
+      song.scoreView = view;
+    } catch (error) {
+      showStatus(scoreViewState, error.name === 'QuotaExceededError'
+        ? quotaMessage : '악보 보기 방식을 저장하지 못했습니다. 다시 시도해 주세요.', 'error');
+    } finally {
+      saving = false;
+      showEditor();
+    }
   }
 
   function selectedEnd() {
@@ -483,17 +518,13 @@ function showPractice(bundle, songButton) {
     editor.disabled = saving;
     close.disabled = practiceMode.disabled = editMode.disabled = saving;
     drawButton.disabled = saving;
-    showTransport();
+    const rangeLabel = showTransport();
+    showScoreView();
+    showStep(current, rangeLabel);
     score.select(current, loopSelection?.firstId);
-    if (!editing) return;
-
-    const index = bars.indexOf(current);
-    drawHint.textContent = drawing ? '① 악보에서 마디의 두 모서리를 드래그하세요.'
-      : current && index < 0 ? '② 음악을 들으며 재생 위치를 맞추고 시작을 찍으세요.'
-      : current ? `${index + 1}번 마디 · ${current.start.toFixed(3)}초`
-      : '① 마디 그리기 → ② 음악 들으며 시작 찍기';
     if (!current) return;
 
+    const index = bars.indexOf(current);
     const end = selectedEnd();
     const ready = durationKnown();
     stampStart.textContent = index < 0 ? '시작 찍기' : '시작 다시 찍기';
@@ -503,13 +534,63 @@ function showPractice(bundle, songButton) {
     get('#bar-end').textContent = end
       ? `끝 ${end.sec.toFixed(3)}초${end.source === 'estimated' ? ' (추정)' : ''}`
       : '끝 미지정';
-    stampStart.disabled = !ready;
+    stampStart.disabled = stampZero.disabled = !ready;
     stampEnd.disabled = !ready;
     endBack.disabled = endForward.disabled = saving || !ready || !end;
     startBack.disabled = startForward.disabled = saving || !ready;
     clearEnd.disabled = saving || selected.end == null;
     gap.disabled = saving;
     gap.checked = !selected.joinsNext;
+  }
+
+  function showStep(current, rangeLabel) {
+    let step = '';
+    let message;
+    let action;
+    if (editing) {
+      if (drawing) {
+        message = '① 악보에서 한 마디를 손가락으로 끌어 감싸세요.';
+      } else if (current?.start === null) {
+        step = 'stamp';
+        message = '② 음악을 그 마디가 시작하는 곳에 두고 [시작 찍기]를 누르세요.';
+      } else if (current) {
+        step = 'draw';
+        message = `③ 다음 마디도 같은 방법으로 표시하세요. (${bars.indexOf(current) + 1}번 마디 시작 ${current.start.toFixed(3)}초)`;
+      } else {
+        step = 'draw';
+        message = '① [마디 그리기]를 누르고 악보에서 한 마디를 손가락으로 끌어 감싸세요.';
+      }
+    } else if (loopSelection) {
+      message = loopSelection.firstId ? '끝 마디를 누르세요.' : '시작 마디를 누르세요.';
+    } else if (rangeLabel) {
+      message = rangeLabel;
+      action = playButton;
+    } else if (!bars.length) {
+      message = '① 마디 편집에서 마디를 표시하세요';
+      action = goToEdit;
+    } else {
+      message = '② [구간 반복]을 누르고, 시작 마디와 끝 마디를 차례로 누르세요. (한 마디만 연습하려면 같은 마디를 두 번 누르세요.)';
+      action = loopSelect;
+    }
+
+    stepGuide.dataset.step = step;
+    if (stepText.textContent !== message) showStatus(stepText, message);
+    goToEdit.hidden = action !== goToEdit;
+    if (loopSelect.parentElement === stepActions && action !== loopSelect) {
+      const focused = document.activeElement === loopSelect;
+      practiceActions.insertBefore(loopSelect, clearLoop);
+      if (focused) loopSelect.focus({ preventScroll: true });
+    }
+    if (playButton.parentElement === stepActions && action !== playButton) {
+      const focused = document.activeElement === playButton;
+      transportActions.prepend(playButton);
+      if (focused) playButton.focus({ preventScroll: true });
+    }
+    if (action && action.parentElement !== stepActions) {
+      const focused = document.activeElement === action;
+      stepActions.append(action);
+      if (focused) action.focus({ preventScroll: true });
+    }
   }
 
   function showBarStatus(message, tone) {
@@ -539,8 +620,9 @@ function showPractice(bundle, songButton) {
     prep.value = prepSec;
     clearLoop.hidden = a === null && b === null;
     clearLoop.disabled = saving;
-    loopSelect.hidden = !clearLoop.hidden;
-    loopSelect.disabled = saving || (!loopSelection && (!ready || !bars.length));
+    const looping = hasLoop();
+    loopSelect.hidden = looping && !loopSelection;
+    loopSelect.disabled = saving || (!loopSelection && bars.length > 0 && !ready);
     loopSelect.textContent = loopSelection ? '선택 취소' : '구간 반복';
     loopSelect.setAttribute('aria-pressed', String(Boolean(loopSelection)));
     loopPoints.textContent = `A ${a === null ? '미지정' : `${a.toFixed(3)}초`} · B ${b === null ? '미지정' : `${b.toFixed(3)}초${estimatedB ? ' (추정)' : ''}`}`;
@@ -549,27 +631,24 @@ function showPractice(bundle, songButton) {
       const { point, action } = button.dataset;
       button.disabled = !ready || saving || (action !== 'stamp' && song.loop[point] === null);
     }
-    const looping = hasLoop();
     const range = looping ? barsForRange(bars, a, b, video.duration) : null;
     let rangeLabel = '';
     if (range) {
       const { first, last } = range;
       const numbers = first === last ? `${first + 1}` : `${first + 1}–${last + 1}`;
-      rangeLabel = `반복 ${numbers}번 마디`;
+      rangeLabel = `반복 중: ${numbers}번 마디`;
     } else if (looping) {
-      rangeLabel = `반복 ${a.toFixed(1)}–${b.toFixed(1)}초`;
+      rangeLabel = `반복 중: ${a.toFixed(1)}–${b.toFixed(1)}초`;
     }
     score.setLoopBars(range ? bars.slice(range.first, range.last + 1) : []);
 
     const invalid = ready && a !== null && b !== null && !looping;
     const invalidMessage = invalid ? 'A는 B보다 앞에, B는 곡 길이 안에 지정해 주세요.' : '';
-    const prompt = loopSelection
-      ? (loopSelection.firstId ? '끝 마디를 누르세요.' : '시작 마디를 누르세요.')
-      : (looping || bars.length) ? '' : '악보에서 반복하려면 마디 편집에서 먼저 표시하세요.';
-    const notice = loopError || loopWarning || invalidMessage || prompt;
-    showStatus(loopState, [rangeLabel, notice].filter(Boolean).join(' · '),
+    count.hidden = editing || !looping;
+    showStatus(loopState, loopError || loopWarning || invalidMessage,
       loopError ? 'error' : loopWarning || invalid ? 'warning' : '');
     showStatus(moreState, loopError || invalidMessage, loopError ? 'error' : invalid ? 'warning' : '');
+    return rangeLabel;
   }
 
   function setPlaying(value) {
@@ -687,6 +766,12 @@ function showPractice(bundle, songButton) {
   });
   practiceMode.addEventListener('click', () => setMode(false));
   editMode.addEventListener('click', () => setMode(true));
+  goToEdit.addEventListener('click', () => {
+    setMode(true);
+    drawButton.focus({ preventScroll: true });
+  });
+  fitWidth.addEventListener('click', () => saveScoreView('width'));
+  fitPage.addEventListener('click', () => saveScoreView('page'));
   for (const button of zoomButtons) {
     button.addEventListener('click', () => setZoom(zoom + Number(button.dataset.zoom)));
   }
@@ -699,6 +784,10 @@ function showPractice(bundle, songButton) {
   get('#close-bar-details').addEventListener('click', () => barDialog.close());
   drawButton.addEventListener('click', () => setDrawing(!drawing));
   stampStart.addEventListener('click', () => saveBar({ start: nudge(video.currentTime, 0, video.duration) }));
+  stampZero.addEventListener('click', () => {
+    seek(0);
+    return saveBar({ start: 0 });
+  });
   stampEnd.addEventListener('click', () => saveBar({ end: nudge(video.currentTime, 0, video.duration) }));
   startBack.addEventListener('click', () => saveBar({ start: nudge(selected.start, -1, video.duration) }));
   startForward.addEventListener('click', () => saveBar({ start: nudge(selected.start, 1, video.duration) }));
@@ -717,6 +806,11 @@ function showPractice(bundle, songButton) {
   rate.addEventListener('change', () => saveLoop({ rate: Number(rate.value) }));
   prep.addEventListener('change', () => saveLoop({ prepSec: Number(prep.value) }));
   loopSelect.addEventListener('click', () => {
+    if (!bars.length) {
+      stepText.className = 'warning';
+      goToEdit.focus({ preventScroll: true });
+      return;
+    }
     loopSelection = loopSelection ? null : { firstId: null };
     loopError = loopWarning = '';
     showEditor();

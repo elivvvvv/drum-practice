@@ -25,6 +25,7 @@ test('DRUM 헤더와 한글 곡명, 악보 순서, 마디, 반복 설정, 원본
   let id = 0;
   const [second] = rekey([bundle()], () => `추가 ${++id}`);
   second.song.title = '두 번째 곡';
+  second.song.scoreView = 'page';
   second.assets[2].blob = new Blob(['두 번째 음원']);
   const file = pack([original, second]);
   const header = new DataView(await file.slice(0, 10).arrayBuffer());
@@ -35,6 +36,8 @@ test('DRUM 헤더와 한글 곡명, 악보 순서, 마디, 반복 설정, 원본
 
   const restored = await unpack(file);
   assert.equal(restored.length, 2);
+  const [, rekeyed] = rekey(restored, () => `복원 ${++id}`);
+  assert.equal(rekeyed.song.scoreView, 'page');
   for (const [index, expected] of [original, second].entries()) {
     const { song, bars, assets } = restored[index];
     assert.deepEqual(song, expected.song);

@@ -45,6 +45,9 @@ export function mountScore(root, { bundle, onBarTap, onBox }) {
     page.append(image, layer, preview);
     root.append(page);
     layers.set(pageId, layer);
+    image.addEventListener('load', () => {
+      page.style.setProperty('--page-ratio', image.naturalWidth / image.naturalHeight);
+    });
     image.src = url;
 
     layer.addEventListener('click', (event) => {

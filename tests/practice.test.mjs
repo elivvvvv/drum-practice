@@ -8,7 +8,7 @@ class Element {
   listeners = new Map();
   classes = new Set();
   dataset = {};
-  style = {};
+  style = { setProperty(name, value) { this[name] = String(value); } };
   classList = {
     contains: (name) => this.classes.has(name),
     add: (name) => this.classes.add(name),
@@ -25,12 +25,16 @@ class Element {
     return Promise.all([...this.listeners.get(type) ?? []].map((listener) => listener(props)));
   }
   append(...children) {
-    for (const child of children) {
-      child.remove();
-      child.parent = this;
-      this.children.push(child);
-    }
+    for (const child of children) this.insertBefore(child, null);
   }
+  insertBefore(child, reference) {
+    child.remove();
+    child.parent = this;
+    const index = reference ? this.children.indexOf(reference) : this.children.length;
+    this.children.splice(index, 0, child);
+  }
+  prepend(child) { this.insertBefore(child, this.children[0]); }
+  get parentElement() { return this.parent ?? null; }
   replaceChildren() { this.children.length = 0; }
   remove() {
     if (this.parent) {
@@ -115,7 +119,9 @@ function practiceStore() {
       },
     },
     failSaving(value) { fail = value; },
+    song: (id) => records.get('songs').get(id),
     loop: (id) => records.get('songs').get(id).loop,
+    bars: (id) => [...records.get('bars').values()].filter(({ songId }) => songId === id),
     writes: () => writes,
   };
 }
@@ -140,6 +146,11 @@ test('연습 탐색, 편집 전환, 마디 반복 저장과 마디 없는 곡의
       return ['#' + id, node];
     }));
     nodes.get('#play-rate').options = [{ value: '0.8' }];
+    const transport = new Element();
+    nodes.set('.transport-actions', transport);
+    transport.append(nodes.get('#play-toggle'), nodes.get('#practice-actions'), nodes.get('#edit-actions'));
+    nodes.get('#practice-actions').append(nodes.get('#loop-select'), nodes.get('#clear-loop'));
+    nodes.get('#step-actions').append(nodes.get('#go-to-edit'));
     score = new Element();
     score.classes.add('score-browsing');
     video = Object.assign(new Element(), {
@@ -149,14 +160,22 @@ test('연습 탐색, 편집 전환, 마디 반복 저장과 마디 없는 곡의
     });
     const pointButtons = [...template.matchAll(/data-point="([ab])" data-action="(\w+)"/g)]
       .map(([, point, action]) => Object.assign(new Element(), { dataset: { point, action } }));
+    const zoomButtons = [...template.matchAll(/id="(zoom-[^"]+)" data-zoom="([^"]+)"/g)]
+      .map(([, id, zoom]) => Object.assign(nodes.get('#' + id), { dataset: { zoom } }));
     panel = Object.assign(new Element(), {
       querySelector(selector) { return nodes.get(selector) ?? (selector === 'video' ? video : score); },
-      querySelectorAll(selector) { return selector === '[data-point]' ? pointButtons : []; },
+      querySelectorAll(selector) {
+        if (selector === '[data-point]') return pointButtons;
+        if (selector === '[data-zoom]') return zoomButtons;
+        return [nodes.get('#zoom-level')];
+      },
     });
     return panel;
   };
   const document = Object.assign(new Element(), {
-    createElement: (tag) => Object.assign(new Element(), { naturalWidth: tag === 'img' ? 400 : 0 }),
+    createElement: (tag) => Object.assign(new Element(), {
+      naturalWidth: tag === 'img' ? 400 : 0, naturalHeight: tag === 'img' ? 800 : 0,
+    }),
     querySelector(selector) {
       if (!ui.has(selector)) ui.set(selector, new Element());
       return ui.get(selector);
@@ -166,10 +185,12 @@ test('연습 탐색, 편집 전환, 마디 반복 저장과 마디 없는 곡의
   const store = practiceStore();
   globalThis.document = document;
   globalThis.indexedDB = store.indexedDB;
+  globalThis.requestAnimationFrame = () => 1;
   globalThis.cancelAnimationFrame = () => {};
   t.after(() => {
     delete globalThis.document;
     delete globalThis.indexedDB;
+    delete globalThis.requestAnimationFrame;
     delete globalThis.cancelAnimationFrame;
   });
   await import('../app.js');
@@ -188,6 +209,8 @@ test('연습 탐색, 편집 전환, 마디 반복 저장과 마디 없는 곡의
   await open(0);
   assert.equal(video.hidden, false);
   assert.equal(get('practice-mode').attributes.get('aria-pressed'), 'true');
+  assert.match(get('step-text').textContent, /같은 마디를 두 번/);
+  assert.equal(get('loop-select').parentElement, get('step-actions'));
   await tapBar(2);
   assert.equal(video.currentTime, 6);
   assert.equal(get('bar-editor').hidden, true);
@@ -201,9 +224,9 @@ test('연습 탐색, 편집 전환, 마디 반복 저장과 마디 없는 곡의
   assert.equal(video.playbackRate, 0.8);
 
   await click('loop-select');
-  assert.match(get('loop-state').textContent, /시작 마디/);
+  assert.equal(get('step-text').textContent, '시작 마디를 누르세요.');
   await tapBar(1);
-  assert.match(get('loop-state').textContent, /끝 마디/);
+  assert.equal(get('step-text').textContent, '끝 마디를 누르세요.');
   assert.equal(video.currentTime, 6);
   await tapBar(0);
   assert.match(get('loop-state').textContent, /다시 선택/);
@@ -231,7 +254,9 @@ test('연습 탐색, 편집 전환, 마디 반복 저장과 마디 없는 곡의
   assert.equal(video.currentTime, 3);
   assert.equal(video.paused, true);
   assert.equal(video.playCalls, 0);
-  assert.equal(get('loop-state').textContent, '반복 2번 마디');
+  assert.equal(get('step-text').textContent, '반복 중: 2번 마디');
+  assert.equal(get('loop-state').textContent, '');
+  assert.equal(get('play-toggle').parentElement, get('step-actions'));
   assert.deepEqual(marksWith('looped'), [2]);
   await click('clear-loop');
   assert.deepEqual(store.loop('video'), { a: null, b: null, rate: 0.8, prepSec: 2 });
@@ -241,7 +266,7 @@ test('연습 탐색, 편집 전환, 마디 반복 저장과 마디 없는 곡의
   await click('loop-select');
   await tapBar(0);
   await tapBar(1);
-  assert.equal(get('loop-state').textContent, '반복 1–2번 마디');
+  assert.equal(get('step-text').textContent, '반복 중: 1–2번 마디');
   assert.deepEqual(marksWith('looped'), [1, 2]);
   assert.deepEqual(marksWith('active'), [1]);
   video.currentTime = 3.5;
@@ -252,20 +277,23 @@ test('연습 탐색, 편집 전환, 마디 반복 저장과 마디 없는 곡의
   await click('back-to-songs');
   await open(0);
   await video.fire('durationchange');
-  assert.equal(get('loop-state').textContent, '반복 1–2번 마디');
+  assert.equal(get('step-text').textContent, '반복 중: 1–2번 마디');
   assert.deepEqual(marksWith('looped'), [1, 2]);
   await click('practice-more');
   const moveB = panel.querySelectorAll('[data-point]').find(({ dataset }) =>
     dataset.point === 'b' && dataset.action === 'forward');
   await moveB.fire('click');
-  assert.equal(get('loop-state').textContent, '반복 1.0–4.1초');
+  assert.equal(get('step-text').textContent, '반복 중: 1.0–4.1초');
   assert.deepEqual(marksWith('looped'), []);
   await click('close-more');
 
   await click('back-to-songs');
   await open(1);
   assert.equal(video.hidden, true);
-  assert.match(get('loop-state').textContent, /마디 편집/);
+  assert.equal(get('step-text').textContent, '① 마디 편집에서 마디를 표시하세요');
+  assert.equal(get('loop-select').disabled, false);
+  await click('loop-select');
+  assert.equal(document.activeElement, get('go-to-edit'));
   await click('practice-more');
   assert.equal(get('more-dialog').open, true);
   for (const [point, time] of [['a', 2], ['b', 6]]) {
@@ -274,19 +302,84 @@ test('연습 탐색, 편집 전환, 마디 반복 저장과 마디 없는 곡의
     await button.fire('click');
   }
   assert.deepEqual(store.loop('audio'), { a: 2, b: 6, rate: 0.8, prepSec: 2 });
-  assert.equal(get('loop-state').textContent, '반복 2.0–6.0초');
+  assert.equal(get('step-text').textContent, '반복 중: 2.0–6.0초');
   await click('close-more');
-  await click('edit-mode');
+  await click('clear-loop');
+  await click('go-to-edit');
+  assert.equal(document.activeElement, get('draw-bar'));
   assert.equal(get('bar-editor').hidden, true);
-  await click('draw-bar');
   const image = score.children[0].children[0];
-  await image.fire('pointerdown', { isPrimary: true, button: 0, pointerId: 1, clientX: 20, clientY: 40 });
-  await image.fire('pointerup', { pointerId: 1, clientX: 120, clientY: 140 });
+  const draw = async (y) => {
+    await click('draw-bar');
+    assert.match(get('step-text').textContent, /손가락으로 끌어 감싸세요/);
+    await image.fire('pointerdown', { isPrimary: true, button: 0, pointerId: 1, clientX: 20, clientY: y });
+    await image.fire('pointerup', { pointerId: 1, clientX: 120, clientY: y + 100 });
+  };
+  assert.match(get('step-text').textContent, /^① \[마디 그리기\]/);
+  await draw(40);
   assert.equal(get('bar-editor').hidden, false);
   assert.equal(get('stamp-end').hidden, true);
+  assert.match(get('step-text').textContent, /^②.*\[시작 찍기\]/);
   assert.equal(score.children[0].children[1].children[0].className, 'score-mark score-draft');
-  await click('stamp-start');
+  video.currentTime = 1.5;
+  await click('stamp-zero');
+  assert.equal(video.currentTime, 0);
+  assert.equal(video.paused, true);
+  assert.equal(store.bars('audio')[0].start, 0);
+  assert.match(get('step-text').textContent, /^③.*0\.000초/);
+  assert.equal(get('stamp-start').textContent, '시작 다시 찍기');
   assert.equal(get('stamp-end').hidden, false);
   assert.equal(score.children[0].children[1].children[0].className, 'score-mark');
+
+  await draw(180);
+  get('scrub').valueAsNumber = 2.75;
+  await get('scrub').fire('input');
+  assert.equal(video.paused, true);
+  await click('stamp-start');
+  assert.equal(store.bars('audio')[1].start, 2.75);
+  assert.equal(get('stamp-end').hidden, false);
+  await tapBar(0);
+  await click('play-toggle');
+  video.currentTime = 2;
+  await click('stamp-zero');
+  assert.equal(video.currentTime, 0);
+  assert.equal(video.paused, false);
+  assert.equal(store.bars('audio')[0].start, 0);
+  assert.deepEqual(marksWith('active'), [1]);
+  await click('play-toggle');
+
+  const mark = score.children[0].children[1].children[0];
+  const position = { ...mark.style };
+  await image.fire('load');
+  assert.equal(score.children[0].style['--page-ratio'], '0.5');
+  await click('practice-more');
+  await click('zoom-in');
+  assert.equal(get('zoom-level').textContent, '125%');
+  assert.equal(score.style['--score-zoom'], '1.25');
+  store.failSaving(true);
+  await click('fit-page');
+  assert.equal(score.classes.has('fit-page'), false);
+  assert.match(get('score-view-state').textContent, /저장 공간/);
+  store.failSaving(false);
+  await click('fit-page');
+  assert.equal(store.song('audio').scoreView, 'page');
+  assert.equal(score.classes.has('fit-page'), true);
+  assert.equal(score.style['--score-zoom'], '1.25');
+  assert.deepEqual(mark.style, position);
+  video.currentTime = 4;
+  await click('stamp-end');
+  assert.equal(store.song('audio').scoreView, 'page');
+  await click('close-more');
+  await click('back-to-songs');
+  await open(0);
+  assert.equal(score.classes.has('fit-page'), false);
+  assert.equal(get('fit-width').attributes.get('aria-pressed'), 'true');
+  await click('back-to-songs');
+  await open(1);
+  assert.equal(score.classes.has('fit-page'), true);
+  assert.equal(get('fit-page').attributes.get('aria-pressed'), 'true');
+  await click('fit-width');
+  assert.equal(store.song('audio').scoreView, 'width');
+  assert.equal(score.classes.has('fit-page'), false);
   await click('back-to-songs');
 });
