@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { decodePage } from '../scan-ui.js';
+import { decodePage, editScan } from '../scan-ui.js';
 
 class Element {
   children = [];
@@ -98,34 +98,18 @@ test('방향이 반영된 디코더 크기로 축소하고 비트맵과 사진 U
 
 test('사진 보정 취소와 JPEG 실패는 목록을 유지하고 확정과 재촬영은 한 번만 반영한다', async (t) => {
   const { get, dialog, corners, failEncoding } = environment(t, [180, 240]);
-  await import('../app.js');
-  const list = get('#page-list');
-  const names = () => list.children.map((option) => option.textContent.slice(3));
-  const editButton = get('#adjust-page');
-  const pagesDialog = get('#pages-dialog');
-  const editFirst = () => {
-    list.selectedIndex = 0;
-    return editButton.fire('click');
-  };
-  const pages = get('#pages');
-  const capture = get('#capture-page');
   const use = get('#scan-use');
-  pages.files = [photo('A.png'), photo('B.png')];
-  await pages.fire('change');
-  await get('#manage-pages').fire('click');
-  assert.equal(pagesDialog.open, true);
-  assert.equal(get('#page-up').disabled, true);
-  await get('#page-down').fire('click');
-  assert.deepEqual(names(), ['B.png', 'A.png']);
-  assert.equal(list.selectedIndex, 1);
-  assert.equal(get('#page-down').disabled, true);
-  await get('#page-up').fire('click');
-  assert.deepEqual(names(), ['A.png', 'B.png']);
+  const names = [];
+  // app.js처럼 '악보 추가'나 '보정 적용'을 확정했을 때만 파일을 받는다.
+  const open = async (name, allowRetake) => {
+    const result = await editScan(photo(name), { root: dialog, allowRetake });
+    if (result.action === 'use') names.push(result.file.name);
+    return result;
+  };
 
-  const cancelled = editFirst();
+  const cancelled = open('A.png', false);
   await tick();
   assert.equal(dialog.open, true);
-  assert.equal(pagesDialog.open, false);
   assert.equal(get('#scan-step').textContent, '① 원본');
   assert.equal(use.textContent, '보정 적용');
   const [handle] = corners;
@@ -140,12 +124,10 @@ test('사진 보정 취소와 JPEG 실패는 목록을 유지하고 확정과 �
   await handle.fire('pointermove', { pointerId: 1, clientX: 140, clientY: 160 });
   assert.deepEqual([handle.style.left, handle.style.top], ['20%', '10%']);
   await get('#scan-cancel').fire('click');
-  await cancelled;
-  assert.deepEqual(names(), ['A.png', 'B.png']);
-  assert.equal(pagesDialog.open, true);
-  assert.equal(document.activeElement, editButton);
+  assert.equal((await cancelled).action, 'cancel');
+  assert.equal(dialog.open, false);
 
-  const confirmed = editFirst();
+  const confirmed = open('A.png', false);
   await tick();
   await get('#scan-preview').fire('click');
   assert.equal(get('#scan-step').textContent, '② 결과');
@@ -160,13 +142,9 @@ test('사진 보정 취소와 JPEG 실패는 목록을 유지하고 확정과 �
   assert.equal(output.pixel, 160);
   await use.fire('click');
   await confirmed;
-  assert.deepEqual(names(), ['A.jpg', 'B.png']);
-  assert.equal(list.selectedIndex, 0);
-  assert.equal(document.activeElement, editButton);
-  await get('#close-pages').fire('click');
+  assert.deepEqual(names, ['A.jpg']);
 
-  capture.files = [photo('처음.png')];
-  const captured = capture.fire('change');
+  const captured = open('처음.png', true);
   await tick();
   assert.equal(use.textContent, '악보 추가');
   const retake = get('#scan-retake');
@@ -176,24 +154,21 @@ test('사진 보정 취소와 JPEG 실패는 목록을 유지하고 확정과 �
   await get('#scan-preview').fire('click');
   await Promise.all([use.fire('click'), use.fire('click')]);
   await captured;
-  assert.deepEqual(names(), ['A.jpg', 'B.png', '다시.jpg']);
+  assert.deepEqual(names, ['A.jpg', '다시.jpg']);
 
-  await get('#manage-pages').fire('click');
-  const interrupted = editFirst();
+  const interrupted = open('B.png', false);
   await tick();
   await get('#scan-preview').fire('click');
   const saving = use.fire('click');
   await get('#scan-cancel').fire('click');
-  await Promise.all([saving, interrupted]);
-  assert.deepEqual(names(), ['A.jpg', 'B.png', '다시.jpg']);
-  assert.equal(get('#pages-state').textContent, '');
+  await saving;
+  assert.equal((await interrupted).action, 'cancel');
 
   failEncoding();
-  const failed = editFirst();
+  const failed = open('C.png', false);
   await tick();
   await get('#scan-preview').fire('click');
   await use.fire('click');
-  await failed;
-  assert.deepEqual(names(), ['A.jpg', 'B.png', '다시.jpg']);
-  assert.match(get('#pages-state').textContent, /^오류: JPEG/);
+  assert.match((await failed).message, /^JPEG/);
+  assert.deepEqual(names, ['A.jpg', '다시.jpg']);
 });

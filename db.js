@@ -6,6 +6,21 @@ function isTime(value) {
   return Number.isFinite(value) && value >= 0;
 }
 
+function isBox({ x, y, w, h }) {
+  // 한 줄을 나눈 마디는 소수 오차로 1을 아주 조금 넘을 수 있다.
+  return [x, y, w, h].every(isTime) && w > 0 && h > 0 && x + w <= 1 + 1e-9 && y + h <= 1 + 1e-9;
+}
+
+// 아직 만드는 중인 곡의 줄. 시작을 모두 맞추면 마디로 바꾸고 지운다.
+function validateDraft(song, draft) {
+  if (draft == null) return;
+  const valid = Array.isArray(draft.lines) && draft.lines.every((line) => line &&
+    song.pageIds.includes(line.pageId) && isBox(line) &&
+    Number.isInteger(line.count) && line.count >= 1 && line.count <= 16 &&
+    (line.start === null || isTime(line.start)));
+  if (!valid) throw new Error('줄 표시가 올바르지 않습니다.');
+}
+
 function validatePractice(song, bars, loop) {
   if (!loop || (loop.a !== null && !isTime(loop.a)) ||
       (loop.b !== null && !isTime(loop.b)) ||
@@ -19,8 +34,7 @@ function validatePractice(song, bars, loop) {
   for (const bar of bars) {
     if (!bar || !isId(bar.id) || ids.has(bar.id) ||
         bar.songId !== song.id || !pages.has(bar.pageId) ||
-        ![bar.x, bar.y, bar.w, bar.h].every(isTime) || bar.w === 0 || bar.h === 0 ||
-        bar.x + bar.w > 1 || bar.y + bar.h > 1 || !isTime(bar.start) ||
+        !isBox(bar) || !isTime(bar.start) ||
         (bar.end !== null && (!isTime(bar.end) || bar.end <= bar.start)) ||
         typeof bar.joinsNext !== 'boolean') {
       throw new Error('마디 정보가 올바르지 않습니다.');
@@ -60,6 +74,7 @@ export function validateBundle(bundle) {
   }
   if (byId.size !== pages.size + 1) throw new Error('곡에 연결되지 않은 파일이 있습니다.');
   validatePractice(song, bars, song.loop);
+  validateDraft(song, song.draft);
 }
 
 function finished(transaction) {
@@ -82,6 +97,32 @@ export async function openRepo() {
     request.onerror = () => reject(request.error);
   });
   db.onversionchange = () => db.close();
+
+  // 곡의 마디를 비우고 새 내용을 한 트랜잭션으로 쓴다. 실패하면 모두 되돌린다.
+  async function replaceSong(songId, write) {
+    const tx = db.transaction(['songs', 'assets', 'bars'], 'readwrite');
+    const done = finished(tx);
+    const stores = { songs: tx.objectStore('songs'), assets: tx.objectStore('assets'), bars: tx.objectStore('bars') };
+    const song = stores.songs.get(songId);
+    const oldIds = stores.bars.index('songId').getAllKeys(songId);
+    let failure;
+
+    // 요청 콜백 안에서 쓰기를 등록해 같은 트랜잭션을 사용한다.
+    oldIds.onsuccess = () => {
+      try {
+        for (const id of oldIds.result) stores.bars.delete(id);
+        write(stores, song.result);
+      } catch (error) {
+        failure = error;
+        tx.abort();
+      }
+    };
+    try {
+      await done;
+    } catch (error) {
+      throw failure ?? error;
+    }
+  }
 
   return {
     async list() {
@@ -144,46 +185,36 @@ export async function openRepo() {
       await done;
     },
 
-    async savePractice(songId, bars, loop) {
-      const practice = structuredClone({ bars, loop });
-      const tx = db.transaction(['songs', 'bars'], 'readwrite');
-      const done = finished(tx);
-      const songs = tx.objectStore('songs');
-      const storedBars = tx.objectStore('bars');
-      const song = songs.get(songId);
-      const oldIds = storedBars.index('songId').getAllKeys(songId);
-      let failure;
-
-      // 요청 콜백 안에서 쓰기를 등록해 같은 트랜잭션을 사용한다.
-      oldIds.onsuccess = () => {
-        try {
-          if (!song.result) throw new Error('곡을 찾을 수 없습니다.');
-          validatePractice(song.result, practice.bars, practice.loop);
-          for (const id of oldIds.result) storedBars.delete(id);
-          for (const bar of practice.bars) storedBars.add(bar);
-          songs.put({ ...song.result, loop: practice.loop });
-        } catch (error) {
-          failure = error;
-          tx.abort();
-        }
-      };
-      try {
-        await done;
-      } catch (error) {
-        throw failure ?? error;
-      }
+    // 같은 ID의 곡이 있으면 바꾸고, 더 쓰지 않는 파일을 지운다.
+    async saveSong(bundle) {
+      validateBundle(bundle);
+      const { song, assets, bars } = bundle;
+      await replaceSong(song.id, (stores, old) => {
+        const kept = new Set(old ? [...old.pageIds, old.mediaId] : []);
+        for (const asset of assets) if (!kept.delete(asset.id)) stores.assets.add(asset);
+        for (const id of kept) stores.assets.delete(id);
+        for (const bar of bars) stores.bars.add(bar);
+        stores.songs.put(song);
+      });
     },
 
-    async saveScoreView(songId, scoreView) {
-      const tx = db.transaction('songs', 'readwrite');
-      const done = finished(tx);
-      const songs = tx.objectStore('songs');
-      const song = songs.get(songId);
-      song.onsuccess = () => {
-        if (song.result) songs.put({ ...song.result, scoreView });
-        else tx.abort();
-      };
-      await done;
+    async deleteSong(songId) {
+      await replaceSong(songId, (stores, old) => {
+        if (old) for (const id of [...old.pageIds, old.mediaId]) stores.assets.delete(id);
+        stores.songs.delete(songId);
+      });
+    },
+
+    async savePractice(songId, bars, loop, draft = null) {
+      const practice = structuredClone({ bars, loop, draft });
+      await replaceSong(songId, (stores, old) => {
+        if (!old) throw new Error('곡을 찾을 수 없습니다.');
+        validatePractice(old, practice.bars, practice.loop);
+        validateDraft(old, practice.draft);
+        for (const bar of practice.bars) stores.bars.add(bar);
+        const { draft: _, ...song } = old;
+        stores.songs.put({ ...song, loop: practice.loop, ...practice.draft && { draft: practice.draft } });
+      });
     },
   };
 }

@@ -179,6 +179,7 @@ export function createPlayer(video, { onTime, onCount, onError }) {
     },
     play,
     pause,
+    get playing() { return phase !== 'paused'; },
     seek(sec) {
       if (!Number.isFinite(sec) || !Number.isFinite(video.duration) || video.error) return;
       const time = Math.max(0, Math.min(sec, video.duration));

@@ -114,85 +114,20 @@ test('모든 ID와 참조를 새 값으로 바꾸며 입력은 유지한다', ()
   assert.equal(original.bars[0].songId, '곡');
 });
 
-test('복원 화면은 잘린 파일을 저장하지 않고 같은 백업을 매번 새 곡으로 한 번에 추가한다', async (t) => {
-  const nodes = new Map();
-  const transactions = [];
-  const stored = bundle();
-  function element(tag) {
-    return {
-      tag, children: [], files: [], listeners: {},
-      closest() { return {}; },
-      addEventListener(type, listener) { this.listeners[type] = listener; },
-      append(...children) { this.children.push(...children); },
-      replaceChildren() { this.children = []; },
-    };
-  }
-  const document = {
-    querySelector(selector) {
-      if (!nodes.has(selector)) nodes.set(selector, element());
-      return nodes.get(selector);
-    },
-    createElement: element,
-  };
-  const indexedDB = {
-    open() {
-      const request = { result: {
-        transaction(stores, mode) {
-          const records = { songs: [], assets: [], bars: [] };
-          const tx = {
-            objectStore(name) {
-              return {
-                getAll: () => ({ result: [stored.song] }),
-                index(indexName) {
-                  assert.equal(name, 'bars');
-                  assert.equal(indexName, 'songId');
-                  return { count: (id) => ({ result: stored.bars.filter((bar) => bar.songId === id).length }) };
-                },
-                add: (record) => records[name].push(record),
-              };
-            },
-          };
-          if (mode === 'readwrite') transactions.push(records);
-          queueMicrotask(() => tx.oncomplete());
-          return tx;
-        },
-      } };
-      queueMicrotask(() => request.onsuccess());
-      return request;
-    },
-  };
-  Object.assign(globalThis, { document, indexedDB });
-  t.after(() => { delete globalThis.document; delete globalThis.indexedDB; });
-  await import('../app.js');
-  const input = document.querySelector('#restore-file');
-  const list = document.querySelector('#song-list');
-  const [songRow] = list.children;
-  const [songButton] = songRow.children;
-  assert.equal(songButton.tag, 'button');
-  assert.deepEqual(songButton.children.map((child) => child.textContent), ['드럼 연습', '마디 1개']);
-  const file = pack([bundle()]);
-
-  input.files = [file.slice(0, -1)];
-  await input.listeners.change();
-  assert.equal(transactions.length, 0);
-
-  for (let attempt = 0; attempt < 2; attempt++) {
-    input.files = [file];
-    await input.listeners.change();
-  }
-  assert.equal(transactions.length, 2);
-  assert.deepEqual(list.children.map((row) => row.children[0].children[1].textContent),
-    ['마디 1개', '마디 1개', '마디 1개']);
-  const ids = new Set();
-  for (const { songs, assets, bars } of transactions) {
-    assert.equal(songs.length, 1);
-    assert.equal(assets.length, 3);
-    assert.equal(bars.length, 1);
-    const [song] = songs;
-    assert.equal(bars[0].songId, song.id);
-    assert.equal(bars[0].pageId, song.pageIds[0]);
-    assert.ok(assets.some(({ id }) => id === song.pageIds[0]));
-    for (const { id } of [...songs, ...assets, ...bars]) ids.add(id);
-  }
-  assert.equal(ids.size, 10);
+test('만드는 중인 곡은 줄 표시와 친 시각까지 백업하고 악보 연결을 새 ID로 바꾼다', async () => {
+  const original = bundle();
+  original.bars = [];
+  original.song.draft = { lines: [
+    { pageId: 'p2', x: 0, y: 0.1, w: 1, h: 0.1, count: 4, start: 3.5 },
+    { pageId: 'p1', x: 0, y: 0.1, w: 1, h: 0.1, count: 2, start: null },
+  ] };
+  const [restored] = await unpack(pack([original]));
+  assert.deepEqual(restored.song.draft, original.song.draft);
+  let id = 0;
+  const [copy] = rekey([restored], () => `새 ${++id}`);
+  assert.deepEqual(copy.song.draft.lines.map(({ pageId }) => pageId), copy.song.pageIds);
+  assert.doesNotThrow(() => pack([copy]));
+  assert.equal(original.song.draft.lines[0].pageId, 'p2');
+  original.song.draft.lines[0].pageId = 'missing';
+  assert.throws(() => pack([original]), /줄 표시/);
 });

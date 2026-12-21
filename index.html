@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="theme-color" content="#171E28">
+  <meta name="theme-color" content="#eef0f3">
   <title>드럼 연습</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./icons/192.png">
@@ -12,109 +12,164 @@
   <script type="module" src="./app.js"></script>
 </head>
 <body>
-  <main>
-    <h1>드럼 연습</h1>
-
-    <section class="library" aria-labelledby="library-heading">
-      <header class="screen-header library-header">
-        <h2 id="library-heading">내 곡</h2>
-        <button type="button" id="open-backup" aria-haspopup="dialog" disabled>백업·복원</button>
-        <button class="primary" type="button" id="open-registration" disabled>곡 등록</button>
+  <div id="app">
+    <main class="screen home" id="home">
+      <header class="top">
+        <h1 tabindex="-1">내 곡</h1>
+        <button type="button" class="go" id="new-song" disabled>새 곡 만들기</button>
       </header>
-      <div class="library-songs">
-        <p id="library-state" role="status">곡 목록을 불러오는 중입니다.</p>
-        <ul id="song-list" class="rows" hidden></ul>
+      <p id="library-state" role="status">곡 목록을 불러오는 중입니다.</p>
+      <ul id="song-list" class="songs"></ul>
+      <footer class="home-foot">
+        <div>
+          <p id="install-hint">Safari의 공유 메뉴에서 ‘홈 화면에 추가’를 누르면 앱처럼 쓸 수 있습니다.</p>
+          <p id="offline-state" role="status"></p>
+          <p id="storage-state" role="status"></p>
+        </div>
+        <button type="button" class="plain" id="open-backup" aria-haspopup="dialog" disabled>백업·복원</button>
+      </footer>
+    </main>
+
+    <main class="screen step" id="step" hidden>
+      <header class="bar">
+        <button type="button" class="plain" id="step-back"></button>
+        <ol class="steps" id="steps" aria-label="진행 단계">
+          <li><i></i><span>악보</span></li><li><i></i><span>음악</span></li><li><i></i><span>줄 표시</span></li><li><i></i><span>시작 맞추기</span></li>
+        </ol>
+        <button type="button" class="plain" id="step-exit">나가기</button>
+      </header>
+      <div class="say">
+        <h2 id="step-title" tabindex="-1"></h2>
+        <p id="step-help"></p>
+        <p id="step-state" role="status"></p>
       </div>
-    </section>
 
-    <section class="registration" aria-labelledby="registration-heading" hidden>
-      <header class="screen-header">
-        <button type="button" id="close-registration">곡 목록</button>
-        <h2 id="registration-heading">곡 등록</h2>
-      </header>
-      <form id="registration" novalidate>
-        <fieldset id="registration-fields" disabled>
-          <div class="registration-score">
-            <label for="title">① 곡 제목</label>
-            <input id="title" type="text" required>
+      <section class="body" data-step="pages" aria-label="악보">
+        <div class="big" id="first-page">
+          <button type="button" class="go" id="take-page">악보 찍기</button>
+          <button type="button" id="pick-pages">사진에서 고르기</button>
+        </div>
+        <ul class="thumbs" id="page-list"></ul>
+        <input id="pages" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" multiple hidden>
+        <input id="capture-page" type="file" accept="image/*" capture="environment" hidden>
+      </section>
 
-            <p class="field-label">② 악보 <span>(PNG, JPG)</span></p>
-            <div class="page-actions">
-              <label class="file-picker">사진 선택<input id="pages" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" multiple></label>
-              <button type="button" id="take-page">사진 찍기</button>
-              <input id="capture-page" type="file" accept="image/*" capture="environment" hidden>
+      <section class="body" data-step="music" aria-label="음악">
+        <div class="fields">
+          <div>
+            <label for="youtube-link">유튜브 링크</label>
+            <div class="row">
+              <input id="youtube-link" type="url" placeholder="여기를 눌러 붙여 넣기" aria-describedby="youtube-state" autocomplete="off" autocapitalize="none" spellcheck="false">
+              <button type="button" id="get-youtube">가져오기</button>
+              <button type="button" id="cancel-youtube" hidden>취소</button>
             </div>
-            <div class="page-actions registered-pages" id="registered-pages" hidden>
-              <span id="page-count"></span>
-              <button type="button" id="manage-pages" aria-haspopup="dialog">페이지 관리</button>
-            </div>
+            <p id="youtube-state" role="status"></p>
           </div>
-
-          <div class="registration-media">
-            <p class="field-label">③ 반주 <span>(MP3, MP4)</span></p>
-            <label class="file-picker">음악·영상 선택<input id="media" type="file" accept=".mp3,.mp4,audio/mpeg,audio/mp4,video/mp4" aria-describedby="media-filename"></label>
-            <p id="media-filename" role="status"></p>
-            <div class="youtube-download">
-              <label for="youtube-link">유튜브 링크에서 받기</label>
-              <div class="download-row">
-                <input id="youtube-link" type="url" aria-describedby="youtube-state" autocomplete="off" autocapitalize="none" spellcheck="false">
-                <button type="button" id="get-youtube">받기</button>
-                <button type="button" id="cancel-youtube" hidden>취소</button>
+          <div id="title-field" hidden>
+            <label for="title">곡 이름</label>
+            <input id="title" type="text" autocomplete="off">
+          </div>
+          <div class="links">
+            <button type="button" class="plain" id="pick-media">내 음악 파일에서 고르기</button>
+            <input id="media" type="file" accept=".mp3,.mp4,audio/mpeg,audio/mp4,video/mp4" hidden>
+            <details id="connection-settings">
+              <summary>유튜브 연결 코드</summary>
+              <label for="connection-code">맥에서 받은 연결 코드</label>
+              <div class="row">
+                <input id="connection-code" type="password" placeholder="https://호스트/drum#키" aria-describedby="connection-state" autocomplete="off" autocapitalize="none" spellcheck="false">
+                <button type="button" id="save-connection">저장</button>
               </div>
-              <p id="youtube-state" role="status"></p>
-              <details id="connection-settings">
-                <summary>연결 설정</summary>
-                <label for="connection-code">연결 코드</label>
-                <div class="download-row">
-                  <input id="connection-code" type="password" placeholder="https://호스트/drum#키" aria-describedby="connection-state" autocomplete="off" autocapitalize="none" spellcheck="false">
-                  <button type="button" id="save-connection">저장</button>
-                </div>
-                <p id="connection-state" role="status"></p>
-              </details>
-            </div>
-            <button class="primary save" type="submit" id="save-song">곡 저장</button>
+              <p id="connection-state" role="status"></p>
+            </details>
           </div>
-        </fieldset>
-      </form>
-      <p id="registration-state" role="status"></p>
-    </section>
+        </div>
+      </section>
 
-    <aside class="app-notices">
-      <p id="install-hint">Safari의 공유 메뉴에서 ‘홈 화면에 추가’를 선택한 뒤 홈 화면에서 앱을 열어 곡을 등록하세요.</p>
-      <p id="offline-state" role="status"></p>
-      <p id="storage-state" role="status"></p>
-    </aside>
-  </main>
-  <dialog class="sheet" id="backup-dialog" aria-labelledby="backup-heading">
-    <header class="screen-header">
-      <h2 id="backup-heading">백업·복원</h2>
-      <button type="button" id="close-backup" autofocus>닫기</button>
-    </header>
-    <fieldset id="backup-fields" class="page-actions" aria-label="백업과 복원" disabled>
-      <button type="button" id="prepare-backup">전체 백업 준비</button>
-      <label class="file-picker">백업 복원<input type="file" id="restore-file"></label>
-      <button type="button" id="share-backup" hidden>공유·저장</button>
+      <section class="body paper-body" data-step="lines" aria-label="줄 표시">
+        <div class="paper" id="paper"><img id="paper-image" alt="" draggable="false"><div id="boxes"></div></div>
+      </section>
+
+      <section class="body" data-step="sync" aria-label="시작 맞추기">
+        <div class="big" id="sync-ready"><button type="button" class="go" id="sync-play" disabled>음악 틀기</button></div>
+        <div class="sync" id="sync-tap">
+          <div class="next">
+            <div id="sync-current"></div>
+            <p class="target" id="sync-target"></p>
+            <div id="sync-next"></div>
+          </div>
+          <button type="button" class="pad" id="pad"><span id="pad-label"></span><small>여기를 치세요</small></button>
+        </div>
+        <div class="next" id="sync-done"><p class="good" id="sync-done-text"></p><div id="sync-first"></div></div>
+      </section>
+
+      <footer class="foot">
+        <button type="button" data-step="pages" id="more-page">한 장 더 찍기</button>
+        <button type="button" data-step="pages" id="more-pick">사진 더 고르기</button>
+        <div class="count" data-step="lines" role="group" aria-label="쪽 넘기기" id="pager">
+          <button type="button" id="page-prev" aria-label="앞쪽">‹</button>
+          <output id="page-number"></output>
+          <button type="button" id="page-next" aria-label="다음 쪽">›</button>
+        </div>
+        <div class="count" data-step="lines" role="group" aria-label="한 줄에 들어 있는 마디 수">
+          <button type="button" id="count-less" aria-label="마디 수 줄이기">−</button>
+          <output id="count"></output>
+          <button type="button" id="count-more" aria-label="마디 수 늘리기">+</button>
+        </div>
+        <button type="button" data-step="sync" id="sync-undo">방금 친 것 취소</button>
+        <button type="button" data-step="sync" id="sync-fill">남은 줄 자동으로 채우기</button>
+        <button type="button" data-step="sync" id="sync-redo">다시 맞추기</button>
+        <button type="button" class="go" id="step-next"></button>
+      </footer>
+    </main>
+
+    <main class="screen play" id="practice" hidden>
+      <header class="bar">
+        <button type="button" class="plain" id="back-to-songs">‹ 곡 목록</button>
+        <h2 id="practice-title" tabindex="-1"></h2>
+        <button type="button" id="open-fix" aria-haspopup="dialog">고치기</button>
+      </header>
+      <section class="sheet" id="sheet" aria-label="악보"></section>
+      <div class="ctl">
+        <input type="range" id="scrub" aria-label="재생 위치" min="0" max="0" step="any" value="0" disabled>
+        <p class="tip" id="tip" role="status"></p>
+        <div class="r">
+          <div class="count" role="group" aria-label="빠르기">
+            <button type="button" id="slower" aria-label="느리게">−</button>
+            <output id="speed"></output>
+            <button type="button" id="faster" aria-label="빠르게">+</button>
+          </div>
+          <button type="button" class="go" id="play-toggle" disabled>재생</button>
+          <button type="button" id="loop-toggle">마디 반복</button>
+        </div>
+      </div>
+    </main>
+  </div>
+  <video id="video" playsinline preload="metadata" aria-label="곡 영상" hidden></video>
+  <div id="toast" role="status" hidden><span></span><button type="button" hidden>되돌리기</button></div>
+
+  <dialog class="ask" id="fix-dialog" aria-labelledby="fix-heading">
+    <h2 id="fix-heading">무엇을 고칠까요?</h2>
+    <div class="stack">
+      <button type="button" id="fix-lines">줄 표시 고치기·지우기</button>
+      <button type="button" id="fix-sync">시작 다시 맞추기</button>
+      <button type="button" class="plain" id="close-fix">닫기</button>
+    </div>
+  </dialog>
+  <dialog class="ask" id="backup-dialog" aria-labelledby="backup-heading">
+    <h2 id="backup-heading">백업·복원</h2>
+    <fieldset id="backup-fields" class="stack" aria-label="백업과 복원">
+      <button type="button" id="prepare-backup">모든 곡 백업 만들기</button>
+      <button type="button" class="go" id="share-backup" hidden>백업 파일 저장하기</button>
+      <button type="button" id="pick-restore">백업 파일에서 되살리기</button>
+      <input type="file" id="restore-file" hidden>
     </fieldset>
     <p id="backup-state" role="status"></p>
-  </dialog>
-  <dialog class="sheet" id="pages-dialog" aria-labelledby="pages-heading">
-    <header class="screen-header">
-      <h2 id="pages-heading">페이지 관리</h2>
-      <button type="button" id="close-pages">닫기</button>
-    </header>
-    <select id="page-list" aria-label="페이지 선택" autofocus></select>
-    <div class="page-actions">
-      <button type="button" id="page-up">위로</button>
-      <button type="button" id="page-down">아래로</button>
-      <button type="button" id="adjust-page">보정</button>
-      <button class="danger" type="button" id="remove-page">목록에서 빼기</button>
-    </div>
-    <p id="pages-state" role="status"></p>
+    <div class="stack"><button type="button" class="plain" id="close-backup">닫기</button></div>
   </dialog>
   <dialog id="scan-dialog" aria-labelledby="scan-heading">
     <header class="screen-header">
       <button type="button" id="scan-cancel" autofocus>취소</button>
-      <h2 id="scan-heading">악보 보정 <span id="scan-step">① 원본</span></h2>
+      <h2 id="scan-heading">악보 모서리 맞추기 <span id="scan-step">① 원본</span></h2>
     </header>
     <div class="scan-body">
       <div class="scan-image">
@@ -133,161 +188,17 @@
       <div class="scan-controls">
         <p id="scan-status" role="status"></p>
         <div id="scan-options" hidden>
-          <label class="check-option"><input type="checkbox" id="scan-enhance"> 배경 보정</label>
+          <label class="check-option"><input type="checkbox" id="scan-enhance"> 종이를 하얗게</label>
         </div>
         <div class="page-actions">
-          <button type="button" id="scan-back" hidden>모서리 다시</button>
+          <button type="button" id="scan-back" hidden>모서리 다시 맞추기</button>
           <button type="button" id="scan-retake-button" hidden>다시 찍기</button>
           <input type="file" id="scan-retake" accept="image/*" capture="environment" hidden>
         </div>
-        <button class="primary" type="button" id="scan-preview" hidden>미리보기</button>
-        <button class="primary" type="button" id="scan-use" hidden>악보 추가</button>
+        <button class="go" type="button" id="scan-preview" hidden>미리보기</button>
+        <button class="go" type="button" id="scan-use" hidden>악보 추가</button>
       </div>
     </div>
   </dialog>
-  <template id="practice-template">
-    <section id="practice" aria-labelledby="practice-heading">
-      <header class="screen-header practice-header">
-        <button type="button" id="back-to-songs">곡 목록</button>
-        <h2 id="practice-heading"></h2>
-        <div class="modes" role="group" aria-label="작업 모드">
-          <button type="button" id="practice-mode" aria-pressed="true">연습</button>
-          <button type="button" id="edit-mode" aria-pressed="false">마디 편집</button>
-        </div>
-      </header>
-      <div class="step-guide" id="step-guide">
-        <p id="step-text" role="status"></p>
-        <div class="step-actions" id="step-actions">
-          <button class="primary" type="button" id="go-to-edit" aria-describedby="step-text" hidden>마디 편집으로</button>
-        </div>
-      </div>
-      <div class="score-scroll" tabindex="0" aria-label="악보">
-        <div class="score-pages score-browsing"></div>
-      </div>
-      <div class="practice-controls">
-        <video playsinline preload="metadata" aria-label="곡 영상"></video>
-        <footer class="practice-transport" aria-label="재생 및 마디 조작">
-          <div class="score-scrub">
-            <input type="range" id="scrub" aria-label="재생 위치" min="0" max="0" step="any" value="0" disabled>
-            <span id="play-time">0.0 / 0.0초</span>
-            <output id="loop-count" aria-live="off" hidden>반복 0회</output>
-          </div>
-          <div class="transport-actions">
-            <button class="primary" type="button" id="play-toggle" disabled>재생</button>
-            <div class="mode-actions" id="practice-actions">
-              <label for="play-rate">속도</label>
-              <select id="play-rate">
-                <option value="0.5">50%</option>
-                <option value="0.6">60%</option>
-                <option value="0.7">70%</option>
-                <option value="0.8">80%</option>
-                <option value="0.9">90%</option>
-                <option value="1">100%</option>
-              </select>
-              <button type="button" id="loop-select" aria-pressed="false">마디 반복</button>
-              <button type="button" id="clear-loop" hidden>반복 해제</button>
-              <span id="loop-hint" role="status"></span>
-            </div>
-            <div class="mode-actions" id="edit-actions" hidden>
-              <button type="button" id="draw-bar" aria-pressed="false">마디 추가</button>
-              <fieldset id="bar-editor" aria-label="선택 마디 조작" hidden>
-                <button type="button" id="stamp-start">여기서 시작</button>
-                <button type="button" id="stamp-zero" hidden>처음부터 시작</button>
-                <button type="button" id="bar-details" aria-haspopup="dialog" hidden>마디 수정</button>
-              </fieldset>
-            </div>
-            <button type="button" id="practice-more" aria-haspopup="dialog">더보기</button>
-          </div>
-          <p id="loop-state" role="status"></p>
-          <p id="practice-state" role="status" hidden></p>
-          <p id="media-state" role="status"></p>
-        </footer>
-      </div>
-      <dialog class="sheet" id="more-dialog" aria-labelledby="more-heading">
-        <header class="screen-header">
-          <h2 id="more-heading">더보기</h2>
-          <button type="button" id="close-more" autofocus>닫기</button>
-        </header>
-        <div class="sheet-group">
-          <h3>악보 보기</h3>
-          <div class="setting-row">
-            <span>맞춤</span>
-            <div class="modes" role="group" aria-label="악보 보기 방식">
-              <button type="button" id="fit-width" aria-pressed="true">폭에 맞춤</button>
-              <button type="button" id="fit-page" aria-pressed="false">한 쪽 전체</button>
-            </div>
-          </div>
-          <p id="score-view-state" role="status"></p>
-          <div class="setting-row" role="group" aria-label="악보 크기">
-            <span>크기</span>
-            <button type="button" id="zoom-out" data-zoom="-25" aria-label="악보 축소">−</button>
-            <output id="zoom-level" class="zoom-level"></output>
-            <button type="button" id="zoom-in" data-zoom="25" aria-label="악보 확대">+</button>
-          </div>
-        </div>
-        <div class="sheet-group" id="loop-group">
-          <h3>반복 구간 다듬기</h3>
-          <div class="time-row" role="group" aria-label="반복 시작 조정">
-            <span>시작</span><output id="loop-a"></output>
-            <button type="button" data-point="a" data-action="stamp" aria-label="반복 시작을 지금 위치로">지금 위치로</button>
-            <button type="button" data-point="a" data-action="back" aria-label="반복 시작을 0.1초 앞당기기">−0.1초</button>
-            <button type="button" data-point="a" data-action="forward" aria-label="반복 시작을 0.1초 늦추기">+0.1초</button>
-          </div>
-          <div class="time-row" role="group" aria-label="반복 끝 조정">
-            <span>끝</span><output id="loop-b"></output>
-            <button type="button" data-point="b" data-action="stamp" aria-label="반복 끝을 지금 위치로">지금 위치로</button>
-            <button type="button" data-point="b" data-action="back" aria-label="반복 끝을 0.1초 앞당기기">−0.1초</button>
-            <button type="button" data-point="b" data-action="forward" aria-label="반복 끝을 0.1초 늦추기">+0.1초</button>
-          </div>
-          <p class="now-time" aria-live="off"></p>
-          <p id="more-state" role="status"></p>
-          <div class="setting-row">
-            <label for="prep-time">반복 사이 쉬기</label>
-            <select id="prep-time">
-              <option value="0">0초</option>
-              <option value="1">1초</option>
-              <option value="2">2초</option>
-            </select>
-          </div>
-        </div>
-        <div class="sheet-group" id="tempo-group" hidden>
-          <h3>템포로 시간 자동 입력</h3>
-          <div class="tempo-fields">
-            <label for="tempo-bpm">템포(BPM)</label>
-            <label for="tempo-beats">한 마디 박 수</label>
-            <label for="tempo-row">한 줄 마디 수</label>
-            <input id="tempo-bpm" type="number" inputmode="numeric" min="30" max="300" placeholder="예: 120">
-            <select id="tempo-beats"><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option><option>7</option></select>
-            <select id="tempo-row"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select>
-          </div>
-          <p id="tempo-state" role="status"></p>
-        </div>
-      </dialog>
-      <dialog class="sheet" id="bar-dialog" aria-labelledby="bar-heading">
-        <header class="screen-header">
-          <h2 id="bar-heading"></h2>
-          <button type="button" id="close-bar-details" autofocus>닫기</button>
-        </header>
-        <div class="time-row" role="group" aria-label="마디 시작 조정">
-          <span>시작</span><output id="bar-start"></output>
-          <button type="button" id="restamp-start" aria-label="마디 시작을 지금 위치로">지금 위치로</button>
-          <button type="button" id="start-back" aria-label="마디 시작을 0.1초 앞당기기">−0.1초</button>
-          <button type="button" id="start-forward" aria-label="마디 시작을 0.1초 늦추기">+0.1초</button>
-        </div>
-        <div class="time-row" role="group" aria-label="마디 끝 조정">
-          <span>끝</span><output id="bar-end"></output>
-          <button type="button" id="stamp-end" aria-label="마디 끝을 지금 위치로">지금 위치로</button>
-          <button type="button" id="end-back" aria-label="마디 끝을 0.1초 앞당기기">−0.1초</button>
-          <button type="button" id="end-forward" aria-label="마디 끝을 0.1초 늦추기">+0.1초</button>
-        </div>
-        <div class="end-source">
-          <p id="end-source"></p>
-          <button type="button" id="clear-end">끝을 자동으로</button>
-        </div>
-        <p class="now-time" aria-live="off"></p>
-        <p id="bar-details-state" role="status"></p>
-      </dialog>
-    </section>
-  </template>
 </body>
 </html>
