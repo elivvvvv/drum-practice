@@ -81,6 +81,7 @@ function jpeg(canvas, name) {
 export function editScan(file, { root, allowRetake }) {
   const get = (id) => root.querySelector(`#scan-${id}`);
   const status = get('status');
+  const step = get('step');
   const original = get('original');
   const surface = get('surface');
   const outline = get('outline');
@@ -88,7 +89,7 @@ export function editScan(file, { root, allowRetake }) {
   const preview = get('preview');
   const result = get('result');
   const use = get('use');
-  use.textContent = allowRetake ? '악보에 추가' : '보정 적용';
+  use.textContent = allowRetake ? '악보 추가' : '보정 적용';
   const back = get('back');
   const options = get('options');
   const enhance = get('enhance');
@@ -129,6 +130,7 @@ export function editScan(file, { root, allowRetake }) {
 
   function controls() {
     const showingResult = Boolean(warped);
+    step.textContent = showingResult ? '② 결과' : '① 원본';
     original.hidden = !canvas || showingResult;
     result.hidden = options.hidden = back.hidden = use.hidden = !showingResult;
     preview.hidden = !canvas || showingResult;

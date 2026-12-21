@@ -23,7 +23,10 @@ export function mountScore(root, { bundle, onBarTap, onBox }) {
   const urls = [];
   const layers = new Map();
   const marks = new Map();
+  const draft = document.createElement('span');
+  draft.className = 'score-mark score-draft';
   let active = null;
+  let selected = null;
 
   for (const [index, pageId] of song.pageIds.entries()) {
     const { blob, mime } = assets.find(({ id }) => id === pageId);
@@ -95,6 +98,7 @@ export function mountScore(root, { bundle, onBarTap, onBox }) {
     for (const layer of layers.values()) layer.replaceChildren();
     marks.clear();
     active = null;
+    selected = null;
     for (const [index, bar] of bars.entries()) {
       const mark = document.createElement('span');
       const button = document.createElement('button');
@@ -113,6 +117,22 @@ export function mountScore(root, { bundle, onBarTap, onBox }) {
   renderBars();
   return {
     renderBars,
+    setLoopBars(loopBars) {
+      const ids = new Set(loopBars.map(({ id }) => id));
+      for (const [id, mark] of marks) mark.classList.toggle('looped', ids.has(id));
+    },
+    select(bar, firstId) {
+      const id = firstId ?? bar?.id;
+      if (id !== selected) {
+        marks.get(selected)?.classList.remove('selected');
+        marks.get(id)?.classList.add('selected');
+        selected = id;
+      }
+      if (bar && !marks.has(bar.id)) {
+        place(draft, bar);
+        layers.get(bar.pageId).append(draft);
+      } else draft.remove();
+    },
     highlight(id) {
       if (id === active) return;
       marks.get(active)?.classList.remove('active');

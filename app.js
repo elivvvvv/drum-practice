@@ -3,7 +3,7 @@ import { openRepo } from './db.js';
 import { createPlayer } from './player.js';
 import { editScan } from './scan-ui.js';
 import { mountScore } from './score.js';
-import { activeBar, endOf, nudge, rangeFor } from './timing.js';
+import { activeBar, barsForRange, endOf, nudge, rangeFor } from './timing.js';
 
 const form = document.querySelector('#registration');
 const fields = document.querySelector('#registration-fields');
@@ -15,8 +15,17 @@ const scanDialog = document.querySelector('#scan-dialog');
 const mediaInput = document.querySelector('#media');
 const mediaFilename = document.querySelector('#media-filename');
 const pageList = document.querySelector('#page-list');
+const pagesDialog = document.querySelector('#pages-dialog');
+const managePages = document.querySelector('#manage-pages');
+const pageUp = document.querySelector('#page-up');
+const pageDown = document.querySelector('#page-down');
+const adjustPage = document.querySelector('#adjust-page');
+const pagesState = document.querySelector('#pages-state');
 const songList = document.querySelector('#song-list');
 const libraryState = document.querySelector('#library-state');
+const backupDialog = document.querySelector('#backup-dialog');
+const openBackup = document.querySelector('#open-backup');
+const closeBackup = document.querySelector('#close-backup');
 const backupFields = document.querySelector('#backup-fields');
 const prepareBackup = document.querySelector('#prepare-backup');
 const shareBackup = document.querySelector('#share-backup');
@@ -48,6 +57,16 @@ closeRegistration.addEventListener('click', () => {
   library.hidden = false;
   openRegistration.focus();
 });
+
+openBackup.addEventListener('click', () => backupDialog.showModal());
+closeBackup.addEventListener('click', () => backupDialog.close());
+backupDialog.addEventListener('cancel', (event) => {
+  if (closeBackup.disabled) event.preventDefault();
+});
+
+function setBackupBusy(busy) {
+  backupFields.disabled = closeBackup.disabled = busy;
+}
 
 const serviceWorker = globalThis.navigator?.serviceWorker;
 if (serviceWorker) {
@@ -94,68 +113,84 @@ function makeAsset(file, mime) {
   return { id: crypto.randomUUID(), mime, blob };
 }
 
-function renderPages() {
-  pageList.replaceChildren();
-  pageList.hidden = pages.length === 0;
-  for (const [index, file] of pages.entries()) {
-    const row = document.createElement('li');
-    const name = document.createElement('span');
-    const actions = document.createElement('div');
-    row.className = 'page-row';
-    actions.className = 'page-actions';
-    name.textContent = file.name;
-
-    const controls = [['위로', -1], ['아래로', 1], ['삭제', 0]];
-    for (const [actionIndex, [label, offset]] of controls.entries()) {
-      const button = document.createElement('button');
-      const target = index + offset;
-      button.type = 'button';
-      button.textContent = label;
-      if (offset === 0) button.className = 'danger';
-      button.setAttribute('aria-label', `${label} (${file.name}, ${index + 1}번째 악보)`);
-      button.disabled = target < 0 || target >= pages.length;
-      button.addEventListener('click', () => {
-        pages.splice(index, 1);
-        if (offset !== 0) pages.splice(target, 0, file);
-        renderPages();
-        const nextRow = pageList.children[Math.min(target, pages.length - 1)];
-        const nextAction = nextRow?.querySelectorAll('button')[actionIndex];
-        const fallback = nextRow?.querySelector('button:not(:disabled)') ?? pageInput;
-        (nextAction && !nextAction.disabled ? nextAction : fallback).focus();
-      });
-      actions.append(button);
-    }
-    const edit = document.createElement('button');
-    edit.type = 'button';
-    edit.textContent = '보정';
-    edit.setAttribute('aria-label', `보정 (${file.name}, ${index + 1}번째 악보)`);
-    edit.addEventListener('click', () => scanPage(file, index, edit));
-    actions.append(edit);
-    row.append(name, actions);
-    pageList.append(row);
-  }
+function updatePageActions() {
+  pageUp.disabled = pageList.selectedIndex <= 0;
+  pageDown.disabled = pageList.selectedIndex >= pages.length - 1;
 }
+
+function renderPages(index = Math.max(0, pageList.selectedIndex)) {
+  pageList.replaceChildren();
+  for (const [position, file] of pages.entries()) {
+    const option = document.createElement('option');
+    option.textContent = `${position + 1}. ${file.name}`;
+    pageList.append(option);
+  }
+  pageList.selectedIndex = Math.min(index, pages.length - 1);
+  document.querySelector('#registered-pages').hidden = pages.length === 0;
+  document.querySelector('#page-count').textContent = `악보 ${pages.length}장`;
+  updatePageActions();
+}
+
+managePages.addEventListener('click', () => {
+  showStatus(pagesState);
+  pagesDialog.showModal();
+});
+document.querySelector('#close-pages').addEventListener('click', () => pagesDialog.close());
+pageList.addEventListener('change', () => {
+  updatePageActions();
+  showStatus(pagesState);
+});
+for (const [button, offset] of [[pageUp, -1], [pageDown, 1]]) {
+  button.addEventListener('click', () => {
+    const from = pageList.selectedIndex;
+    const to = from + offset;
+    [pages[from], pages[to]] = [pages[to], pages[from]];
+    renderPages(to);
+    showStatus(pagesState);
+    if (button.disabled) pageList.focus();
+  });
+}
+document.querySelector('#remove-page').addEventListener('click', () => {
+  const index = pageList.selectedIndex;
+  pages.splice(index, 1);
+  renderPages(index);
+  if (!pages.length) {
+    pagesDialog.close();
+    pageInput.focus();
+  } else {
+    showStatus(pagesState, '선택한 페이지를 목록에서 뺐습니다.');
+    pageList.focus();
+  }
+});
+adjustPage.addEventListener('click', () => {
+  const index = pageList.selectedIndex;
+  return scanPage(pages[index], index, adjustPage);
+});
 
 async function scanPage(file, index, trigger) {
   if (fields.disabled) return;
+  const fromPages = index !== null;
+  const state = fromPages ? pagesState : registrationState;
+  if (fromPages) pagesDialog.close();
   fields.disabled = true;
-  showStatus(registrationState);
+  closeRegistration.disabled = true;
+  showStatus(state);
   try {
-    const result = await editScan(file, { root: scanDialog, allowRetake: index === null });
+    const result = await editScan(file, { root: scanDialog, allowRetake: !fromPages });
     if (result.action === 'use') {
-      if (index === null) pages.push(result.file);
-      else pages[index] = result.file;
-      renderPages();
-      if (index !== null) trigger = pageList.children[index].querySelector('button:last-child');
-      showStatus(registrationState, index === null ? '촬영한 악보를 추가했습니다.' : '보정한 악보로 바꿨습니다.');
+      if (fromPages) pages[index] = result.file;
+      else pages.push(result.file);
+      renderPages(index ?? pages.length - 1);
+      showStatus(state, fromPages ? '보정한 악보로 바꿨습니다.' : '촬영한 악보를 추가했습니다.');
     } else if (result.action === 'error') {
-      showStatus(registrationState, result.message, 'error');
+      showStatus(state, result.message, 'error');
     }
   } catch {
-    showStatus(registrationState, '악보 보정을 열 수 없습니다. 다시 시도해 주세요.', 'error');
+    showStatus(state, '악보 보정을 열 수 없습니다. 다시 시도해 주세요.', 'error');
   } finally {
-    fields.disabled = false;
-    trigger?.focus();
+    fields.disabled = closeRegistration.disabled = false;
+    if (fromPages) pagesDialog.showModal();
+    trigger.focus();
   }
 }
 
@@ -204,68 +239,20 @@ async function openSong(songId, button) {
 
 function showPractice(bundle, songButton) {
   const { song, assets, bars } = bundle;
-  const panel = document.createElement('section');
-  panel.id = 'practice';
-  panel.setAttribute('aria-labelledby', 'practice-heading');
-  panel.innerHTML = `
-    <header class="screen-header">
-      <button type="button" id="back-to-songs">곡 목록</button>
-      <h2 id="practice-heading"></h2>
-    </header>
-    <div class="score-panel">
-      <div class="score-tools" role="group" aria-label="악보 조작">
-        <button type="button" id="draw-bar" aria-pressed="false">마디 추가</button>
-        <button type="button" id="zoom-out" aria-label="악보 축소">−</button>
-        <output id="zoom-level"></output>
-        <button type="button" id="zoom-in" aria-label="악보 확대">+</button>
-      </div>
-      <p id="draw-hint" hidden>악보에서 마디의 한 모서리부터 반대쪽 모서리까지 드래그하세요.</p>
-      <div class="score-scroll" tabindex="0" aria-label="악보">
-        <div class="score-browsing"></div>
-      </div>
-      <div class="score-scrub">
-        <input type="range" id="scrub" aria-label="재생 위치" min="0" max="0" step="any" value="0" disabled>
-        <span id="play-time">0.0 / 0.0초</span>
-      </div>
-    </div>
-    <div class="practice-controls">
-      <div class="practice-settings">
-        <fieldset id="bar-editor" hidden>
-          <legend></legend>
-          <div class="practice-actions">
-            <span id="bar-start"></span>
-            <button type="button" id="stamp-start">마디 시작 찍기</button>
-            <button type="button" id="start-back" aria-label="시작 시각 0.1초 줄이기">−0.1초</button>
-            <button type="button" id="start-forward" aria-label="시작 시각 0.1초 늘리기">+0.1초</button>
-          </div>
-          <div class="practice-actions">
-            <span id="bar-end"></span>
-            <button type="button" id="stamp-end">끝 찍기</button>
-            <button type="button" id="end-back" aria-label="끝 시각 0.1초 줄이기">−0.1초</button>
-            <button type="button" id="end-forward" aria-label="끝 시각 0.1초 늘리기">+0.1초</button>
-            <button class="danger" type="button" id="clear-end">끝 지우기</button>
-          </div>
-          <label class="check-option"><input type="checkbox" id="bar-gap"> 다음 마디와 이어지지 않음</label>
-        </fieldset>
-        <p id="practice-state" role="status"></p>
-        <video playsinline preload="metadata" aria-label="곡 재생"></video>
-        <p id="media-state" role="status"></p>
-      </div>
-    </div>`;
-
+  const panel = document.querySelector('#practice-template').content.firstElementChild.cloneNode(true);
   const get = (selector) => panel.querySelector(selector);
-  const transport = document.querySelector('#practice-transport').content.cloneNode(true);
-  const settings = get('.practice-settings');
   const video = get('video');
-  settings.prepend(transport.querySelector('.loop-controls'));
-  settings.insertBefore(transport.querySelector('.loop-options'), video);
-  get('.practice-controls').append(transport);
   const close = get('#back-to-songs');
   const scoreRoot = get('.score-browsing');
+  const practiceMode = get('#practice-mode');
+  const editMode = get('#edit-mode');
   const drawButton = get('#draw-bar');
   const drawHint = get('#draw-hint');
   const editor = get('#bar-editor');
   const status = get('#practice-state');
+  const barDetails = get('#bar-details');
+  const barDialog = get('#bar-dialog');
+  const barDetailsState = get('#bar-details-state');
   const gap = get('#bar-gap');
   const stampStart = get('#stamp-start');
   const stampEnd = get('#stamp-end');
@@ -274,8 +261,8 @@ function showPractice(bundle, songButton) {
   const endBack = get('#end-back');
   const endForward = get('#end-forward');
   const clearEnd = get('#clear-end');
-  const zoomIn = get('#zoom-in');
-  const zoomOut = get('#zoom-out');
+  const zoomButtons = panel.querySelectorAll('[data-zoom]');
+  const zoomLevels = panel.querySelectorAll('.zoom-level');
   const playButton = get('#play-toggle');
   const scrub = get('#scrub');
   const playTime = get('#play-time');
@@ -283,6 +270,10 @@ function showPractice(bundle, songButton) {
   const prep = get('#prep-time');
   const loopPoints = get('#loop-points');
   const loopState = get('#loop-state');
+  const loopSelect = get('#loop-select');
+  const more = get('#practice-more');
+  const moreDialog = get('#more-dialog');
+  const moreState = get('#more-state');
   const count = get('#loop-count');
   const mediaState = get('#media-state');
   const clearLoop = get('#clear-loop');
@@ -295,16 +286,25 @@ function showPractice(bundle, songButton) {
   let playing = false;
   let estimatedB = false;
   let loopError = '';
+  let loopSelection = null;
+  let loopWarning = '';
+  let editing = false;
 
   const score = mountScore(scoreRoot, {
     bundle,
     onBarTap(id) {
       if (drawing || saving) return;
-      selected = bars.find((bar) => bar.id === id);
-      seek(selected.start);
-      showStatus(status);
-      showEditor();
-      settings.scrollTop = 0;
+      const bar = bars.find((item) => item.id === id);
+      if (!bar) return;
+      if (editing) {
+        selected = bar;
+        showBarStatus();
+        showEditor();
+      } else if (loopSelection) {
+        return tapLoopBar(id);
+      } else {
+        seek(bar.start);
+      }
     },
     onBox(pageId, box) {
       if (!drawing || saving) return;
@@ -313,9 +313,6 @@ function showPractice(bundle, songButton) {
         start: null, end: null, joinsNext: true,
       };
       setDrawing(false);
-      showStatus(status, '곡을 재생하거나 탐색한 뒤 마디 시작을 찍으세요.');
-      showEditor();
-      settings.scrollTop = 0;
       if (!stampStart.disabled) stampStart.focus({ preventScroll: true });
     },
   });
@@ -335,16 +332,28 @@ function showPractice(bundle, songButton) {
     drawing = value;
     scoreRoot.classList.toggle('score-browsing', !value);
     drawButton.setAttribute('aria-pressed', String(value));
-    drawButton.textContent = value ? '그리기 취소' : '마디 추가';
-    drawHint.hidden = !value;
+    drawButton.textContent = value ? '그리기 취소' : '마디 그리기';
+    showBarStatus();
+    showEditor();
+  }
+
+  function setMode(value) {
+    if (editing === value || saving) return;
+    editing = value;
+    practiceMode.setAttribute('aria-pressed', String(!editing));
+    editMode.setAttribute('aria-pressed', String(editing));
+    get('#practice-actions').hidden = get('#loop-feedback').hidden = editing;
+    get('#edit-actions').hidden = status.hidden = drawHint.hidden = !editing;
+    loopSelection = null;
+    loopWarning = '';
+    setDrawing(false);
   }
 
   function setZoom(value) {
     zoom = value;
     scoreRoot.style.width = `${value}%`;
-    get('#zoom-level').textContent = `${value}%`;
-    zoomOut.disabled = value === 100;
-    zoomIn.disabled = value === 250;
+    for (const level of zoomLevels) level.textContent = `${value}%`;
+    for (const button of zoomButtons) button.disabled = Number(button.dataset.zoom) < 0 ? value === 100 : value === 250;
   }
 
   function selectedEnd() {
@@ -352,26 +361,43 @@ function showPractice(bundle, songButton) {
   }
 
   function showEditor() {
-    editor.hidden = !selected;
+    const current = editing && !drawing ? selected : null;
+    editor.hidden = !current;
     editor.disabled = saving;
-    close.disabled = saving;
+    close.disabled = practiceMode.disabled = editMode.disabled = saving;
     drawButton.disabled = saving;
     showTransport();
-    if (!selected) return;
+    score.select(current, loopSelection?.firstId);
+    if (!editing) return;
 
-    const index = bars.indexOf(selected);
+    const index = bars.indexOf(current);
+    drawHint.textContent = drawing ? '① 악보에서 마디의 두 모서리를 드래그하세요.'
+      : current && index < 0 ? '② 음악을 들으며 재생 위치를 맞추고 시작을 찍으세요.'
+      : current ? `${index + 1}번 마디 · ${current.start.toFixed(3)}초`
+      : '① 마디 그리기 → ② 음악 들으며 시작 찍기';
+    if (!current) return;
+
     const end = selectedEnd();
     const ready = durationKnown();
-    get('legend').textContent = index < 0 ? '새 마디' : `${index + 1}번 마디`;
-    get('#bar-start').textContent = `시작 ${selected.start == null ? '미지정' : `${selected.start.toFixed(3)}초`}`;
+    stampStart.textContent = index < 0 ? '시작 찍기' : '시작 다시 찍기';
+    stampEnd.hidden = barDetails.hidden = index < 0;
+    get('#bar-heading').textContent = `${index + 1}번 마디 세부 조정`;
+    get('#bar-start').textContent = selected.start == null ? '시작 미지정' : `시작 ${selected.start.toFixed(3)}초`;
     get('#bar-end').textContent = end
       ? `끝 ${end.sec.toFixed(3)}초${end.source === 'estimated' ? ' (추정)' : ''}`
       : '끝 미지정';
     stampStart.disabled = !ready;
-    startBack.disabled = startForward.disabled = stampEnd.disabled = !ready || index < 0;
-    endBack.disabled = endForward.disabled = !ready || !end;
-    clearEnd.disabled = selected.end == null;
+    stampEnd.disabled = !ready;
+    endBack.disabled = endForward.disabled = saving || !ready || !end;
+    startBack.disabled = startForward.disabled = saving || !ready;
+    clearEnd.disabled = saving || selected.end == null;
+    gap.disabled = saving;
     gap.checked = !selected.joinsNext;
+  }
+
+  function showBarStatus(message, tone) {
+    showStatus(status, message, tone);
+    showStatus(barDetailsState, message, tone);
   }
 
   function updateTime(sec) {
@@ -394,24 +420,39 @@ function showPractice(bundle, songButton) {
     rate.disabled = prep.disabled = !ready || saving;
     rate.value = savedRate;
     prep.value = prepSec;
-    clearLoop.disabled = saving || (a === null && b === null);
+    clearLoop.hidden = a === null && b === null;
+    clearLoop.disabled = saving;
+    loopSelect.hidden = !clearLoop.hidden;
+    loopSelect.disabled = saving || (!loopSelection && (!ready || !bars.length));
+    loopSelect.textContent = loopSelection ? '선택 취소' : '구간 반복';
+    loopSelect.setAttribute('aria-pressed', String(Boolean(loopSelection)));
     loopPoints.textContent = `A ${a === null ? '미지정' : `${a.toFixed(3)}초`} · B ${b === null ? '미지정' : `${b.toFixed(3)}초${estimatedB ? ' (추정)' : ''}`}`;
 
-    const end = selectedEnd();
     for (const button of pointButtons) {
       const { point, action } = button.dataset;
-      const available = action === 'stamp' || (action === 'bar'
-        ? (point === 'a' ? selected?.start != null : Boolean(end))
-        : song.loop[point] !== null);
-      button.disabled = !ready || saving || !available;
-      if (point === 'b' && action === 'bar') {
-        button.textContent = end?.source === 'estimated' ? '선택 마디 끝 (추정)' : '선택 마디 끝';
-      }
+      button.disabled = !ready || saving || (action !== 'stamp' && song.loop[point] === null);
     }
-    const invalid = ready && a !== null && b !== null && !hasLoop();
-    if (loopError) showStatus(loopState, loopError, 'error');
-    else if (invalid) showStatus(loopState, 'A는 B보다 앞에, B는 곡 길이 안에 지정해 주세요.', 'warning');
-    else showStatus(loopState);
+    const looping = hasLoop();
+    const range = looping ? barsForRange(bars, a, b, video.duration) : null;
+    let rangeLabel = '';
+    if (range) {
+      const { first, last } = range;
+      const numbers = first === last ? `${first + 1}` : `${first + 1}–${last + 1}`;
+      rangeLabel = `반복 ${numbers}번 마디`;
+    } else if (looping) {
+      rangeLabel = `반복 ${a.toFixed(1)}–${b.toFixed(1)}초`;
+    }
+    score.setLoopBars(range ? bars.slice(range.first, range.last + 1) : []);
+
+    const invalid = ready && a !== null && b !== null && !looping;
+    const invalidMessage = invalid ? 'A는 B보다 앞에, B는 곡 길이 안에 지정해 주세요.' : '';
+    const prompt = loopSelection
+      ? (loopSelection.firstId ? '끝 마디를 누르세요.' : '시작 마디를 누르세요.')
+      : (looping || bars.length) ? '' : '악보에서 반복하려면 마디 편집에서 먼저 표시하세요.';
+    const notice = loopError || loopWarning || invalidMessage || prompt;
+    showStatus(loopState, [rangeLabel, notice].filter(Boolean).join(' · '),
+      loopError ? 'error' : loopWarning || invalid ? 'warning' : '');
+    showStatus(moreState, loopError || invalidMessage, loopError ? 'error' : invalid ? 'warning' : '');
   }
 
   function setPlaying(value) {
@@ -427,7 +468,7 @@ function showPractice(bundle, songButton) {
   }
 
   async function saveLoop(changes, estimated = estimatedB) {
-    if (saving) return;
+    if (saving) return false;
     const loop = { ...song.loop, ...changes };
     saving = true;
     loopError = '';
@@ -437,13 +478,37 @@ function showPractice(bundle, songButton) {
       song.loop = loop;
       estimatedB = estimated;
       player.setLoop(loop);
+      return true;
     } catch (error) {
       loopError = error.name === 'QuotaExceededError'
         ? quotaMessage : '반복 설정을 저장하지 못했습니다. 다시 시도해 주세요.';
+      return false;
     } finally {
       saving = false;
       showEditor();
     }
+  }
+
+  async function tapLoopBar(id) {
+    loopError = loopWarning = '';
+    if (!loopSelection.firstId) {
+      loopSelection.firstId = id;
+    } else {
+      const first = bars.findIndex((bar) => bar.id === loopSelection.firstId);
+      const last = bars.findIndex((bar) => bar.id === id);
+      if (last < first) {
+        loopWarning = '시작 마디부터 뒤쪽으로 끝 마디를 다시 선택하세요.';
+      } else {
+        const range = rangeFor(bars, loopSelection.firstId, id, video.duration);
+        if (!range) {
+          loopWarning = '끝 시각을 정할 수 없습니다. 마디 편집에서 끝을 찍으세요.';
+        } else if (await saveLoop(range, endOf(bars, last, video.duration).source === 'estimated')) {
+          loopSelection = null;
+          if (!playing) seek(range.a);
+        }
+      }
+    }
+    showEditor();
   }
 
   async function saveBar(changes) {
@@ -460,11 +525,11 @@ function showPractice(bundle, songButton) {
     const previous = bars[slot - 1];
     const next = bars[slot + 1];
     if ((previous && bar.start <= previous.start) || (next && bar.start >= next.start)) {
-      showStatus(status, '마디 시작 시각은 앞뒤 마디와 겹치지 않도록 순서대로 찍어 주세요.', 'warning');
+      showBarStatus('마디 시작 시각은 앞뒤 마디와 겹치지 않도록 순서대로 찍어 주세요.', 'warning');
       return;
     }
     if (bar.start >= video.duration || (bar.end != null && bar.end <= bar.start)) {
-      showStatus(status, '마디 시작은 곡 끝보다 앞서야 하고, 마디 끝은 시작보다 뒤여야 합니다.', 'warning');
+      showBarStatus('마디 시작은 곡 끝보다 앞서야 하고, 마디 끝은 시작보다 뒤여야 합니다.', 'warning');
       return;
     }
 
@@ -472,15 +537,15 @@ function showPractice(bundle, songButton) {
     updated[slot] = bar;
     saving = true;
     showEditor();
-    showStatus(status, '마디를 저장하는 중입니다.');
+    showBarStatus('마디를 저장하는 중입니다.');
     try {
       await repo.savePractice(song.id, updated, song.loop);
       bars[slot] = selected = bar;
       if (index < 0) score.renderBars();
       updateTime(video.currentTime);
-      showStatus(status, '마디를 저장했습니다.');
+      showBarStatus('마디를 저장했습니다.');
     } catch (error) {
-      showStatus(status, error.name === 'QuotaExceededError'
+      showBarStatus(error.name === 'QuotaExceededError'
         ? quotaMessage : '마디를 저장하지 못했습니다. 다시 시도해 주세요.', 'error');
     } finally {
       saving = false;
@@ -503,8 +568,18 @@ function showPractice(bundle, songButton) {
     songButton.lastElementChild.textContent = `마디 ${bars.length}개`;
     songButton.focus();
   });
-  zoomIn.addEventListener('click', () => setZoom(zoom + 25));
-  zoomOut.addEventListener('click', () => setZoom(zoom - 25));
+  practiceMode.addEventListener('click', () => setMode(false));
+  editMode.addEventListener('click', () => setMode(true));
+  for (const button of zoomButtons) {
+    button.addEventListener('click', () => setZoom(zoom + Number(button.dataset.zoom)));
+  }
+  more.addEventListener('click', () => moreDialog.showModal());
+  get('#close-more').addEventListener('click', () => moreDialog.close());
+  barDetails.addEventListener('click', () => {
+    showBarStatus();
+    barDialog.showModal();
+  });
+  get('#close-bar-details').addEventListener('click', () => barDialog.close());
   drawButton.addEventListener('click', () => setDrawing(!drawing));
   stampStart.addEventListener('click', () => saveBar({ start: nudge(video.currentTime, 0, video.duration) }));
   stampEnd.addEventListener('click', () => saveBar({ end: nudge(video.currentTime, 0, video.duration) }));
@@ -524,26 +599,31 @@ function showPractice(bundle, songButton) {
   scrub.addEventListener('input', () => seek(scrub.valueAsNumber));
   rate.addEventListener('change', () => saveLoop({ rate: Number(rate.value) }));
   prep.addEventListener('change', () => saveLoop({ prepSec: Number(prep.value) }));
-  clearLoop.addEventListener('click', () => saveLoop({ a: null, b: null }, false));
+  loopSelect.addEventListener('click', () => {
+    loopSelection = loopSelection ? null : { firstId: null };
+    loopError = loopWarning = '';
+    showEditor();
+  });
+  clearLoop.addEventListener('click', async () => {
+    const focused = document.activeElement === clearLoop;
+    const saved = await saveLoop({ a: null, b: null }, false);
+    if (focused && (document.activeElement === document.body || document.activeElement === clearLoop)) {
+      const next = saved ? (loopSelect.disabled ? more : loopSelect) : clearLoop;
+      next.focus();
+    }
+  });
   for (const button of pointButtons) {
-    button.addEventListener('click', () => {
+    button.addEventListener('click', async () => {
       const { point, action } = button.dataset;
-      let sec = video.currentTime;
-      let steps = 0;
-      let estimated = false;
-      if (action === 'bar') {
-        if (point === 'a') sec = selected.start;
-        else {
-          const range = rangeFor(bars, selected.id, selected.id, video.duration);
-          if (!range) return;
-          sec = range.b;
-          estimated = selectedEnd().source === 'estimated';
-        }
-      } else if (action !== 'stamp') {
-        sec = song.loop[point];
-        steps = action === 'back' ? -1 : 1;
+      const stamp = action === 'stamp';
+      const sec = stamp ? video.currentTime : song.loop[point];
+      const steps = stamp ? 0 : action === 'back' ? -1 : 1;
+      const saved = await saveLoop({ [point]: nudge(sec, steps, video.duration) }, point === 'a' && estimatedB);
+      if (saved && loopSelection) {
+        loopSelection = null;
+        loopWarning = '';
+        showEditor();
       }
-      void saveLoop({ [point]: nudge(sec, steps, video.duration) }, point === 'b' ? estimated : estimatedB);
     });
   }
   document.addEventListener('visibilitychange', visibilityChanged);
@@ -560,8 +640,7 @@ function showPractice(bundle, songButton) {
     rate.add(new Option(`${song.loop.rate * 100}%`, song.loop.rate));
   }
   if (media.mime.startsWith('audio/')) {
-    video.classList.add('audio-media');
-    video.setAttribute('aria-hidden', 'true');
+    video.hidden = true;
   }
   player.load(media.blob.slice(0, media.blob.size, media.mime));
   player.setLoop(song.loop);
@@ -581,7 +660,7 @@ pageInput.addEventListener('change', () => {
     return;
   }
   pages.push(...files);
-  renderPages();
+  renderPages(pages.length - files.length);
   showStatus(registrationState);
 });
 
@@ -607,7 +686,7 @@ try {
     songs.forEach(({ id }, index) => barCounts.set(id, counts[index]));
   }
   renderSongs(songs);
-  fields.disabled = backupFields.disabled = openRegistration.disabled = false;
+  fields.disabled = backupFields.disabled = openRegistration.disabled = openBackup.disabled = false;
 } catch (error) {
   showStatus(libraryState, error.name === 'QuotaExceededError'
     ? quotaMessage : '이 기기에서 곡 저장소를 열 수 없습니다.', 'error');
@@ -615,7 +694,8 @@ try {
 
 let backupFile;
 prepareBackup.addEventListener('click', async () => {
-  backupFields.disabled = shareBackup.hidden = true;
+  setBackupBusy(true);
+  shareBackup.hidden = true;
   backupFile = null;
   showStatus(backupState, '전체 백업을 준비하는 중입니다.');
   try {
@@ -628,13 +708,13 @@ prepareBackup.addEventListener('click', async () => {
   } catch {
     showStatus(backupState, '백업을 준비하지 못했습니다. 다시 시도해 주세요.', 'error');
   } finally {
-    backupFields.disabled = false;
+    setBackupBusy(false);
   }
 });
 
 shareBackup.addEventListener('click', async () => {
   if (!backupFile) return;
-  backupFields.disabled = true;
+  setBackupBusy(true);
   try {
     const data = { files: [backupFile] };
     try {
@@ -663,7 +743,7 @@ shareBackup.addEventListener('click', async () => {
   } catch {
     showStatus(backupState, '백업 파일을 다운로드하지 못했습니다. 다시 시도해 주세요.', 'error');
   } finally {
-    backupFields.disabled = false;
+    setBackupBusy(false);
   }
 });
 
@@ -672,7 +752,7 @@ restoreFile.addEventListener('change', async () => {
   restoreFile.value = '';
   if (!file) return;
 
-  backupFields.disabled = true;
+  setBackupBusy(true);
   showStatus(backupState, '백업 파일을 확인하는 중입니다.');
   let bundles;
   try {
@@ -689,7 +769,7 @@ restoreFile.addEventListener('change', async () => {
       : error.name === 'QuotaExceededError' ? quotaMessage : '백업을 복원하지 못했습니다. 다시 시도해 주세요.';
     showStatus(backupState, message, 'error');
   } finally {
-    backupFields.disabled = false;
+    setBackupBusy(false);
   }
 });
 

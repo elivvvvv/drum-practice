@@ -50,6 +50,19 @@ export function rangeFor(bars, firstId, lastId, duration) {
   return end ? { a: bars[first].start, b: end.sec } : null;
 }
 
+export function barsForRange(bars, a, b, duration) {
+  const tolerance = 1e-6;
+  const first = bars.findIndex(({ start }) => Math.abs(start - a) < tolerance);
+  if (first < 0) return null;
+
+  const last = bars.findLastIndex(({ start }, index) => {
+    if (index < first || start >= b) return false;
+    const end = endOf(bars, index, duration);
+    return end && Math.abs(end.sec - b) < tolerance;
+  });
+  return last < 0 ? null : { first, last };
+}
+
 export function nudge(sec, steps, duration) {
   return Math.min(duration, Math.max(0, sec + steps / 10));
 }
