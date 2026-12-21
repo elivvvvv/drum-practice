@@ -64,6 +64,8 @@
 
           <label for="pages">악보 추가 (PNG, JPG)</label>
           <input id="pages" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" multiple>
+          <button type="button" id="take-page">악보 찍기</button>
+          <input id="capture-page" type="file" accept="image/*" capture="environment" hidden>
           <ol id="page-list" class="rows" aria-label="악보 순서" hidden></ol>
 
           <label for="media">미디어 (MP3, MP4)</label>
@@ -75,6 +77,32 @@
       <p id="registration-state" role="status"></p>
     </section>
   </main>
+  <dialog id="scan-dialog" aria-labelledby="scan-heading">
+    <h2 id="scan-heading">악보 보정</h2>
+    <p id="scan-status" role="status"></p>
+    <div id="scan-original" hidden>
+      <div id="scan-surface"></div>
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        <polygon id="scan-outline" vector-effect="non-scaling-stroke"></polygon>
+      </svg>
+      <button type="button" class="scan-handle" aria-label="왼쪽 위 모서리"></button>
+      <button type="button" class="scan-handle" aria-label="오른쪽 위 모서리"></button>
+      <button type="button" class="scan-handle" aria-label="오른쪽 아래 모서리"></button>
+      <button type="button" class="scan-handle" aria-label="왼쪽 아래 모서리"></button>
+    </div>
+    <div id="scan-result" role="img" aria-label="원근 보정 미리보기" hidden></div>
+    <div id="scan-options" hidden>
+      <label class="scan-option"><input type="checkbox" id="scan-enhance"> 밝기·대비 정리</label>
+    </div>
+    <div class="page-actions">
+      <button type="button" id="scan-preview" hidden>펴서 자르기</button>
+      <button type="button" id="scan-back" hidden>모서리 다시 맞추기</button>
+      <button type="button" id="scan-use" hidden>사용</button>
+      <button type="button" id="scan-retake-button" hidden>다시 찍기</button>
+      <input type="file" id="scan-retake" accept="image/*" capture="environment" hidden>
+      <button type="button" id="scan-cancel" autofocus>취소</button>
+    </div>
+  </dialog>
   <template id="practice-transport">
     <footer class="practice-transport" aria-label="재생과 반복">
       <div class="practice-actions">

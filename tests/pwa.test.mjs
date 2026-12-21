@@ -63,6 +63,7 @@ test('하위 경로에서 시작 URL, 아이콘, 앱의 모든 자산을 찾고 
   assert.match(await read('app.js'), /\.register\(['"]\.\/sw\.js['"]\)/);
 
   const { entries } = await worker();
+  for (const name of ['scan.js', 'scan-ui.js']) assert.ok(entries.has(`${scope}${name}`));
   const files = new Set(['./index.html', ...manifest.icons.map(({ src }) => src)]);
   for (const [, link] of html.matchAll(/(?:href|src)="([^"]+)"/g)) files.add(link);
   for (const file of files) {
@@ -83,8 +84,8 @@ test('하위 경로에서 시작 URL, 아이콘, 앱의 모든 자산을 찾고 
 test('캐시가 갱신되면 이 설치 경로의 이전 버전만 삭제한다', async () => {
   const { handlers, caches } = await worker();
   const [current] = caches.keys();
-  assert.match(current, /^drum-practice:\/drum\/:v\d+$/);
-  const previous = current.replace(/v\d+$/, current.endsWith(':v0') ? 'v1' : 'v0');
+  assert.equal(current, 'drum-practice:/drum/:v3');
+  const previous = 'drum-practice:/drum/:v2';
   caches.set(previous, {});
   const otherScope = 'drum-practice:/other/:v1';
   caches.set(otherScope, {});
@@ -108,6 +109,8 @@ test('오프라인에서 시작 화면과 앱 모듈만 응답하고 개인 미�
   assert.equal(await fetch(`${scope}?source=home`, 'navigate'), `cached ${scope}index.html`);
   assert.equal(await fetch(`${scope}index.html`, 'navigate'), `cached ${scope}index.html`);
   assert.equal(await fetch(`${scope}app.js`), `cached ${scope}app.js`);
+  assert.equal(await fetch(`${scope}scan.js`), `cached ${scope}scan.js`);
+  assert.equal(await fetch(`${scope}scan-ui.js`), `cached ${scope}scan-ui.js`);
   assert.equal(fetch(`${scope}song.mp4`), undefined);
   assert.equal(fetch(`blob:${scope}media`), undefined);
   assert.equal(fetch('https://example.test/another/', 'navigate'), undefined);

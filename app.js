@@ -1,6 +1,7 @@
 import { pack, rekey, unpack } from './backup.js';
 import { openRepo } from './db.js';
 import { createPlayer } from './player.js';
+import { editScan } from './scan-ui.js';
 import { mountScore } from './score.js';
 import { activeBar, endOf, nudge, rangeFor } from './timing.js';
 
@@ -8,6 +9,9 @@ const form = document.querySelector('#registration');
 const fields = document.querySelector('#registration-fields');
 const titleInput = document.querySelector('#title');
 const pageInput = document.querySelector('#pages');
+const takePage = document.querySelector('#take-page');
+const capturePage = document.querySelector('#capture-page');
+const scanDialog = document.querySelector('#scan-dialog');
 const mediaInput = document.querySelector('#media');
 const pageList = document.querySelector('#page-list');
 const songList = document.querySelector('#song-list');
@@ -97,8 +101,37 @@ function renderPages() {
       });
       actions.append(button);
     }
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.textContent = '보정';
+    edit.setAttribute('aria-label', `보정 (${file.name}, ${index + 1}번째 악보)`);
+    edit.addEventListener('click', () => scanPage(file, index, edit));
+    actions.append(edit);
     row.append(name, actions);
     pageList.append(row);
+  }
+}
+
+async function scanPage(file, index, trigger) {
+  if (fields.disabled) return;
+  fields.disabled = true;
+  registrationState.textContent = '';
+  try {
+    const result = await editScan(file, { root: scanDialog, allowRetake: index === null });
+    if (result.action === 'use') {
+      if (index === null) pages.push(result.file);
+      else pages[index] = result.file;
+      renderPages();
+      if (index !== null) trigger = pageList.children[index].querySelector('button:last-child');
+      registrationState.textContent = index === null ? '촬영한 악보를 추가했습니다.' : '보정한 악보로 바꿨습니다.';
+    } else if (result.action === 'error') {
+      registrationState.textContent = result.message;
+    }
+  } catch {
+    registrationState.textContent = '악보 보정을 열 수 없습니다. 다시 시도해 주세요.';
+  } finally {
+    fields.disabled = false;
+    trigger?.focus();
   }
 }
 
@@ -487,6 +520,7 @@ function showPractice(bundle, songButton) {
 }
 
 pageInput.addEventListener('change', () => {
+  if (fields.disabled) return;
   const files = [...pageInput.files];
   pageInput.value = '';
   if (files.some((file) => !file.size || !fileType(file, imageTypes))) {
@@ -496,6 +530,13 @@ pageInput.addEventListener('change', () => {
   pages.push(...files);
   renderPages();
   registrationState.textContent = '';
+});
+
+takePage.addEventListener('click', () => capturePage.click());
+capturePage.addEventListener('change', () => {
+  const file = capturePage.files[0];
+  capturePage.value = '';
+  if (file) return scanPage(file, null, takePage);
 });
 
 let repo;
