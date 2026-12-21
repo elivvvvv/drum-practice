@@ -175,7 +175,7 @@ test('응답을 못 받았거나 올리다 끊겨도 다음에 이어서 맞춘�
   const { server, mac, ipad, id } = await pair(t);
   mac.edit(id, setStart(0.3));
   server.loseReply = true;
-  await assert.rejects(mac.sync(), SyncError);
+  assert.ok((await mac.once()).failure instanceof SyncError);
   server.loseReply = false;
   mac.edit(id, setStart(0.4));
   await mac.sync();
@@ -185,14 +185,20 @@ test('응답을 못 받았거나 올리다 끊겨도 다음에 이어서 맞춘�
 
   await mac.add('새 곡');
   server.breakUpload = true;
-  await assert.rejects(mac.sync(), SyncError);
+  const other = await ipad.add('다른 곡');
+  server.breakUpload = false;
+  await ipad.sync();
+  server.breakUpload = true;
+  // 올리지 못하는 곡이 있어도 다른 기기의 곡은 받는다.
+  assert.ok((await mac.once()).failure);
+  assert.ok(mac.songs.has(other));
   server.breakUpload = false;
   server.down = true;
   await assert.rejects(mac.sync(), /맥에 연결/);
   server.down = false;
   await mac.sync();
   await ipad.sync();
-  assert.deepEqual(ipad.titles(), ['곡', '새 곡']);
+  assert.deepEqual(ipad.titles(), ['곡', '다른 곡', '새 곡']);
 });
 
 test('열어 둔 곡은 바꾸지 않고, 받는 사이 고친 것도 잃지 않는다', async (t) => {

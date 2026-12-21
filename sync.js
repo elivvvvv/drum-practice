@@ -180,8 +180,10 @@ export async function syncSongs({ repo, connection, state, saveState, lock, skip
     try {
       await syncSong(id);
     } catch (error) {
-      if (error instanceof SyncError) throw Object.assign(error, { changed });
-      // 한 곡이 잘못되어도 나머지는 맞춘다.
+      // 맥과 연결이 끊긴 것이면 멈추고, 한 곡만 잘못된 것이면 나머지는 맞춘다.
+      if (error instanceof SyncError) {
+        await call('GET').catch((lost) => { throw Object.assign(lost, { changed }); });
+      }
       failure = error;
     }
   }
