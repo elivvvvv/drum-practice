@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { validateBundle } from '../db.js';
+
+function bundle() {
+  return {
+    song: {
+      id: 'song', title: '드럼 연습', pageIds: ['p2', 'p1'], mediaId: 'media',
+      loop: { a: null, b: null, rate: 1, prepSec: 0 },
+    },
+    assets: [
+      { id: 'p1', mime: 'image/png', blob: new Blob(['png']) },
+      { id: 'p2', mime: 'image/jpeg', blob: new Blob(['jpg']) },
+      { id: 'media', mime: 'audio/mpeg', blob: new Blob(['mp3']) },
+    ],
+    bars: [],
+  };
+}
+
+test('악보 순서를 유지하고 검증 중 원본 미디어를 읽지 않는다', () => {
+  const entry = bundle();
+  entry.assets[2].blob.arrayBuffer = () => assert.fail('원본 미디어를 읽었다');
+
+  assert.equal(validateBundle(entry), undefined);
+  assert.deepEqual(entry.song.pageIds, ['p2', 'p1']);
+});
+
+test('없는 미디어를 참조하는 곡을 거부한다', () => {
+  const entry = bundle();
+  entry.song.mediaId = 'missing';
+
+  assert.throws(() => validateBundle(entry), /미디어/);
+});
+
+test('악보가 없는 곡을 거부한다', () => {
+  const entry = bundle();
+  entry.song.pageIds = [];
+
+  assert.throws(() => validateBundle(entry), /악보/);
+});
+
+test('중복 에셋 ID와 지원하지 않는 미디어 형식을 거부한다', () => {
+  const duplicate = bundle();
+  duplicate.assets[1].id = 'p1';
+  assert.throws(() => validateBundle(duplicate), /중복/);
+
+  const unsupported = bundle();
+  unsupported.assets[2].mime = 'audio/wav';
+  assert.throws(() => validateBundle(unsupported), /MP3/);
+});
+
+test('곡의 악보를 참조하는 마디만 허용한다', () => {
+  const entry = bundle();
+  entry.bars.push({
+    id: 'bar', songId: 'song', pageId: 'p2', x: 0.25, y: 0.25, w: 0.5, h: 0.25,
+    start: 10, end: null, joinsNext: true,
+  });
+  assert.doesNotThrow(() => validateBundle(entry));
+
+  entry.bars[0].pageId = 'missing';
+  assert.throws(() => validateBundle(entry), /마디/);
+});

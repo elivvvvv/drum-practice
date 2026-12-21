@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>드럼 연습</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <main>
+    <h1>드럼 연습</h1>
+
+    <section aria-labelledby="library-heading">
+      <h2 id="library-heading">내 곡</h2>
+      <p id="library-state">곡 목록을 불러오는 중입니다.</p>
+      <ul id="song-list" class="rows" hidden></ul>
+    </section>
+
+    <section aria-labelledby="registration-heading">
+      <h2 id="registration-heading">곡 등록</h2>
+      <form id="registration">
+        <fieldset id="registration-fields" disabled>
+          <label for="title">곡명</label>
+          <input id="title" type="text" required>
+
+          <label for="pages">악보 추가 (PNG, JPG)</label>
+          <input id="pages" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" multiple>
+          <ol id="page-list" class="rows" aria-label="악보 순서" hidden></ol>
+
+          <label for="media">미디어 (MP3, MP4)</label>
+          <input id="media" type="file" accept=".mp3,.mp4,audio/mpeg,audio/mp4,video/mp4" required>
+
+          <button class="save" type="submit">곡 저장</button>
+        </fieldset>
+      </form>
+      <p id="registration-state" role="status"></p>
+    </section>
+  </main>
+</body>
+</html>
