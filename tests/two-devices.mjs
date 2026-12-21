@@ -117,7 +117,7 @@ async function device(name, [width, height]) {
       const id = crypto.randomUUID();
       const box = (i) => ({ pageId: page.id, x: .05, y: .1 + i * .2, w: .9, h: .1 });
       await repo.addAll([{ song: { id, title: ${JSON.stringify(title)}, pageIds: [page.id], mediaId: media.id, loop: { a: null, b: null, rate: 1, prepSec: 0 },
-        ...${draft} && { draft: { lines: [0, 1].map((i) => ({ ...box(i), count: 4, start: i ? null : 1.5 })) } } }, assets: [page, media],
+        ...${draft} && { tempo: { bpm: 92.5, beats: 3 }, draft: { lines: [0, 1].map((i) => ({ ...box(i), count: 4, start: i ? null : 1.5 })) } } }, assets: [page, media],
         bars: ${draft} ? [] : [0, 1].map((i) => ({ id: crypto.randomUUID(), songId: id, ...box(i), start: 1 + i * 3, end: null, joinsNext: false })) }]);
     })()`),
     find: (title) => run(`(async () => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { barsForRange, buildBars, endOf, endSec, fillStarts, linesOf } from '../timing.js';
+import { barsForRange, buildBars, endOf, endSec, lateBy, linesOf, shiftLines, timeLines } from '../timing.js';
 
 function bar(id, start, { end = null, joinsNext = true } = {}) {
   return { id, start, end, joinsNext };
@@ -95,13 +95,27 @@ test('같은 줄을 두 번 지나는 곡은 연주 순서대로 따로 묶는�
   assert.deepEqual(linesOf(bars, 60).map(({ first }) => first), [0, 2]);
 });
 
-test('남은 줄은 마디 평균 길이로 채우고 곡이 짧으면 끝을 넘지 않는다', () => {
-  const lines = [line(0.1, 2), line(0.2, 10, 2), line(0.3, null), line(0.4, null)];
-  assert.deepEqual(fillStarts(lines, 100).map(({ start }) => start), [2, 10, 14, 22]);
-  const short = fillStarts(lines, 20);
-  assert.deepEqual(short.map(({ start }) => start), [2, 10, 12, 16]);
-  assert.equal(buildBars(short, 20, 's', newId).at(-1).end, 20);
-  assert.equal(fillStarts([line(0.1, 2), line(0.2, null)], 20)[1].start, null);
+test('BPM과 첫 박만으로 모든 줄의 시작을 계산한다', () => {
+  // 90 BPM, 4박, 스틱 네 번(2.667초) 뒤에 시작하는 16마디
+  const four = [0.1, 0.3, 0.5, 0.7].map((y) => line(y, null));
+  const lines = timeLines(four, 8 / 3, { bpm: 90, beats: 4 });
+  assert.deepEqual(at(lines), [2.667, 13.333, 24, 34.667]);
+  const bars = buildBars(lines, 60, 's', newId);
+  assert.equal(bars.length, 16);
+  assert.ok(bars.every(({ start }, i) => Math.abs(start - 8 / 3 * (i + 1)) < 1e-9));
+  assert.ok(Math.abs(bars.at(-1).end - 45.333) < 0.001);
+  // 한 줄짜리 곡도 음악 끝까지 늘어나지 않고, 음악이 조금 먼저 끝나도 간격은 그대로다.
+  assert.deepEqual(at(buildBars(timeLines([line(0.1, 9)], 1, { bpm: 60, beats: 3 }), 60, 's', newId)), [1, 4, 7, 10]);
+  const cut = buildBars(lines, 44, 's', newId);
+  assert.deepEqual(at(cut), at(bars));
+  assert.equal(cut.at(-1).end, 44);
+  assert.ok(lateBy(lines, 44) < 0);
+  assert.ok(lateBy(lines, 42) > 0);
+});
+
+test('손으로 맞춘 곡은 간격을 그대로 두고 통째로 옮긴다', () => {
+  const lines = [{ ...line(0.1, 2), end: 6, bars: [bar('a', 2), bar('b', 4, { end: 6 })] }, line(0.3, 7)];
+  assert.deepEqual(shiftLines(lines, 0.5), [{ ...line(0.1, 2.5), end: 6.5, bars: [bar('a', 2.5), bar('b', 4.5, { end: 6.5 })] }, line(0.3, 7.5)]);
 });
 
 test('반복 구간을 마디 번호로 되찾는다', () => {

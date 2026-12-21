@@ -36,7 +36,7 @@
       <header class="bar">
         <button type="button" class="plain" id="step-back"></button>
         <ol class="steps" id="steps" aria-label="진행 단계">
-          <li><i></i><span>악보</span></li><li><i></i><span>음악</span></li><li><i></i><span>줄 표시</span></li><li><i></i><span>시작 맞추기</span></li>
+          <li><i></i><span>악보</span></li><li><i></i><span>음악</span></li><li><i></i><span>줄 표시</span></li><li><i></i><span>첫 박</span></li>
         </ol>
         <button type="button" class="plain" id="step-exit">나가기</button>
       </header>
@@ -82,17 +82,32 @@
         <div class="paper" id="paper"><img id="paper-image" alt="" draggable="false"><div id="boxes"></div></div>
       </section>
 
-      <section class="body" data-step="sync" aria-label="시작 맞추기">
-        <div class="big" id="sync-ready"><button type="button" class="go" id="sync-play" disabled>음악 틀기</button></div>
-        <div class="sync" id="sync-tap">
-          <div class="next">
-            <div id="sync-current"></div>
-            <p class="target" id="sync-target"></p>
-            <div id="sync-next"></div>
+      <section class="body" data-step="sync" aria-label="첫 박 맞추기">
+        <div class="tune" id="sync-ready">
+          <div class="next" id="sync-first"></div>
+          <div class="set">
+            <div><label for="bpm">BPM</label><input id="bpm" type="number" inputmode="decimal" min="30" max="300" step="any" placeholder="예: 90" autocomplete="off"></div>
+            <div><span id="beats-label">한 마디</span>
+              <div class="count" role="group" aria-labelledby="beats-label">
+                <button type="button" id="beats-less" aria-label="박 줄이기">−</button>
+                <output id="beats"></output>
+                <button type="button" id="beats-more" aria-label="박 늘리기">+</button>
+              </div>
+            </div>
+            <div id="first-row"><span id="first-label">첫 박<small>막대가 늦으면 −, 빠르면 +</small></span>
+              <div class="count" role="group" aria-labelledby="first-label">
+                <button type="button" id="first-less" aria-label="첫 박 0.05초 앞으로">−</button>
+                <output id="first"></output>
+                <button type="button" id="first-more" aria-label="첫 박 0.05초 뒤로">+</button>
+              </div>
+            </div>
           </div>
-          <button type="button" class="pad" id="pad"><span id="pad-label"></span><small>여기를 치세요</small></button>
+          <button type="button" class="go" id="sync-play" disabled>음악 틀기</button>
         </div>
-        <div class="next" id="sync-done"><p class="good" id="sync-done-text"></p><div id="sync-first"></div></div>
+        <div class="sync" id="sync-tap">
+          <div class="next"><p class="target">여기가 시작될 때 톡!</p><div id="sync-next"></div></div>
+          <button type="button" class="pad" id="pad"><span>톡!</span><small>첫 박에 한 번</small></button>
+        </div>
       </section>
 
       <footer class="foot">
@@ -108,11 +123,9 @@
           <output id="count"></output>
           <button type="button" id="count-more" aria-label="마디 수 늘리기">+</button>
         </div>
-        <button type="button" data-step="lines" id="open-marks">반복 기호 넣기</button>
+        <button type="button" data-step="lines" id="open-marks"></button>
         <button type="button" data-step="lines" id="mark-again"></button>
-        <button type="button" data-step="sync" id="sync-undo">방금 친 것 취소</button>
-        <button type="button" data-step="sync" id="sync-fill">남은 줄 자동으로 채우기</button>
-        <button type="button" data-step="sync" id="sync-redo">다시 맞추기</button>
+        <button type="button" data-step="sync" id="sync-redo">첫 박 다시 치기</button>
         <button type="button" class="go" id="step-next"></button>
       </footer>
     </main>
@@ -121,6 +134,10 @@
       <header class="bar">
         <button type="button" class="plain" id="back-to-songs">‹ 곡 목록</button>
         <h2 id="practice-title" tabindex="-1"></h2>
+        <div class="seg" role="group" aria-label="보기">
+          <button type="button" id="view-song">노래방</button>
+          <button type="button" id="view-page">악보</button>
+        </div>
         <button type="button" id="open-fix" aria-haspopup="dialog">고치기</button>
       </header>
       <section class="sheet" id="sheet" aria-label="악보"></section>
@@ -146,8 +163,8 @@
     <h2 id="fix-heading">무엇을 고칠까요?</h2>
     <div class="stack">
       <button type="button" id="fix-lines">줄 표시 고치기·지우기</button>
-      <button type="button" id="fix-marks">반복 기호 넣기·고치기</button>
-      <button type="button" id="fix-sync">시작 다시 맞추기</button>
+      <button type="button" id="fix-marks">도돌이표·달세뇨·코다 넣기</button>
+      <button type="button" id="fix-sync">첫 박·BPM 고치기</button>
       <button type="button" class="plain" id="close-fix">닫기</button>
     </div>
   </dialog>

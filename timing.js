@@ -84,19 +84,27 @@ function barLength(lines) {
   return count ? (lines.at(-1).start - lines[0].start) / count : Infinity;
 }
 
-// 앞에서 친 줄의 한 마디 평균 길이로 남은 줄을 채운다. 곡이 짧으면 끝에 맞춰 줄인다.
-export function fillStarts(lines, duration) {
-  const known = lines.findIndex(({ start }) => start == null);
-  if (known < 2) return lines;
-  const done = lines.slice(0, known);
-  const left = lines.slice(known - 1).reduce((sum, line) => sum + line.count, 0);
-  const step = Math.min(barLength(done), (duration - done.at(-1).start) / left);
-  const filled = [...done];
-  for (const line of lines.slice(known)) {
-    const previous = filled.at(-1);
-    filled.push({ ...line, start: previous.start + step * previous.count });
-  }
-  return filled;
+// 첫 박과 빠르기로 모든 줄의 시작을 계산한다.
+export function timeLines(lines, first, { bpm, beats }) {
+  const step = (beats * 60) / bpm;
+  let count = 0;
+  return lines.map(({ bars, end, ...line }, index) => {
+    const start = first + count * step;
+    count += line.count;
+    return { ...line, start, ...index === lines.length - 1 && { end: first + count * step } };
+  });
+}
+
+// 손으로 줄마다 맞춘 곡은 사이 간격을 그대로 두고 통째로 옮긴다.
+export function shiftLines(lines, by) {
+  const move = (item) => ({ ...item, start: item.start + by, ...item.end != null && { end: item.end + by } });
+  return lines.map((line) => ({ ...move(line), ...line.bars && { bars: line.bars.map(move) } }));
+}
+
+// 마지막 마디가 음악이 끝난 뒤에 시작하면 몇 초 늦는지
+export function lateBy(lines, duration) {
+  const { start, end, count } = lines.at(-1);
+  return (end == null ? start : end - (end - start) / count) - duration;
 }
 
 // 건드리지 않은 줄은 원래 마디를 쓰고, 새로 맞춘 줄만 같은 간격으로 나눈다.
@@ -112,11 +120,14 @@ export function buildBars(lines, duration, songId, newId) {
       else if (kept.end > next) Object.assign(kept, { end: null, joinsNext: true });
       return [...line.bars.slice(0, -1), kept];
     }
-    const end = Math.min(duration, next ?? Infinity, line.end ?? next ?? line.start + length * line.count);
+    const full = Math.min(next ?? Infinity, line.end ?? next ?? line.start + length * line.count);
+    const end = Math.min(duration, full);
+    // 끝을 알면 음악이 조금 먼저 끝나도 마디 간격을 줄이지 않는다.
+    const span = (line.end == null ? end : full) - line.start;
     const gap = next !== null && end < next;
     return (line.cells ?? splitBox(line, line.count)).map(({ x, y, w, h }, i) => ({
       id: newId(), songId, pageId: line.pageId, x, y, w, h,
-      start: line.start + ((end - line.start) * i) / line.count,
+      start: line.start + (span * i) / line.count,
       end: (next === null || gap) && i === line.count - 1 ? end : null, joinsNext: true,
     }));
   });

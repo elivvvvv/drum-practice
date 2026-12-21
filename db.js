@@ -35,6 +35,14 @@ function validateScore(song, score) {
   if (!valid) throw new Error('반복 기호가 올바르지 않습니다.');
 }
 
+// 빠르기를 적은 곡에만 있다. 첫 박은 첫 마디의 시작이다.
+function validateTempo(tempo) {
+  if (tempo == null) return;
+  if (!(tempo.bpm >= 30 && tempo.bpm <= 300) || !Number.isInteger(tempo.beats) || tempo.beats < 1 || tempo.beats > 16) {
+    throw new Error('BPM이 올바르지 않습니다.');
+  }
+}
+
 function validatePractice(song, bars, loop) {
   if (!loop || (loop.a !== null && !isTime(loop.a)) ||
       (loop.b !== null && !isTime(loop.b)) ||
@@ -90,6 +98,7 @@ export function validateBundle(bundle) {
   validatePractice(song, bars, song.loop);
   validateDraft(song, song.draft);
   validateScore(song, song.score);
+  validateTempo(song.tempo);
 }
 
 function finished(transaction) {
@@ -220,18 +229,18 @@ export async function openRepo() {
       });
     },
 
-    // score를 주지 않으면 그대로 두고, null이면 지운다.
-    async savePractice(songId, bars, loop, draft = null, score = undefined) {
-      const practice = structuredClone({ bars, loop, draft, score });
+    // score와 tempo를 주지 않으면 그대로 두고, null이면 지운다.
+    async savePractice(songId, bars, loop, draft = null, changes = {}) {
+      const practice = structuredClone({ bars, loop, draft });
       await replaceSong(songId, (stores, old) => {
         if (!old) throw new Error('곡을 찾을 수 없습니다.');
         validatePractice(old, practice.bars, practice.loop);
         validateDraft(old, practice.draft);
         for (const bar of practice.bars) stores.bars.add(bar);
-        const { draft: _, score: before, ...song } = old;
-        const next = practice.score === undefined ? before : practice.score;
-        validateScore(old, next);
-        stores.songs.put({ ...song, loop: practice.loop, ...practice.draft && { draft: practice.draft }, ...next && { score: next } });
+        const { draft: _, score, tempo, ...song } = { ...old, ...structuredClone(changes) };
+        validateScore(old, score);
+        validateTempo(tempo);
+        stores.songs.put({ ...song, loop: practice.loop, ...practice.draft && { draft: practice.draft }, ...score && { score }, ...tempo && { tempo } });
       });
     },
   };

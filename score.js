@@ -38,17 +38,11 @@ export function insertLine(lines, line, pageIds) {
 }
 
 // 지금 칠 두 줄은 항상 온전히 보이게 하고, 남는 자리에만 다음 줄을 보여 준다.
-export function fitLines(current, following, width, height, previews) {
-  const gap = 16;
-  const caption = 40;
-  const sum = (sizes) => sizes.reduce((total, { h }) => total + h, 0);
-  const scale = (count, size) => Math.min(width,
-    (height - gap * (current.length + count) - caption) / (sum(current) + sum(following.slice(0, count)) * size));
-  const alone = scale(0, 1);
-  for (const [count, size] of [[2, 1], [1, 1], [1, 0.6]]) {
-    if (count > Math.min(previews, following.length)) continue;
-    const both = scale(count, size);
-    if (both >= alone * 0.85) return { scale: both, count, preview: both * size };
-  }
-  return { scale: Math.max(0, alone), count: 0, preview: 0 };
+// 노래방 보기: 곡 전체에서 같은 크기로, 지금 줄과 다음 줄이 꼭 보이고 자리가 남으면 더 보인다.
+export function fitRows(sizes, width, height) {
+  const gap = 32;
+  const tallest = Math.max(...sizes);
+  const scale = (count) => Math.max(0, Math.min(width, (height / count - gap) / tallest));
+  const count = [4, 3].find((rows) => scale(rows) >= scale(2) * 0.85) ?? 2;
+  return { count, scale: scale(count) };
 }

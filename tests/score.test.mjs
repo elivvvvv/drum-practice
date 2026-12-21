@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { boxFrom, fitLines, insertLine, lineAt, overlaps, pointAt } from '../score.js';
+import { boxFrom, fitRows, insertLine, lineAt, overlaps, pointAt } from '../score.js';
 
 test('이미지 크기와 화면 위치가 바뀌어도 같은 비율 좌표를 구한다', () => {
   const original = { left: 20, top: 80, width: 400, height: 200 };
@@ -44,13 +44,12 @@ test('새 줄은 읽는 순서에 끼워 넣고 원래 연주 순서는 바꾸�
   assert.equal(overlaps(lines, line('p1', 0, 0.3)), false);
 });
 
-test('두꺼운 줄도 지금 칠 두 줄은 화면 안에 다 들어온다', () => {
+test('두꺼운 줄도 지금 줄과 다음 줄은 화면 안에 다 들어온다', () => {
   for (const h of [0.08, 0.15, 0.3, 0.6]) {
     for (const [width, height] of [[1100, 540], [740, 900], [700, 300]]) {
-      const line = { h };
-      const { scale, count, preview } = fitLines([line, line], [line, line], width, height, 2);
-      assert.ok(scale <= width && scale > 0);
-      assert.ok(scale * h * 2 + preview * h * count <= height, `${h} ${width}x${height}`);
+      const { scale, count } = fitRows([h, h / 2], width, height);
+      assert.ok(count >= 2 && scale > 0 && scale <= width);
+      assert.ok(scale * h * count <= height, `${h} ${width}x${height}`);
     }
   }
 });
