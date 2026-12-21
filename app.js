@@ -256,10 +256,11 @@ function showPractice(bundle, songButton) {
   const get = (selector) => panel.querySelector(selector);
   const transport = document.querySelector('#practice-transport').content.cloneNode(true);
   const settings = get('.practice-settings');
-  settings.append(transport.querySelector('.loop-controls'));
+  const video = get('video');
+  settings.prepend(transport.querySelector('.loop-controls'));
+  settings.insertBefore(transport.querySelector('.loop-options'), video);
   get('.practice-controls').append(transport);
   const close = get('#back-to-songs');
-  const video = get('video');
   const scoreRoot = get('.score-browsing');
   const drawButton = get('#draw-bar');
   const drawHint = get('#draw-hint');

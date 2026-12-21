@@ -109,11 +109,14 @@
       <h3 id="loop-heading">A/B 구간</h3>
       <p id="loop-points"></p>
       <div class="loop-buttons">
-        <button type="button" data-point="a" data-action="stamp">현재 시각을 A로</button>
-        <button type="button" data-point="b" data-action="stamp">현재 시각을 B로</button>
         <button type="button" data-point="a" data-action="bar">선택 마디 시작</button>
         <button type="button" data-point="b" data-action="bar">선택 마디 끝</button>
+        <button type="button" data-point="a" data-action="stamp">현재 시각을 A로</button>
+        <button type="button" data-point="b" data-action="stamp">현재 시각을 B로</button>
       </div>
+      <p id="loop-state" role="status"></p>
+    </div>
+    <div class="loop-options" role="group" aria-label="A/B 구간 설정">
       <details class="loop-adjust">
         <summary>A/B 미세 조정</summary>
         <div class="loop-buttons" role="group" aria-label="A 미세 조정">
@@ -126,7 +129,6 @@
         </div>
       </details>
       <button class="danger" type="button" id="clear-loop">A/B 지우기</button>
-      <p id="loop-state" role="status"></p>
     </div>
     <footer class="practice-transport" aria-label="재생">
       <div class="playback-settings">

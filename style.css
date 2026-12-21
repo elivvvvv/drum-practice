@@ -68,6 +68,9 @@ button, select, input[type='text'], .file-picker, summary {
 
 button, .file-picker, summary { cursor: pointer; }
 button, .file-picker, summary { overflow-wrap: anywhere; }
+button:enabled:active, .file-picker:has(input:enabled:active), summary:active {
+  filter: brightness(0.82);
+}
 button:disabled, select:disabled, fieldset:disabled .file-picker {
   opacity: 0.55;
   cursor: default;
@@ -279,6 +282,7 @@ input[type='range'], input[type='checkbox'] { accent-color: var(--warning); }
   visibility: hidden;
 }
 .score-browsing .score-hit { visibility: visible; pointer-events: auto; }
+.score-hit:enabled:active { border-radius: 8px; background: rgb(237 201 120 / 28%); }
 
 .score-scrub {
   display: flex;
@@ -337,7 +341,9 @@ input[type='range'], input[type='checkbox'] { accent-color: var(--warning); }
 #bar-start, #bar-end { flex-basis: 100%; color: var(--muted); font-variant-numeric: tabular-nums; }
 #practice-state:not(:empty), #media-state:not(:empty) { margin: 0 0 12px; }
 
-.practice-transport, .loop-controls { display: grid; gap: 8px; }
+.practice-transport, .loop-options { display: grid; gap: 8px; }
+.loop-controls, .loop-options { margin-bottom: 12px; }
+.loop-controls > * + :not(:empty) { margin-top: 8px; }
 .loop-buttons {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
