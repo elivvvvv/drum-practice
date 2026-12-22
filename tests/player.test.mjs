@@ -31,7 +31,7 @@ class FakeVideo extends EventTarget {
   removeAttribute() { delete this.src; }
 }
 
-function setup(t) {
+function setup(t, onStop) {
   const document = Object.assign(new EventTarget(), { hidden: false });
   const frames = new Map();
   const timers = new Map();
@@ -63,6 +63,7 @@ function setup(t) {
     onTime: (sec) => times.push(sec),
     onCount: (count) => counts.push(count),
     onError: (message) => errors.push(message),
+    onStop,
   });
   t.after(() => {
     player.destroy();
@@ -205,7 +206,8 @@ test('최초와 A 복귀 후 2초를 기다리고 일시정지 재개는 즉시 
 });
 
 test('문서가 숨겨진 뒤 늦은 seeked가 와도 재생하지 않는다', async (t) => {
-  const { player, video, document, frame } = setup(t);
+  const onStop = t.mock.fn();
+  const { player, video, document, frame } = setup(t, onStop);
   player.setLoop(loop);
   const playing = player.play();
   video.finishSeek();
@@ -214,6 +216,8 @@ test('문서가 숨겨진 뒤 늦은 seeked가 와도 재생하지 않는다', a
 
   document.hidden = true;
   document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(player.playing, false);
+  assert.equal(onStop.mock.callCount(), 1);
   document.hidden = false;
   video.finishSeek();
   await flushEvents();

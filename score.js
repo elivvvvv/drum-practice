@@ -83,10 +83,61 @@ export function insertLine(lines, line, pageIds) {
 
 // 지금 칠 두 줄은 항상 온전히 보이게 하고, 남는 자리에만 다음 줄을 보여 준다.
 // 노래방 보기: 곡 전체에서 같은 크기로, 지금 줄과 다음 줄이 꼭 보이고 자리가 남으면 더 보인다.
-export function fitRows(sizes, width, height) {
+export function fitRows(sizes, width, height, maxRows = 4) {
   const gap = 32;
   const tallest = Math.max(...sizes);
   const scale = (count) => Math.max(0, Math.min(width, (height / count - gap) / tallest));
-  const count = [4, 3].find((rows) => scale(rows) >= scale(2) * 0.85) ?? 2;
+  const count = Math.min(maxRows, [4, 3].find((rows) => scale(rows) >= scale(2) * 0.85) ?? 2);
   return { count, scale: scale(count) };
+}
+
+// 올라온 줄 위에 적힌 작은 기호가 잘리지 않게 띄우는 자리
+export const PAPER_PAD = 10;
+
+export function paperLayout(pages, width, height) {
+  const used = pages.filter(({ lines }) => lines.length).map(({ ratio, lines, ...page }) => ({
+    ...page, ratio, lines: [...lines].sort((a, b) => a.y - b.y || a.x - b.x),
+  }));
+  if (!used.length) return { crops: [], scale: 0, rows: [] };
+  const gaps = used.flatMap(({ ratio, lines }) => lines.slice(1).map((line, i) =>
+    Math.max(0, line.y - lines[i].y - lines[i].h) / ratio));
+  // 양쪽 쪽 여백을 합쳐도 악보 안의 줄 간격을 넘지 않게 한다.
+  const seam = gaps.length ? Math.min(...gaps) / 2 : 0;
+  const rows = [];
+  let top = 0;
+  const crops = used.map(({ id, ratio, lines }, i) => {
+    const x = Math.max(0, Math.min(...lines.map((line) => line.x)) - 0.02);
+    const right = Math.min(1, Math.max(...lines.map((line) => line.x + line.w)) + 0.02);
+    // 제목은 앱 위쪽에 이미 있으니 악보만 남긴다.
+    const y = Math.max(0, lines[0].y - (i ? Math.min(0.03, seam * ratio) : 0.03));
+    const bottom = Math.min(1, Math.max(...lines.map((line) => line.y + line.h)) +
+      (i === used.length - 1 ? 0.03 : Math.min(0.03, seam * ratio)));
+    for (const line of lines) rows.push({
+      id: line.id, top: top + (line.y - y) / ratio, bottom: top + (line.y + line.h - y) / ratio,
+    });
+    top += (bottom - y) / ratio;
+    return { id, ratio, x, y, w: right - x, h: bottom - y };
+  });
+  const count = Math.min(4, rows.length);
+  let span = 0;
+  for (let i = 0; i <= rows.length - count; i++) {
+    span = Math.max(span, Math.max(...rows.slice(i, i + count).map((row) => row.bottom)) - (i ? rows[i].top : 0));
+  }
+  const scale = Math.min(width / Math.max(...crops.map(({ w }) => w)), (height - PAPER_PAD) / span);
+  return { crops, scale, rows: rows.map(({ id, top, bottom }) => ({ id, top: top * scale, bottom: bottom * scale })) };
+}
+
+// 화면에 온전히 보이는 줄 수로 위 반을 정한다. scrollTop의 픽셀 반올림은 허용한다.
+export function paperScroll(rows, target, { top, height, max, align = false, loop }) {
+  const full = ({ top: start, bottom }) => start >= top - 0.5 && bottom <= top + height + 0.5;
+  const visible = rows.filter(full);
+  const row = rows[target];
+  const clamp = (y) => Math.max(0, Math.min(max, y));
+  if (!row) return top;
+  if (align) return clamp(row.top - PAPER_PAD);
+  if (loop && loop.bottom - loop.top + PAPER_PAD <= height + 0.5) {
+    return full(loop) ? top : clamp(loop.top - PAPER_PAD);
+  }
+  const upper = visible.slice(0, Math.max(1, Math.floor(visible.length / 2)));
+  return upper.includes(row) ? top : clamp(row.top - PAPER_PAD);
 }

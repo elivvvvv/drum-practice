@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { boxFrom, fitRows, insertLine, lineAt, overlaps, pointAt, resizeBox, resizeLines } from '../score.js';
+import { boxFrom, fitRows, insertLine, lineAt, overlaps, paperLayout, paperScroll, pointAt, resizeBox, resizeLines } from '../score.js';
 import { buildBars } from '../timing.js';
 
 test('이미지 크기와 화면 위치가 바뀌어도 같은 비율 좌표를 구한다', () => {
@@ -53,6 +53,55 @@ test('두꺼운 줄도 지금 줄과 다음 줄은 화면 안에 다 들어온�
       assert.ok(scale * h * count <= height, `${h} ${width}x${height}`);
     }
   }
+});
+
+test('크게 볼 때 줄 수를 제한하면 줄을 더 넣느라 악보가 작아지지 않는다', () => {
+  const before = fitRows([0.25], 700, 460);
+  assert.equal(before.count, 2);
+  assert.equal(fitRows([0.25], 720, 570).count, 3);
+  assert.deepEqual(fitRows([0.25], 720, 570, before.count), { count: 2, scale: 720 });
+  assert.equal(fitRows([0.25], 720, 300, 4).count, 2);
+  assert.equal(fitRows([0.25], 720, 570, 4).count, 3);
+});
+
+test('이어진 악보는 빈 쪽과 제목을 빼고 같은 배율로 네 줄을 맞춘다', () => {
+  const line = (id, y) => ({ id, x: 0.1, y, w: 0.8, h: 0.125 });
+  const pages = [
+    { id: 'a', ratio: 0.5, lines: [line(1, 0.125), line(2, 0.375), line(3, 0.625)] },
+    { id: 'empty', ratio: 1, lines: [] },
+    { id: 'b', ratio: 1, lines: [line(5, 0.5), line(4, 0.25)] },
+  ];
+  const { crops, rows, scale } = paperLayout(pages, 800, 400);
+  assert.deepEqual(crops.map(({ id, y }) => [id, y]), [['a', 0.095], ['b', 0.22]]);
+  assert.deepEqual(rows.map(({ id }) => id), [1, 2, 3, 4, 5]);
+  assert.ok(Math.abs(crops[0].x - 0.08) < 1e-9 && Math.abs(crops[0].w - 0.84) < 1e-9);
+  assert.ok(rows[3].top - rows[2].bottom <= rows[2].top - rows[1].bottom);
+  assert.ok(Math.abs(rows[3].bottom - 390) < 1e-9);
+  assert.ok(rows[4].bottom - rows[1].top <= 400);
+  assert.ok(Math.abs((rows[0].bottom - rows[0].top) / (rows[3].bottom - rows[3].top) - 2) < 1e-9);
+  assert.ok(scale < 800 / crops[0].w);
+
+  const one = paperLayout([pages[0]], 80, 800);
+  assert.ok(Math.abs(one.crops[0].w * one.scale - 80) < 1e-9, '줄이 적으면 폭을 채운다');
+  assert.deepEqual(paperLayout([pages[1]], 80, 800), { crops: [], scale: 0, rows: [] });
+});
+
+test('온전히 보이는 줄의 절반부터 움직이고 끝에서는 스크롤 범위에 맞춘다', () => {
+  const rows = Array.from({ length: 8 }, (_, i) => ({ top: i * 100 + 10, bottom: i * 100 + 90 }));
+  const target = (index, top = 10, height = 400, options) => paperScroll(rows, index, { top, height, max: 400, ...options });
+  assert.equal(target(1), 10);
+  assert.equal(target(2), 200, '올라온 줄 위에 10px을 남긴다');
+  assert.equal(target(3, 200), 200);
+  assert.equal(target(4, 200), 400);
+  assert.equal(target(7, 400), 400);
+  assert.equal(target(2, 11, 389), 200, '잘린 첫 줄은 보이는 줄 수에 넣지 않는다');
+  assert.equal(target(1, 10, 300), 100, '세 줄이면 위 반은 한 줄이다');
+  assert.equal(target(0, 10, 100), 10, '한 줄만 보이는 화면에서도 그 줄은 고정한다');
+  assert.equal(target(1, 10, 400, { align: true }), 100);
+  assert.equal(target(1, 200), 100, '도돌이표로 이전 줄에 돌아간다');
+  assert.equal(target(3, 200), 200, '건너가도 위 반에 이미 보이면 유지한다');
+  assert.equal(target(4, 210, 400, { loop: { top: 310, bottom: 590 } }), 210);
+  assert.equal(target(1, 210, 400, { loop: { top: 10, bottom: 390 } }), 0);
 });
 
 test('줄의 한 변만 움직이고 악보 경계와 최소 크기에서 멈춘다', () => {

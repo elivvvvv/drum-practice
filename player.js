@@ -133,7 +133,10 @@ export function createPlayer(video, { onTime, onCount, onError, onStop }) {
   }
 
   function visibilityChanged() {
-    if (document.hidden) pause();
+    if (!document.hidden) return;
+    const wasPlaying = phase !== 'paused';
+    pause();
+    if (wasPlaying) onStop?.();
   }
 
   async function play() {

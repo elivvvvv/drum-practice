@@ -4,7 +4,7 @@ import { openRepo } from './db.js';
 import { createPlayer } from './player.js';
 import { editScan } from './scan-ui.js';
 import { cellsOf, expand, hasMarks, orderText, problemOf } from './repeats.js';
-import { boxFrom, fitRows, insertLine, lineAt, MIN_LINE_HEIGHT, MIN_LINE_WIDTH, overlaps, pointAt, resizeBox, resizeLines } from './score.js';
+import { boxFrom, fitRows, insertLine, lineAt, MIN_LINE_HEIGHT, MIN_LINE_WIDTH, overlaps, paperLayout, paperScroll, pointAt, resizeBox, resizeLines } from './score.js';
 import { syncSongs, SyncError } from './sync.js';
 import { barsForRange, buildBars, endSec, fillBefore, fillStarts, lateBy, linesOf, measuredBpm, medianBpm, nextUntimedLine, shiftLines, timeLines, validFirst, weakBars, weakSections } from './timing.js';
 import { ANALYSIS_FPS, analyzeAudio, createWaveform } from './waveform.js';
@@ -72,6 +72,7 @@ function showScreen(id) {
   fillJob = null;
   waveform?.hide();
   for (const name of ['home', 'step', 'practice']) $(`#${name}`).hidden = name !== id;
+  if (id !== 'practice') $('#practice').classList.remove('playing-full');
   video.hidden = !cur?.media?.mime.startsWith('video/') || !(id === 'practice' || (id === 'step' && step === 'sync'));
 }
 
@@ -1897,8 +1898,16 @@ let weakPicked = [];
 let weakParts = [];
 let shown = null;
 let currentBar = -1;
+let practiceRows;
+let paperView;
+let paperSeek;
+const scoreMotion = { duration: 700, easing: 'cubic-bezier(0.4, 0, 0.2, 1)' };
+const reducedMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+const practice = $('#practice');
+const practiceHeader = $('#practice > .bar');
 const sheet = $('#sheet');
 const scrub = $('#scrub');
+const playToggle = $('#play-toggle');
 const views = [['#view-song', 'song'], ['#view-page', 'page'], ['#view-weak', 'weak']];
 
 const viewOf = () => (medley || cur.loop.view === 'weak') ? 'weak' : cur.loop.view === 'page' ? 'page' : 'song';
@@ -2000,7 +2009,7 @@ function showPractice() {
   player.seek(weakView() || hasLoop() ? loop.a : 0);
   updateControls();
   updateTime();
-  sheet.scrollTop = 0;
+  if (!paperView) sheet.scrollTop = 0;
   $('#practice-title').focus();
 }
 
@@ -2021,9 +2030,9 @@ function headAt(bars, time) {
   return { index, x: active ? bar.x + (bar.w * (time - bar.start)) / (end - bar.start) : null };
 }
 
-// 노래방 보기에서 맨 위에 둘 줄, 악보 보기에서 펼칠 쪽
+// 노래방 보기에서 맨 위에 둘 줄, 약한 마디 고르기에서 펼칠 쪽
 function topOf(index) {
-  if (onPaper()) return cur.pages.findIndex(({ id }) => id === cur.bars[index].pageId);
+  if (choosing) return cur.pages.findIndex(({ id }) => id === cur.bars[index].pageId);
   if (hasLoop() && !picking) {
     // 두 줄 안에서 반복하면 처음으로 돌아가도 악보가 움직이지 않는다.
     const first = Math.max(0, lineOfBar(barAt(cur.loop.a)));
@@ -2100,11 +2109,103 @@ function markWeakCard(scroll = false) {
   }
 }
 
+function drawPaper() {
+  const { pages, written, lines, bars } = cur;
+  const boxes = new Map(written.map((line) => [line.id, [line, ...(line.cells ?? [])]]));
+  for (const line of lines) for (const bar of line.bars) boxes.get(line.id).push(bar);
+  const bounds = written.map(({ id, pageId }) => {
+    const items = boxes.get(id);
+    const x = Math.min(...items.map((box) => box.x));
+    const y = Math.min(...items.map((box) => box.y));
+    return { id, pageId, x, y, w: Math.max(...items.map((box) => box.x + box.w)) - x,
+      h: Math.max(...items.map((box) => box.y + box.h)) - y };
+  });
+  const pagesWithLines = pages.map(({ id, ratio }) => ({ id, ratio, lines: bounds.filter((line) => line.pageId === id) }));
+  const stack = element('div', { className: 'paper-stack' });
+  const { crops } = paperLayout(pagesWithLines, 1, 1);
+  const seen = new Set();
+  const hits = new Map(crops.map((box) => [box.id, []]));
+  for (const [i, num] of barNumbers().entries()) {
+    if (seen.has(num)) continue;
+    seen.add(num);
+    const bar = bars[i];
+    hits.get(bar.pageId).push({ bar, num, i });
+  }
+  for (const box of crops) {
+    const page = pages.find(({ id }) => id === box.id);
+    const image = element('img', { src: page.image.src, alt: '', decoding: 'sync', draggable: false });
+    Object.assign(image.style, {
+      width: `${100 / box.w}%`, height: `${100 / box.h}%`,
+      left: `${-100 * box.x / box.w}%`, top: `${-100 * box.y / box.h}%`,
+    });
+    const node = element('div', { className: 'page' }, image,
+      ...hits.get(box.id).map(({ bar, num, i }) => hitBar(bar, box, num, i)));
+    node.style.aspectRatio = box.w * box.ratio / box.h;
+    stack.append(node);
+  }
+  sheet.replaceChildren(element('div', { className: 'paper-clip' }, stack));
+  sheet.scrollTop = 0;
+  paperView = { stack, pages: pagesWithLines, scrollTop: 0, row: -1 };
+  markLoop();
+}
+
+function sizePaper() {
+  const { clientWidth: width, clientHeight: height } = sheet;
+  if (paperView.width === width && paperView.height === height) return false;
+  paperView.motion?.cancel();
+  const { crops, rows, scale } = paperLayout(paperView.pages, width, height);
+  for (const [i, box] of crops.entries()) paperView.stack.children[i].style.width = `${box.w * scale}px`;
+  Object.assign(paperView, { width, height, rows, max: sheet.scrollHeight - height,
+    order: new Map(rows.map(({ id }, i) => [id, i])) });
+  return true;
+}
+
+function scrollPaper(top, animate) {
+  if (animate && Math.abs(top - sheet.scrollTop) < 0.5) return;
+  const before = paperView.stack.getBoundingClientRect().top;
+  paperView.motion?.cancel();
+  sheet.scrollTop = top;
+  paperView.scrollTop = sheet.scrollTop;
+  const by = before - paperView.stack.getBoundingClientRect().top;
+  if (animate && Math.abs(by) >= 0.5 && !reducedMotion?.matches) {
+    paperView.motion = paperView.stack.animate([{ transform: `translateY(${by}px)` }, { transform: 'none' }], scoreMotion);
+  }
+}
+
+function followPaper(index) {
+  const resized = sizePaper();
+  const row = paperView.order.get(cur.lines[lineOfBar(index)].id);
+  const { playing } = player;
+  const changed = row !== paperView.row;
+  paperView.row = row;
+  if (!changed && !resized && !paperSeek) {
+    if (!playing) paperView.motion?.cancel();
+    return;
+  }
+  const range = paperSeek ? null : loopRange();
+  let loop;
+  if (range && index >= range.first && index <= range.last) {
+    const rows = cur.lines.slice(lineOfBar(range.first), lineOfBar(range.last) + 1)
+      .map(({ id }) => paperView.rows[paperView.order.get(id)]);
+    loop = { top: Math.min(...rows.map(({ top }) => top)), bottom: Math.max(...rows.map(({ bottom }) => bottom)) };
+  }
+  // 마디를 누를 때는 움직이는 중에도 실제로 보이는 위치를 기준으로 삼는다.
+  const top = paperSeek === 'bar' && paperView.motion?.playState === 'running'
+    ? sheet.getBoundingClientRect().top - paperView.stack.getBoundingClientRect().top : sheet.scrollTop;
+  const target = paperScroll(paperView.rows, row, {
+    top, height: paperView.height, max: paperView.max, loop, align: paperSeek === 'scrub',
+  });
+  scrollPaper(target, playing && !resized && !paperSeek);
+}
+
 function drawSheet(first) {
-  const moved = shown !== null && first === shown + 1 && player.playing;
+  const moved = typeof shown === 'number' && first === shown + 1 && player.playing && !paperSeek;
   shown = first;
   sheet.classList.toggle('whole', onPaper());
+  sheet.classList.toggle('continuous', first === 'paper');
   sheet.classList.toggle('weak', weakView());
+  if (first === 'paper') return drawPaper();
+  paperView = null;
   if (weakView()) {
     sheet.classList.remove('pick');
     return drawWeak();
@@ -2113,7 +2214,7 @@ function drawSheet(first) {
   const style = getComputedStyle(sheet);
   const width = sheet.clientWidth - parseFloat(style.paddingLeft) * 2;
   const height = sheet.clientHeight - parseFloat(style.paddingTop) * 2;
-  if (onPaper()) {
+  if (choosing) {
     const page = pages[first];
     const box = element('div', { className: 'page' }, element('img', { src: page.image.src, alt: '', decoding: 'sync', draggable: false }));
     box.style.width = `${Math.min(width, height * page.ratio)}px`;
@@ -2128,7 +2229,11 @@ function drawSheet(first) {
   }
   const widest = Math.max(...lines.map(({ w }) => w));
   // 악보마다 줄 길이가 달라도 음표 크기는 같게 보이도록 폭을 맞춘다.
-  const { count, scale } = fitRows(lines.map((line) => line.h / widest / pages.find(({ id }) => id === line.pageId).ratio), width, height);
+  // 크게 볼 때 줄을 더 넣느라 음표가 작아지지 않도록 한다.
+  const full = practice.classList.contains('playing-full');
+  const { count, scale } = fitRows(lines.map((line) => line.h / widest / pages.find(({ id }) => id === line.pageId).ratio),
+    width, height, full ? practiceRows : undefined);
+  if (!full) practiceRows = count;
   sheet.style.gridTemplateRows = `repeat(${count}, minmax(0, 1fr))`;
   sheet.replaceChildren(...lines.slice(first, first + count).map((line, i) => {
     const box = element('div', { className: i > 1 ? 'ln later' : 'ln' }, crop(line),
@@ -2138,9 +2243,9 @@ function drawSheet(first) {
     if (line.via && line.via !== 'ending') box.append(element('span', { className: 'via', textContent: `↪ ${VIA[line.via]}` }));
     return box;
   }));
-  if (moved && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  if (moved && !reducedMotion?.matches) {
     for (const node of sheet.children) {
-      node.animate([{ transform: `translateY(${height / count}px)` }, { transform: 'none' }], { duration: 280, easing: 'ease-out' });
+      node.animate([{ transform: `translateY(${height / count}px)` }, { transform: 'none' }], scoreMotion);
     }
   }
   markLoop();
@@ -2161,9 +2266,10 @@ function markLoop() {
 function updateTime() {
   const time = video.currentTime;
   const { index, x } = headAt(cur.bars, time);
-  const top = choosing ? weakPage : weakView() ? -1 : topOf(index);
+  const top = choosing ? weakPage : weakView() ? -1 : onPaper() ? 'paper' : topOf(index);
   const redraw = top !== shown;
   if (redraw) drawSheet(top);
+  if (paperView) followPaper(index);
   scrub.value = choosing ? weakPage : time;
   const active = x === null ? -1 : index;
   if (!redraw && active === currentBar) return;
@@ -2185,14 +2291,20 @@ function updateTime() {
 function updateControls() {
   const ready = durationKnown();
   const { rate } = cur.loop;
+  const tip = $('#tip');
   scrub.max = choosing ? cur.pages.length - 1 : ready ? video.duration : 0;
   scrub.step = choosing ? '1' : 'any';
   scrub.ariaLabel = choosing ? '악보 쪽' : '재생 위치';
   scrub.classList.toggle('unseen', weakView());
   scrub.disabled = choosing ? cur.pages.length < 2 : weakView() || !ready;
   $('#open-fix').disabled = !ready;
-  $('#play-toggle').disabled = !ready && !medleyResume;
-  $('#play-toggle').textContent = player.playing || medleyResume ? '멈추기' : '재생';
+  playToggle.disabled = !ready && !medleyResume;
+  playToggle.textContent = player.playing || medleyResume ? '멈추기' : '재생';
+  if (!player.playing) paperView?.motion?.cancel();
+  const full = player.playing && !picking && !choosing;
+  const focused = document.activeElement;
+  if (full && (practiceHeader.contains(focused) || focused === scrub || (!weakView() && tip.contains(focused)))) playToggle.focus();
+  practice.classList.toggle('playing-full', full);
   $('#speed').textContent = `${Math.round(rate * 100)}%`;
   $('#slower').disabled = rate <= 0.5;
   $('#faster').disabled = rate >= 1;
@@ -2202,7 +2314,6 @@ function updateControls() {
   loop.classList.toggle('unseen', medley?.ids.length === 1);
   loop.classList.toggle('sel', choosing || Boolean(picking) || hasLoop());
   for (const [id, view] of views) $(id).ariaPressed = viewOf() === view;
-  const tip = $('#tip');
   tip.classList.toggle('choosing', choosing);
   if (choosing) {
     tip.textContent = '틀리는 마디를 모두 누르세요.' + (cur.pages.length > 1 ? ' 막대로 쪽을 넘깁니다.' : '');
@@ -2233,10 +2344,10 @@ async function setLoop(changes) {
   const song = cur;
   const loop = song.loop = { ...song.loop, prepSec: 0, ...changes };
   player.setLoop(playerLoop());
-  if ('view' in changes || viewOf() !== 'weak') shown = null;
+  if ('view' in changes || viewOf() === 'song') shown = null;
   updateControls();
   updateTime();
-  if ('weak' in changes) markLoop();
+  if (onPaper()) markLoop();
   try {
     await repo.savePractice(song.id, song.bars, loop);
     song.song.loop = loop;
@@ -2260,9 +2371,13 @@ async function setLoop(changes) {
   }
 }
 
-function seek(time) {
+function seek(time, source) {
   if (hasLoop() && (time < cur.loop.a || time >= cur.loop.b)) void setLoop({ a: null, b: null });
+  const playing = player.playing;
+  paperSeek = source;
   player.seek(time);
+  paperSeek = undefined;
+  if (playing !== player.playing) updateControls();
 }
 
 function finishPicking() {
@@ -2336,7 +2451,7 @@ on('#scrub', 'input', () => {
   if (choosing) {
     weakPage = scrub.valueAsNumber;
     updateTime();
-  } else if (!weakView()) seek(scrub.valueAsNumber);
+  } else if (!weakView()) seek(scrub.valueAsNumber, 'scrub');
 });
 for (const [id, by] of [['#slower', -1], ['#faster', 1]]) {
   on(id, 'click', () => setLoop({ rate: stepRate(cur.loop.rate, by) }));
@@ -2385,17 +2500,26 @@ sheet.addEventListener('click', (event) => {
     return moveWeak(weakParts.findIndex(({ first, last }) => index >= first && index <= last));
   }
   const index = onPaper() ? nearestBar(Number(hit.dataset.num)) : Number(hit.dataset.bar);
-  if (!picking) return seek(cur.bars[index].start);
+  if (!picking) return seek(cur.bars[index].start, 'bar');
   const { first, last } = picking;
   picking = first === null || (index >= first && index <= last) ? { first: index, last: index }
     : { first: Math.min(first, index), last: Math.max(last, index) };
   updateControls();
   markLoop();
 });
+sheet.addEventListener('scroll', () => {
+  if (!paperView || sheet.scrollTop === paperView.scrollTop) return;
+  if (paperView.motion?.playState === 'running') {
+    scrollPaper(sheet.getBoundingClientRect().top - paperView.stack.getBoundingClientRect().top, false);
+  } else paperView.scrollTop = sheet.scrollTop;
+});
+reducedMotion?.addEventListener('change', () => {
+  if (reducedMotion.matches) paperView?.motion?.cancel();
+});
 if (globalThis.ResizeObserver) {
   new ResizeObserver(() => {
     if (!cur || $('#practice').hidden) return;
-    shown = null;
+    if (!paperView) shown = null;
     updateTime();
   }).observe(sheet);
 }

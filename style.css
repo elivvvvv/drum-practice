@@ -255,6 +255,13 @@ input.num[type='number'] {
 .sync-score.later { opacity: 1; }
 .sync-score.later .sync-crop { opacity: 0.45; }
 .sheet.whole { grid-template-rows: minmax(0, 1fr) !important; padding: 8px; }
+.sheet.whole.continuous {
+  display: block; padding: 0; overflow: hidden auto; overflow-anchor: none;
+  overscroll-behavior: contain; scrollbar-gutter: stable both-edges; touch-action: pan-y;
+}
+.paper-clip { overflow: clip; }
+.paper-stack .page { margin-inline: auto; overflow: hidden; }
+.paper-stack .page img { position: absolute; max-width: none; }
 .sheet.weak {
   --weak-gap: 12px; --weak-pad: 8px;
   display: flex; flex-wrap: wrap; justify-content: center; align-content: flex-start; align-items: flex-start;
@@ -282,6 +289,16 @@ input.num[type='number'] {
 .sel { border-color: var(--blue); background: var(--blue); color: #fff; }
 .tip, .tip:empty { display: block; min-height: 1.5em; color: #174f9f; font-weight: 650; text-align: center; }
 #video { width: 100%; height: 16vh; border-radius: 12px; background: #000; object-fit: contain; }
+.playing-full { grid-template-rows: minmax(0, 1fr) auto; gap: 4px; }
+.playing-full > .bar, .playing-full #scrub, .playing-full:not(:has(> .weak)) #tip { display: none; }
+.playing-full > .sheet {
+  margin-top: max(-8px, calc(env(safe-area-inset-top) - var(--inset-top)));
+  margin-left: max(-8px, calc(env(safe-area-inset-left) - var(--inset-left)));
+  margin-right: max(-8px, calc(env(safe-area-inset-right) - var(--inset-right)));
+  padding: 8px; border-radius: 8px;
+}
+.playing-full .ctl { padding-top: 4px; border-radius: 12px; }
+.playing-full #tip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 #toast {
   pointer-events: none; position: fixed; left: 50%; bottom: calc(var(--inset-bottom) + 76px); z-index: 5;
@@ -381,11 +398,15 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
   .play .bar { flex-wrap: wrap; }
   .play .seg { order: 1; width: 100%; }
   .seg button { flex: 1; }
-  .ctl .r .go { grid-column: 1 / -1; grid-row: 1; }
   .ctl { padding-inline: 10px; }
-  .ctl .r { grid-template-columns: auto auto; justify-content: space-between; column-gap: 4px; }
-  .ctl .r button { padding-inline: 12px; }
+  .ctl .r { grid-template-columns: auto 80px 90px; column-gap: 4px; }
+  .ctl .r button { min-width: 44px; padding-inline: 4px; font-size: 15px; }
+  .ctl .r > button { width: 100%; }
+  .ctl .speed { gap: 4px; }
   .tip.choosing { font-size: 14px; }
+}
+@media (max-width: 440px) {
+  .ctl .speed > span { display: none; }
 }
 @media (max-width: 420px) {
   .sync > .wave, .tune:has(.sync-preview:not([hidden])) > .wave { display: none; }
