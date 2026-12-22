@@ -2,11 +2,12 @@ import { pack, rekey, unpack } from './backup.js';
 import { follow } from './beat.js';
 import { openRepo } from './db.js';
 import { createPlayer } from './player.js';
+import { seekable } from './mp3.js';
 import { editScan } from './scan-ui.js';
 import { cellsOf, expand, hasMarks, orderText, problemOf } from './repeats.js';
 import { boxFrom, insertLine, lineAt, MIN_LINE_HEIGHT, MIN_LINE_WIDTH, overlaps, paperLayout, paperScroll, pointAt, resizeBox, resizeLines } from './score.js';
 import { syncSongs, SyncError } from './sync.js';
-import { barsForRange, buildBars, endSec, fillBefore, fillStarts, lateBy, linesOf, measuredBpm, medianBpm, nextUntimedLine, originalBpm, shiftLines, timeLines, validFirst, weakBars, weakSections } from './timing.js';
+import { barsForRange, buildBars, endSec, fillBefore, fillStarts, lateBy, linesOf, measuredBpm, medianBpm, nextUntimedLine, originalBpm, rateForSpeed, shiftLines, stepRate, timeLines, validFirst, weakBars, weakSections } from './timing.js';
 import { ANALYSIS_FPS, analyzeAudio, createWaveform } from './waveform.js';
 import { downloadBackingTrack, isYouTubeLink, parseConnectionCode } from './youtube.js';
 
@@ -19,6 +20,29 @@ const STEPS = ['pages', 'music', 'lines', 'sync'];
 const NO_LOOP = { a: null, b: null, rate: 1, prepSec: 0 };
 
 document.addEventListener('gesturestart', (event) => event.preventDefault(), { passive: false });
+
+for (const dialog of document.querySelectorAll('dialog')) {
+  const outside = ({ clientX, clientY }) => {
+    const { left, right, top, bottom } = dialog.getBoundingClientRect();
+    return clientX < left || clientX >= right || clientY < top || clientY >= bottom;
+  };
+  let startedOutside = false;
+  dialog.addEventListener('pointerdown', (event) => {
+    if (event.isPrimary) startedOutside = event.button === 0 && outside(event);
+  }, true);
+  dialog.addEventListener('pointercancel', (event) => {
+    if (event.isPrimary) startedOutside = false;
+  });
+  dialog.addEventListener('click', (event) => {
+    const close = startedOutside && event.detail > 0 && outside(event);
+    startedOutside = false;
+    if (!close || !dialog.open) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (dialog.requestClose) dialog.requestClose();
+    else if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
+  });
+}
 
 let repo;
 let songs = []; // { song, ready }
@@ -70,6 +94,7 @@ function toast(message, undo, commit) {
 /* ---------- 곡 목록 ---------- */
 function showScreen(id) {
   fillJob = null;
+  speedEdit = null;
   waveform?.hide();
   for (const name of ['home', 'step', 'practice']) $(`#${name}`).hidden = name !== id;
   if (id !== 'practice') $('#practice').classList.remove('playing-full');
@@ -133,14 +158,15 @@ function removeSong(item) {
 function goHome() {
   medley = medleyLoad = null;
   medleyResume = false;
-  abortYoutube();
+  abortMusic();
   player?.destroy();
   player = mounted = null;
   const closed = cur;
   cur = step = null;
+  syncStart = null;
   picking = null;
   choosing = false;
-  weakAt = weakRound = weakPage = 0;
+  weakAt = weakRound = sheetPage = 0;
   weakPicked = weakParts = [];
   renderSongs();
   showScreen('home');
@@ -284,6 +310,7 @@ async function loadSong(id) {
     const decoded = await Promise.allSettled(song.pageIds.map((id) => readPage(byId.get(id))));
     for (const page of decoded) if (page.status === 'fulfilled') pages.push(page.value);
     if (!media || pages.length !== song.pageIds.length) throw new Error('곡 파일을 열 수 없습니다.');
+    await preparePlayback(media);
     return {
       id, song, title: song.title, pages, media, bars, loop: song.loop,
       written: [], lines: [], again: Boolean(song.score?.again), tempo: song.tempo ?? null, first: null, saved: true, dirty: false, edit: false, link: '', held,
@@ -330,6 +357,15 @@ async function openSong(item, button) {
 const durationKnown = () => Boolean(mounted) && Number.isFinite(video.duration) && video.duration > 0 &&
   !video.error && (!medley || (video.currentSrc === video.src && video.readyState > 0));
 
+// 재생에만 쓰는 음악. 저장·동기화·분석에 섞이지 않게 원본과 따로 둔다.
+const playbacks = new WeakMap();
+async function preparePlayback(media) {
+  const { blob, mime } = media;
+  const original = blob.slice(0, blob.size, mime);
+  const playback = await seekable(blob, Boolean(video.canPlayType('video/quicktime')));
+  playbacks.set(media, playback === blob ? [original] : [playback, original]);
+}
+
 function mountMedia() {
   if (mounted === cur.media) return;
   player ??= createPlayer(video, {
@@ -356,14 +392,15 @@ function mountMedia() {
       refresh();
     },
     onStop() {
-      if (step === 'sync' && video.ended && !timed()) {
-        toast(cur.manual ? '음악이 끝났습니다. 다시 재생하고 나머지 줄을 쳐 주세요.' : '음악이 끝났습니다. 다시 재생하고 첫 박에 한 번 쳐 주세요.');
+      if (inSync() && video.ended) {
+        if (syncDone()) player.seek(syncStartTime());
+        else toast(cur.manual ? '음악이 끝났습니다. 다시 재생하고 나머지 줄을 쳐 주세요.' : '음악이 끝났습니다. 다시 재생하고 첫 박에 한 번 쳐 주세요.');
       }
       refresh();
     },
   });
   mounted = cur.media;
-  player.load(mounted.blob.slice(0, mounted.blob.size, mounted.mime));
+  player.load(...playbacks.get(mounted));
 }
 
 function refresh(event) {
@@ -445,7 +482,7 @@ on('#step-back', 'click', () => {
   if (cur.edit) return cancelEdit();
   player?.pause();
   const index = STEPS.indexOf(step);
-  if (step === 'music') abortYoutube();
+  if (step === 'music') abortMusic();
   if (index === 0) leave();
   else showStep(STEPS[index - 1]);
 });
@@ -467,12 +504,13 @@ on('#new-song', 'click', () => {
 /* ---------- 1 악보 ---------- */
 const imageTypes = ['image/png', 'image/jpeg'];
 const mediaTypes = ['audio/mpeg', 'audio/mp4', 'video/mp4'];
+const sameTypes = { 'audio/mp3': 'audio/mpeg', 'audio/x-mp3': 'audio/mpeg', 'audio/x-m4a': 'audio/mp4' };
 const extensionTypes = {
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', mp3: 'audio/mpeg', mp4: 'video/mp4',
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'video/mp4',
 };
 
 function fileType(file, allowed) {
-  const mime = ['audio/mp3', 'audio/x-mp3'].includes(file.type) ? 'audio/mpeg' : file.type;
+  const mime = sameTypes[file.type] ?? file.type;
   if (allowed.includes(mime)) return mime;
   const extension = file.name.split('.').at(-1).toLowerCase();
   if (!mime || mime === 'application/octet-stream') {
@@ -580,7 +618,7 @@ on('#capture-page', 'change', () => {
 /* ---------- 2 음악 ---------- */
 const connectionStorageKey = 'drum-practice.youtube-connection';
 const youtubeState = $('#youtube-state');
-let youtubeRequest;
+let musicRequest;
 
 function savedConnection() {
   try {
@@ -599,24 +637,45 @@ function renderMusic() {
   $('#title').value = cur.title;
   $('#pick-media').textContent = media ? '다른 음악 파일로 바꾸기' : '내 음악 파일에서 고르기';
   showStatus(youtubeState, media ? '✓ 음악을 가져왔습니다.' : '', media ? 'good' : '');
-  setYoutubeBusy(false);
+  setMusicBusy(false);
 }
 
-function setYoutubeBusy(busy) {
+function setMusicBusy(busy) {
   for (const id of ['#get-youtube', '#youtube-link', '#pick-media']) $(id).disabled = busy;
   $('#cancel-youtube').hidden = !busy;
   $('#get-youtube').hidden = busy;
   nextButton('곡 저장하고 다음', !busy && Boolean(cur?.media));
 }
 
-function abortYoutube() {
-  const request = youtubeRequest;
-  youtubeRequest = null;
+function abortMusic() {
+  const request = musicRequest;
+  musicRequest = null;
   request?.abort();
 }
 
-function setMedia(file, title) {
-  cur.media = makeAsset(file, fileType(file, mediaTypes));
+async function takeMusic(load) {
+  const request = new AbortController();
+  musicRequest = request;
+  setMusicBusy(true);
+  showStatus(youtubeState, '음악을 가져오는 중입니다…');
+  try {
+    const { file, title } = await load(request.signal);
+    const media = makeAsset(file, fileType(file, mediaTypes));
+    await preparePlayback(media);
+    if (musicRequest !== request) return;
+    musicRequest = null;
+    setMedia(media, title);
+  } catch (error) {
+    if (musicRequest !== request) return;
+    musicRequest = null;
+    setMusicBusy(false);
+    showStatus(youtubeState, error.message, 'error');
+    if (error.status === 401) openConnect(error.message, 'warning');
+  }
+}
+
+function setMedia(media, title) {
+  cur.media = media;
   cur.lines = cur.lines.map((line) => ({ ...line, start: null }));
   cur.first = null;
   cur.title ||= title;
@@ -647,8 +706,8 @@ on('#save-connection', 'click', () => {
   if (step === 'music') showStatus(youtubeState, '연결했습니다. [가져오기]를 눌러 주세요.', 'good');
   scheduleSync();
 });
-on('#get-youtube', 'click', async () => {
-  if (youtubeRequest) return;
+on('#get-youtube', 'click', () => {
+  if (musicRequest) return;
   const connection = savedConnection();
   const link = $('#youtube-link').value.trim();
   if (!isYouTubeLink(link)) {
@@ -660,26 +719,13 @@ on('#get-youtube', 'click', async () => {
     openConnect('유튜브 음악은 맥이 받아 줍니다. 처음 한 번만 연결해 주세요.');
     return;
   }
-
-  const request = new AbortController();
-  youtubeRequest = request;
-  setYoutubeBusy(true);
-  showStatus(youtubeState, '음악을 가져오는 중입니다…');
-  try {
-    const { file, title } = await downloadBackingTrack(connection, link, request.signal);
-    if (youtubeRequest !== request) return;
-    youtubeRequest = null;
-    setMedia(file, title || '유튜브에서 가져온 곡');
-  } catch (error) {
-    if (youtubeRequest !== request) return;
-    youtubeRequest = null;
-    setYoutubeBusy(false);
-    showStatus(youtubeState, error.message, 'error');
-    if (error.status === 401) openConnect(error.message, 'warning');
-  }
+  void takeMusic(async (signal) => {
+    const { file, title } = await downloadBackingTrack(connection, link, signal);
+    return { file, title: title || '유튜브에서 가져온 곡' };
+  });
 });
 on('#cancel-youtube', 'click', () => {
-  abortYoutube();
+  abortMusic();
   renderMusic();
   $('#get-youtube').focus();
 });
@@ -696,10 +742,10 @@ on('#media', 'change', () => {
   $('#media').value = '';
   if (!file) return;
   if (!file.size || !fileType(file, mediaTypes)) {
-    showStatus(youtubeState, '음악은 MP3 또는 MP4 파일을 골라 주세요.', 'error');
+    showStatus(youtubeState, '음악은 MP3, M4A, MP4 파일을 골라 주세요.', 'error');
     return;
   }
-  setMedia(file, file.name.replace(/\.[^.]+$/, ''));
+  void takeMusic(() => ({ file, title: file.name.replace(/\.[^.]+$/, '') }));
 });
 
 /* 악보에 적힌 줄(written)과, 반복 기호대로 펼친 연주 순서(lines) */
@@ -949,9 +995,10 @@ function changeCount(count, selected) {
   if (selected === null) perLine = count;
   if (step === 'lines') changeLines(lines);
   else {
+    const followStart = atSyncStart();
     setWritten(cur, lines);
     cur.changed = true;
-    renderSync();
+    renderSync(followStart);
     void saveDraft();
   }
   return count;
@@ -1244,6 +1291,7 @@ function finishLines() {
   if (cur.edit && timed()) {
     return complete().then((saved) => { if (saved) showPractice(); });
   }
+  syncStart = null;
   showStep('sync');
 }
 
@@ -1256,6 +1304,7 @@ let shownTuned;
 let taps = []; // 되돌릴 수 있는, 직접 친 줄
 let fillFrom = 0;
 let resumeFrom = null;
+let syncStart = null; // 연주 순서의 줄과 그 줄 안의 마디
 let syncRate = 1; // 맞추는 동안만 쓰는 빠르기. 시각은 원래 음악 기준이라 느리게 쳐도 그대로 맞다.
 
 let fillJob = null;
@@ -1278,6 +1327,20 @@ function analyze(media) {
 const timed = () => cur.lines.length > 0 && cur.lines.every(({ start }) => start !== null);
 const hasStarts = (lines) => lines.some(({ start }) => start !== null);
 const nextLine = () => nextUntimedLine(cur.lines, cur.manual ? fillFrom : 0);
+const syncDone = () => cur.first !== null && nextLine() === -1;
+
+function syncStartTime() {
+  if (syncStart && cur.lines[syncStart.row]) {
+    const { row, bar } = syncStart;
+    const before = cur.lines.slice(0, row).reduce((sum, line) => sum + line.count, 0);
+    const index = before + Math.min(bar, cur.lines[row].count - 1);
+    if (index > 0 && tuned[index]) return tuned[index].start;
+  }
+  return Math.max(0, cur.first - 2);
+}
+
+const atSyncStart = () => syncDone() && !player.playing &&
+  Math.abs(video.currentTime - Math.min(syncStartTime(), video.duration)) < timeSlack();
 
 // BPM을 적은 곡은 첫 박에서 모든 줄을 계산한다.
 function retime(song) {
@@ -1312,7 +1375,7 @@ function enterSync(rate = 1) {
     pause: () => player.pause(),
     seek(time) {
       player.seek(time);
-      if (!player.playing) resumeFrom = video.currentTime;
+      if (!syncDone() && !player.playing) resumeFrom = video.currentTime;
     },
     move: moveWavePoint,
     resume(time) {
@@ -1372,8 +1435,13 @@ function renderRate(prefix, rate, bpm) {
   const note = group.querySelector('small');
   note.hidden = bpm === null;
   note.textContent = bpm === null ? '' : `원본 ${original}`;
-  output.textContent = bpm === null ? `${value}%` : value;
-  output.ariaLabel = bpm === null ? output.textContent : `${value} BPM, 원본 ${original} BPM`;
+  const display = bpm === null ? `${value}%` : String(value);
+  if (prefix) output.textContent = display;
+  else {
+    output.nextElementSibling.hidden = bpm !== null;
+    if (speedEdit?.song !== cur) setNum(output, value);
+  }
+  output.ariaLabel = bpm === null ? display : `${value} BPM, 원본 ${original} BPM`;
   $(`#${prefix}slower`).disabled = rate <= 0.5;
   $(`#${prefix}faster`).disabled = rate >= 1;
 }
@@ -1384,11 +1452,9 @@ function setSyncRate(rate) {
   renderSyncRate();
 }
 
-function renderSyncRate(done = cur.first !== null && nextLine() === -1) {
+function renderSyncRate(done = syncDone()) {
   renderRate('sync-', syncRate, originalBpm(cur.tempo, done ? cur.lines : []));
 }
-
-const stepRate = (rate, by) => Math.min(1, Math.max(0.5, Math.round(rate * 10 + by) / 10));
 
 function placeSyncControl(control, container, focused, before = null) {
   if (control.parentElement === container) return;
@@ -1396,7 +1462,7 @@ function placeSyncControl(control, container, focused, before = null) {
   if (control.contains(focused)) focused.focus({ preventScroll: true });
 }
 
-function renderSync() {
+function renderSync(followStart = false) {
   const focused = document.activeElement;
   const { lines, tempo, first, manual } = cur;
   const ready = durationKnown();
@@ -1458,7 +1524,7 @@ function renderSync() {
   play.hidden = !hand && first !== null && !done;
   play.classList.toggle('go', !done && !canFill);
   play.disabled = !ready || missing || Boolean(fillJob);
-  $('#sync-play-label').textContent = done ? (player.playing ? '멈추기' : '들어 보기') : started ? '이어서 재생' : '음악 재생';
+  $('#sync-play-label').textContent = done ? (player.playing ? '일시정지' : '재생') : started ? '이어서 재생' : '음악 재생';
   $('.sync-play-icon').hidden = !done || player.playing;
   $('#sync-redo-line').hidden = !done || Boolean(tempo);
   $('#sync-redo-line').disabled = !ready;
@@ -1471,7 +1537,9 @@ function renderSync() {
   modeHint.textContent = lines.length === 1 ? '지금 맞춘 것을 지우고 한 줄만 칩니다' : '지금 맞춘 것을 지우고 두 줄만 칩니다';
   const foot = $('#step .foot');
   const listen = $('#sync-listen-controls');
-  placeSyncControl(play, done ? listen : $('#sync-ready'), focused);
+  const stop = $('#sync-review-stop');
+  stop.disabled = !ready;
+  placeSyncControl(play, done ? listen : $('#sync-ready'), focused, done ? stop : null);
   placeSyncControl(mode, done ? $('#sync-restart-controls') : foot, focused, done ? null : $('#sync-undo'));
   placeSyncControl($('#sync-rate'), done ? listen : foot, focused, done ? null : mode);
   $('#sync-undo').hidden = !hand;
@@ -1497,8 +1565,11 @@ function renderSync() {
     $('#fill-from-more').disabled = hasTiming || fillFrom >= lines.length - 2;
   }
   if (tapping) $('#pad small').textContent = hand ? approx || (knownEnd > fillFrom ? '한 번 더' : '줄 시작에 한 번') : '첫 박에 한 번';
+  // 음악 길이를 늦게 알게 된 때에도 처음 한 번은 시작 위치로 간다.
+  const toStart = followStart || (!player.playing && (enteringReview || !tuned.length));
   tuned = done && ready ? buildBars(lines, video.duration, cur.id, () => '') : [];
   if (done) {
+    if (toStart) player.seek(syncStartTime());
     if (document.activeElement !== $('#first')) setNum($('#first'), first.toFixed(2));
     $('#first-less').disabled = first <= 0;
     updateTuned();
@@ -1551,10 +1622,11 @@ function moveWavePoint({ index, no, start }, time) {
     moveFirst(cur.first + (time - start));
     toast('모든 줄을 함께 옮겼습니다.', restore);
   } else {
+    const followStart = atSyncStart();
     const { bars, end, ...line } = cur.lines[index];
     cur.lines = cur.lines.with(index, { ...line, start: time });
     cur.first = cur.lines[0].start;
-    tune();
+    tune(followStart);
     void saveDraft();
     toast(`${no}번째 줄을 옮겼습니다.`, restore);
   }
@@ -1582,11 +1654,11 @@ function playSync() {
   if (player.playing) player.pause();
   else {
     void settleToast();
-    if (cur.manual && !timed()) {
-      const previous = cur.lines[nextLine() - 1]?.start ?? 0;
-      player.seek(resumeFrom ?? Math.max(0, previous - 3));
-    } else player.seek(resumeFrom ?? Math.max(0, (cur.first ?? 0) - 2));
-    resumeFrom = null;
+    if (!syncDone()) {
+      const previous = cur.manual ? cur.lines[nextLine() - 1]?.start : cur.first;
+      player.seek(resumeFrom ?? Math.max(0, (previous ?? 0) - (cur.manual ? 3 : 2)));
+      resumeFrom = null;
+    } else if (video.currentTime >= video.duration) player.seek(syncStartTime());
     void player.play();
   }
   renderSync();
@@ -1626,23 +1698,25 @@ function tapLine() {
   void saveDraft();
 }
 
-function tune() {
+function tune(followStart) {
   cur.changed = true;
   retime(cur);
-  renderSync();
+  renderSync(followStart);
 }
 
 function changeTempo() {
+  const followStart = atSyncStart();
   const bpm = $('#bpm').valueAsNumber;
   cur.tempo = bpm >= 30 && bpm <= 300 ? { bpm, beats } : null;
   if (cur.tempo) cur.manual = false;
-  tune();
+  tune(followStart);
 }
 
 function moveFirst(first) {
+  const followStart = atSyncStart();
   if (!cur.tempo) cur.lines = shiftLines(cur.lines, first - cur.first);
   cur.first = first;
-  tune();
+  tune(followStart);
   void saveDraft();
 }
 
@@ -1684,6 +1758,11 @@ async function finishSync() {
 }
 
 on('#sync-play', 'click', playSync);
+on('#sync-review-stop', 'click', () => {
+  player.pause();
+  player.seek(syncStartTime());
+  renderSync();
+});
 on('#sync-stop', 'click', () => {
   resumeFrom = video.currentTime;
   player.pause();
@@ -1757,16 +1836,16 @@ for (const [id, by] of [['#first-less', -0.05], ['#first-more', 0.05]]) {
 function syncUndo() {
   const song = cur;
   const old = { ...linesState(cur), changed: cur.changed };
-  const oldSync = { beats, fillFrom, taps: [...taps], resumeFrom };
+  const oldSync = { beats, fillFrom, taps: [...taps], resumeFrom, syncStart };
   const time = video.currentTime;
   return () => {
     if (!inSync() || cur !== song) return;
     player.pause();
     Object.assign(cur, old);
     enterSync(syncRate);
-    ({ beats, fillFrom, taps, resumeFrom } = oldSync);
-    player.seek(time);
+    ({ beats, fillFrom, taps, resumeFrom, syncStart } = oldSync);
     renderSync();
+    player.seek(time);
     void saveDraft();
   };
 }
@@ -1789,7 +1868,7 @@ function resetStarts() {
   cur.lines = cur.lines.map(({ bars, end, ...line }) => ({ ...line, start: null }));
   taps = [];
   fillFrom = 0;
-  resumeFrom = null;
+  resumeFrom = syncStart = null;
   void saveDraft();
 }
 
@@ -1799,6 +1878,7 @@ on('#sync-redo-line', 'click', () => {
   if (cur.tempo || from < 0 || !timed()) return;
   const restore = syncUndo();
   player.pause();
+  syncStart = null;
   resumeFrom = from > 0 ? cur.lines[from - 1].start : Math.max(0, shownTuned.start - 3);
   cur.lines = cur.lines.map((line, index) => {
     if (index < from) return line;
@@ -1898,7 +1978,8 @@ on('#sync-fill', 'click', async () => {
     toast('박이 뚜렷하지 않아 친 빠르기로 채웠습니다.');
   }
   cur.changed = true;
-  renderSync();
+  resumeFrom = null;
+  renderSync(true);
   void saveDraft();
 });
 
@@ -1906,11 +1987,25 @@ on('#sync-fill', 'click', async () => {
 function startEdit(fix) {
   $('#fix-dialog').close();
   player.pause();
+  if (fix === 'sync') {
+    const time = video.currentTime;
+    let index = picking?.first;
+    if (index == null) {
+      index = barAt(time);
+      if (time >= endSec(cur.bars, index, video.duration)) index = -1;
+    }
+    const row = lineOfBar(index);
+    syncStart = row < 0 ? null : { row, bar: index - cur.lines[row].first };
+  }
   picking = null;
   cur.edit = true;
   cur.changed = false;
   layoutLines(cur);
-  if (fix === 'sync') return showStep('sync');
+  if (fix === 'sync') {
+    showStep('sync');
+    player.seek(syncStartTime());
+    return;
+  }
   showStep('lines');
   if (fix === 'marks') $('#open-marks').click();
 }
@@ -1920,7 +2015,8 @@ function cancelEdit() {
   const old = linesState(cur);
   const song = cur;
   const from = step;
-  const oldSync = { beats, fillFrom, taps, resumeFrom };
+  const oldSync = { beats, fillFrom, taps, resumeFrom, syncStart };
+  const time = video.currentTime;
   player.pause();
   showPractice();
   if (!changed) return;
@@ -1930,8 +2026,9 @@ function cancelEdit() {
     Object.assign(cur, old, { changed, edit: true });
     showStep(from);
     if (from === 'sync') {
-      ({ beats, fillFrom, taps, resumeFrom } = oldSync);
+      ({ beats, fillFrom, taps, resumeFrom, syncStart } = oldSync);
       renderSync();
+      player.seek(time);
     }
   });
 }
@@ -1950,20 +2047,23 @@ let picking = null; // 반복할 마디를 고르는 중이면 {first, last}
 let choosing = false;
 let weakAt = 0;
 let weakRound = 0;
-let weakPage = 0;
 let weakPicked = [];
 let weakParts = [];
+let sheetPage = 0; // 재생하지 않을 때 보이는 쪽
 let shown = null;
 let currentBar = -1;
 let paperView;
-let paperSeek;
+let paperSeek = false;
 const scoreMotion = { duration: 700, easing: 'cubic-bezier(0.4, 0, 0.2, 1)' };
 const reducedMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
 const practice = $('#practice');
 const practiceHeader = $('#practice > .bar');
 const sheet = $('#sheet');
 const scrub = $('#scrub');
+const sheetPager = $('#sheet-pager');
 const playToggle = $('#play-toggle');
+const speed = $('#speed');
+let speedEdit = null;
 const views = [['#view-page', 'page'], ['#view-weak', 'weak']];
 
 const viewOf = () => (medley || cur.loop.view === 'weak') ? 'weak' : 'page';
@@ -2008,6 +2108,7 @@ function skipMedleySong() {
 async function nextMedley(at = ((medleyLoad ?? medley).at + 1) % medley.ids.length) {
   const session = medley;
   const request = medleyLoad = { at };
+  speedEdit = null;
   medleyResume ||= Boolean(player?.playing);
   player?.pause();
   if (cur) updateControls();
@@ -2053,7 +2154,7 @@ function showPractice() {
   step = null;
   cur.edit = false;
   picking = null;
-  weakAt = weakRound = weakPage = 0;
+  weakAt = weakRound = sheetPage = 0;
   layoutWeak(cur.loop.weak ?? []);
   choosing = viewOf() === 'weak' && !weakParts.length;
   $('#practice .seg').hidden = $('#open-fix').hidden = Boolean(medley);
@@ -2063,9 +2164,10 @@ function showPractice() {
   const loop = playerLoop();
   player.setLoop(loop);
   player.seek(weakView() || hasLoop() ? loop.a : 0);
+  sheetPage = pageAtTime();
   updateControls();
   updateTime();
-  if (!paperView) sheet.scrollTop = 0;
+  sheet.scrollTop = 0;
   $('#practice-title').focus();
 }
 
@@ -2075,15 +2177,17 @@ function layoutPractice() {
 }
 
 const lineOfBar = (index) => cur.lines.findLastIndex(({ first }) => first <= index);
-const barAt = (time) => cur.bars.findLastIndex(({ start }) => start <= time + 1e-6);
+// Safari는 멈춘 채 옮긴 자리를 몇 ms 앞으로 알려 줄 수 있다. 재생 중에는 반복 끝에서 다음 마디로 넘어가지 않게 좁게 본다.
+const timeSlack = () => player.playing ? 1e-6 : 0.02;
+const barAt = (time, bars = cur.bars) => bars.findLastIndex(({ start }) => start <= time + timeSlack());
 
 // 지금 치는 마디와 막대의 가로 자리. 치는 마디가 없으면 x는 null이다.
 function headAt(bars, time) {
-  const index = Math.max(0, bars.findLastIndex(({ start }) => start <= time + 1e-6));
+  const index = Math.max(0, barAt(time, bars));
   const bar = bars[index];
   const end = durationKnown() ? endSec(bars, index, video.duration) : 0;
-  const active = time >= bar.start - 1e-6 && time < end;
-  return { index, x: active ? bar.x + (bar.w * (time - bar.start)) / (end - bar.start) : null };
+  const active = time >= bar.start - timeSlack() && time < end;
+  return { index, x: active ? bar.x + (bar.w * Math.max(0, time - bar.start)) / (end - bar.start) : null };
 }
 
 function hitBar(bar, box, num, index) {
@@ -2220,13 +2324,9 @@ function scrollPaper(top, animate) {
 function followPaper(index) {
   const resized = sizePaper();
   const row = paperView.order.get(cur.lines[lineOfBar(index)].id);
-  const { playing } = player;
   const changed = row !== paperView.row;
   paperView.row = row;
-  if (!changed && !resized && !paperSeek) {
-    if (!playing) paperView.motion?.cancel();
-    return;
-  }
+  if (!changed && !resized && !paperSeek) return;
   const range = paperSeek ? null : loopRange();
   let loop;
   if (range && index >= range.first && index <= range.last) {
@@ -2235,12 +2335,12 @@ function followPaper(index) {
     loop = { top: Math.min(...rows.map(({ top }) => top)), bottom: Math.max(...rows.map(({ bottom }) => bottom)) };
   }
   // 마디를 누를 때는 움직이는 중에도 실제로 보이는 위치를 기준으로 삼는다.
-  const top = paperSeek === 'bar' && paperView.motion?.playState === 'running'
+  const top = paperSeek && paperView.motion?.playState === 'running'
     ? sheet.getBoundingClientRect().top - paperView.stack.getBoundingClientRect().top : sheet.scrollTop;
   const target = paperScroll(paperView.rows, row, {
-    top, height: paperView.height, max: paperView.max, loop, align: paperSeek === 'scrub',
+    top, height: paperView.height, max: paperView.max, loop,
   });
-  scrollPaper(target, playing && !resized && !paperSeek);
+  scrollPaper(target, !resized && !paperSeek);
 }
 
 function drawSheet(first) {
@@ -2248,13 +2348,17 @@ function drawSheet(first) {
   sheet.classList.toggle('whole', onPaper());
   sheet.classList.toggle('continuous', first === 'paper');
   sheet.classList.toggle('weak', weakView());
+  const { bars, pages } = cur;
+  sheetPager.hidden = !pages[first] || pages.length < 2;
+  $('#sheet-number').textContent = `${sheetPage + 1} / ${pages.length}쪽`;
+  $('#sheet-prev').disabled = sheetPage === 0;
+  $('#sheet-next').disabled = sheetPage === pages.length - 1;
   if (first === 'paper') return drawPaper();
   paperView = null;
   if (weakView()) {
     sheet.classList.remove('pick');
     return drawWeak();
   }
-  const { bars, pages } = cur;
   const style = getComputedStyle(sheet);
   const width = sheet.clientWidth - parseFloat(style.paddingLeft) * 2;
   const height = sheet.clientHeight - parseFloat(style.paddingTop) * 2;
@@ -2285,11 +2389,13 @@ function markLoop() {
 function updateTime() {
   const time = video.currentTime;
   const { index, x } = headAt(cur.bars, time);
-  const top = choosing ? weakPage : weakView() ? -1 : 'paper';
+  const paper = viewOf() === 'page' && player.playing;
+  if (shown === 'paper' && !paper) sheetPage = pageAtTime();
+  const top = weakView() ? -1 : paper ? 'paper' : sheetPage;
   const redraw = top !== shown;
   if (redraw) drawSheet(top);
   if (paperView) followPaper(index);
-  scrub.value = choosing ? weakPage : time;
+  scrub.value = time;
   const active = x === null ? -1 : index;
   if (!redraw && active === currentBar) return;
   currentBar = active;
@@ -2311,18 +2417,15 @@ function updateControls() {
   const ready = durationKnown();
   const { rate } = cur.loop;
   const tip = $('#tip');
-  scrub.max = choosing ? cur.pages.length - 1 : ready ? video.duration : 0;
-  scrub.step = choosing ? '1' : 'any';
-  scrub.ariaLabel = choosing ? '악보 쪽' : '재생 위치';
-  scrub.classList.toggle('unseen', weakView());
-  scrub.disabled = choosing ? cur.pages.length < 2 : weakView() || !ready;
+  scrub.max = ready ? video.duration : 0;
+  scrub.classList.toggle('unseen', viewOf() === 'weak');
+  scrub.disabled = viewOf() === 'weak' || !ready;
   $('#open-fix').disabled = !ready;
   playToggle.disabled = !ready && !medleyResume;
   playToggle.textContent = player.playing || medleyResume ? '멈추기' : '재생';
-  if (!player.playing) paperView?.motion?.cancel();
   const full = player.playing && !picking && !choosing;
   const focused = document.activeElement;
-  if (full && (practiceHeader.contains(focused) || focused === scrub || (!weakView() && tip.contains(focused)))) playToggle.focus();
+  if (full && (practiceHeader.contains(focused) || focused === scrub || sheetPager.contains(focused))) playToggle.focus();
   practice.classList.toggle('playing-full', full);
   renderRate('', rate, originalBpm(cur.tempo, cur.lines));
   const loop = $('#loop-toggle');
@@ -2331,9 +2434,8 @@ function updateControls() {
   loop.classList.toggle('unseen', medley?.ids.length === 1);
   loop.classList.toggle('sel', choosing || Boolean(picking) || hasLoop());
   for (const [id, view] of views) $(id).ariaPressed = viewOf() === view;
-  tip.classList.toggle('choosing', choosing);
   if (choosing) {
-    tip.textContent = '틀리는 마디를 모두 누르세요.' + (cur.pages.length > 1 ? ' 막대로 쪽을 넘깁니다.' : '');
+    tip.textContent = '틀리는 마디를 모두 누르세요.';
     return;
   }
   if (weakView()) {
@@ -2353,7 +2455,7 @@ function updateControls() {
   const range = ready ? loopRange() : null;
   const name = range && rangeName(range);
   tip.textContent = picking
-    ? name ? `${name}를 골랐습니다. 더 넓히려면 다른 마디를 누르세요.` : '반복할 마디를 악보에서 누르세요.'
+    ? name ? `${name}를 골랐습니다. 더 누르면 넓어집니다.` : '반복할 마디를 악보에서 누르세요.'
     : name ? `${name} 반복 중` : hasLoop() ? `${cur.loop.a.toFixed(1)}–${cur.loop.b.toFixed(1)}초 반복 중` : '';
 }
 
@@ -2378,7 +2480,7 @@ async function setLoop(changes) {
       layoutWeak(song.loop.weak ?? []);
       weakAt = weakRound = 0;
       choosing = viewOf() === 'weak' && (choosing || !weakParts.length);
-      if (choosing) weakPage = pageAtTime();
+      if (shown === -1) sheetPage = pageAtTime();
       shown = null;
       player.setLoop(playerLoop());
       updateControls();
@@ -2388,12 +2490,12 @@ async function setLoop(changes) {
   }
 }
 
-function seek(time, source) {
+function seek(time) {
   if (hasLoop() && (time < cur.loop.a || time >= cur.loop.b)) void setLoop({ a: null, b: null });
   const playing = player.playing;
-  paperSeek = source;
+  paperSeek = true;
   player.seek(time);
-  paperSeek = undefined;
+  paperSeek = false;
   if (playing !== player.playing) updateControls();
 }
 
@@ -2406,6 +2508,7 @@ function finishPicking() {
     return;
   }
   const a = cur.bars[first].start;
+  sheetPage = pageAtTime(a);
   void setLoop({ a, b: endSec(cur.bars, last, video.duration) });
   player.seek(a);
 }
@@ -2424,15 +2527,21 @@ function toggleWeak(index) {
   void setLoop({ weak });
 }
 
-function pageAtTime() {
-  const { pageId } = cur.bars[Math.max(0, barAt(video.currentTime))];
+function pageAtTime(time = video.currentTime) {
+  const { pageId } = cur.bars[Math.max(0, barAt(time))];
   return cur.pages.findIndex(({ id }) => id === pageId);
 }
 
 function startChoosing() {
   player.pause();
   choosing = true;
-  weakPage = pageAtTime();
+  sheetPage = pageAtTime();
+}
+
+function turnSheet(by) {
+  if (!cur.pages[sheetPage + by]) return;
+  sheetPage += by;
+  updateTime();
 }
 
 function moveWeak(at) {
@@ -2468,16 +2577,47 @@ on('#play-toggle', 'click', () => {
     void player.play();
   }
   updateControls();
+  updateTime();
 });
 on('#scrub', 'input', () => {
-  if (choosing) {
-    weakPage = scrub.valueAsNumber;
-    updateTime();
-  } else if (!weakView()) seek(scrub.valueAsNumber, 'scrub');
+  const time = scrub.valueAsNumber;
+  sheetPage = pageAtTime(time);
+  seek(time);
 });
+on('#sheet-prev', 'click', () => turnSheet(-1));
+on('#sheet-next', 'click', () => turnSheet(1));
 for (const [id, by] of [['#slower', -1], ['#faster', 1]]) {
   on(id, 'click', () => setLoop({ rate: stepRate(cur.loop.rate, by) }));
 }
+on('#speed', 'focus', () => {
+  if (!medleyLoad) speedEdit = { song: cur, changed: false };
+});
+on('#speed', 'input', () => {
+  if (speedEdit) speedEdit.changed = true;
+});
+on('#speed', 'blur', () => {
+  const edit = speedEdit;
+  speedEdit = null;
+  if (!edit || edit.song !== cur || practice.hidden) return;
+  const value = Math.round(speed.valueAsNumber);
+  const bpm = originalBpm(cur.tempo, cur.lines);
+  if (edit.changed && Number.isFinite(value)) {
+    const min = Math.round((bpm ?? 100) * 0.25);
+    const max = Math.round((bpm ?? 100) * 1.5);
+    if (value < min || value > max) toast(`${min}~${max}${bpm === null ? '%' : ' BPM'} 사이로 맞춥니다.`);
+    const rate = rateForSpeed(value, bpm);
+    if (rate !== cur.loop.rate) {
+      void setLoop({ rate });
+      return;
+    }
+  }
+  renderRate('', cur.loop.rate, bpm);
+});
+on('#speed', 'keydown', (event) => {
+  if (event.key !== 'Enter' || event.isComposing) return;
+  event.preventDefault();
+  speed.blur();
+});
 for (const [id, view] of views) {
   on(id, 'click', () => {
     if (viewOf() === view) return;
@@ -2486,7 +2626,7 @@ for (const [id, view] of views) {
       picking = null;
       weakAt = weakRound = 0;
       if (!weakParts.length) startChoosing();
-    }
+    } else sheetPage = pageAtTime();
     void setLoop({ view });
     if (weakView() && !player.playing) player.seek(cur.bars[weakParts[0].first].start);
   });
@@ -2506,6 +2646,7 @@ on('#loop-toggle', 'click', () => {
   player.pause();
   picking = { first: null, last: null };
   updateControls();
+  updateTime();
   markLoop();
 });
 // 도돌이표로 여러 번 치는 마디는 지금(또는 먼저 고른 마디)에서 가장 가까운 차례를 고른다.
@@ -2513,7 +2654,23 @@ function nearestBar(num) {
   const from = picking?.first ?? Math.max(0, barAt(video.currentTime));
   return barNumbers().reduce((best, other, i) => (other === num && (best < 0 || Math.abs(i - from) < Math.abs(best - from)) ? i : best), -1);
 }
+let press = null; // 한 쪽 보기에서 누르기 시작한 자리
+let dragged = false;
+sheet.addEventListener('pointerdown', (event) => {
+  dragged = false;
+  press = event.isPrimary && !event.button && onPaper() && !paperView ? { x: event.clientX, y: event.clientY } : null;
+});
+sheet.addEventListener('pointerup', (event) => {
+  if (!press) return;
+  const x = event.clientX - press.x;
+  const y = event.clientY - press.y;
+  press = null;
+  dragged = Math.hypot(x, y) > 10;
+  if (Math.abs(x) >= 50 && Math.abs(x) > Math.abs(y)) turnSheet(x < 0 ? 1 : -1);
+});
 sheet.addEventListener('click', (event) => {
+  // 키보드로 누른 것(detail 0)은 앞서 민 것과 상관없다.
+  if (dragged && event.detail) return;
   const hit = event.target.closest('.hit-bar');
   if (!hit) return;
   if (choosing) return toggleWeak(Number(hit.dataset.bar));
@@ -2522,7 +2679,7 @@ sheet.addEventListener('click', (event) => {
     return moveWeak(weakParts.findIndex(({ first, last }) => index >= first && index <= last));
   }
   const index = nearestBar(Number(hit.dataset.num));
-  if (!picking) return seek(cur.bars[index].start, 'bar');
+  if (!picking) return seek(cur.bars[index].start);
   const { first, last } = picking;
   picking = first === null || (index >= first && index <= last) ? { first: index, last: index }
     : { first: Math.min(first, index), last: Math.max(last, index) };

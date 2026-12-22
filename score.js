@@ -118,13 +118,12 @@ export function paperLayout(pages, width, height) {
 }
 
 // 화면에 온전히 보이는 줄 수로 위 반을 정한다. scrollTop의 픽셀 반올림은 허용한다.
-export function paperScroll(rows, target, { top, height, max, align = false, loop }) {
+export function paperScroll(rows, target, { top, height, max, loop }) {
   const full = ({ top: start, bottom }) => start >= top - 0.5 && bottom <= top + height + 0.5;
   const visible = rows.filter(full);
   const row = rows[target];
   const clamp = (y) => Math.max(0, Math.min(max, y));
   if (!row) return top;
-  if (align) return clamp(row.top - PAPER_PAD);
   if (loop && loop.bottom - loop.top + PAPER_PAD <= height + 0.5) {
     return full(loop) ? top : clamp(loop.top - PAPER_PAD);
   }

@@ -74,7 +74,7 @@
           </div>
           <div class="links">
             <button type="button" class="plain" id="pick-media">내 음악 파일에서 고르기</button>
-            <input id="media" type="file" accept=".mp3,.mp4,audio/mpeg,audio/mp4,video/mp4" hidden>
+            <input id="media" type="file" accept=".mp3,.m4a,.mp4,audio/mpeg,audio/mp4,audio/x-m4a,video/mp4" hidden>
           </div>
         </div>
       </section>
@@ -94,7 +94,7 @@
               <button type="button" id="sync-redo-line" hidden>이 줄부터 다시 치기</button>
             </div>
             <div class="ln" id="tuned-line"></div>
-            <div id="sync-listen-controls"></div>
+            <div id="sync-listen-controls"><button type="button" id="sync-review-stop">정지</button></div>
           </section>
           <div class="set">
             <h3 id="sync-set-title" hidden>모든 줄 함께 고치기</h3>
@@ -193,12 +193,19 @@
       <section class="sheet" id="sheet" aria-label="악보"></section>
       <div class="ctl">
         <input type="range" id="scrub" aria-label="재생 위치" min="0" max="0" step="any" value="0" disabled>
-        <p class="tip" id="tip" role="status"></p>
+        <div class="tip-row">
+          <p class="tip" id="tip" role="status"></p>
+          <div class="count" role="group" aria-label="쪽 넘기기" id="sheet-pager" hidden>
+            <button type="button" id="sheet-prev" aria-label="앞쪽">‹</button>
+            <output id="sheet-number"></output>
+            <button type="button" id="sheet-next" aria-label="다음 쪽">›</button>
+          </div>
+        </div>
         <div class="r">
           <div class="count speed" role="group" aria-label="빠르기">
             <span>빠르기</span>
             <button type="button" id="slower" aria-label="느리게">−</button>
-            <output id="speed"></output>
+            <label class="num-unit"><input class="num" id="speed" type="number" inputmode="numeric" step="1" autocomplete="off"><span aria-hidden="true">%</span></label>
             <button type="button" id="faster" aria-label="빠르게">+</button>
             <small aria-hidden="true" hidden></small>
           </div>

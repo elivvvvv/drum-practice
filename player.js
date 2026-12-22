@@ -9,6 +9,7 @@ export function createPlayer(video, { onTime, onCount, onError, onStop }) {
   let frame;
   let session;
   let mediaUrl;
+  let spare;
 
   if ('preservesPitch' in video) video.preservesPitch = true;
   else if ('webkitPreservesPitch' in video) video.webkitPreservesPitch = true;
@@ -39,8 +40,23 @@ export function createPlayer(video, { onTime, onCount, onError, onStop }) {
     onError(message);
   }
 
+  function setSource(media) {
+    const previous = mediaUrl;
+    mediaUrl = URL.createObjectURL(media);
+    video.src = mediaUrl;
+    if (previous) URL.revokeObjectURL(previous);
+    video.playbackRate = loop.rate;
+    started = false;
+  }
+
+  // 변환한 음악을 기기가 거부하면 원래 파일로 한 번 더 연다.
   function mediaError() {
-    fail(formatHelp);
+    if (!spare) return fail(formatHelp);
+    const wasPlaying = phase !== 'paused';
+    pause();
+    setSource(spare);
+    spare = null;
+    if (wasPlaying) onStop?.();
   }
 
   function playbackError(signal, error) {
@@ -164,15 +180,11 @@ export function createPlayer(video, { onTime, onCount, onError, onStop }) {
   document.addEventListener('visibilitychange', visibilityChanged);
 
   return {
-    load(media) {
+    load(media, original = null) {
       pause();
-      const previous = mediaUrl;
-      mediaUrl = URL.createObjectURL(media);
-      video.src = mediaUrl;
-      if (previous) URL.revokeObjectURL(previous);
+      spare = original;
       loop = defaultLoop;
-      video.playbackRate = loop.rate;
-      started = false;
+      setSource(media);
       resetCount();
       onTime(0);
     },

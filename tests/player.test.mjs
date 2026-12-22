@@ -283,3 +283,24 @@ test('미디어 오류에는 지원 형식을 안내한다', (t) => {
   video.dispatchEvent(new Event('error'));
   assert.match(errors.at(-1), /MP3.*MP4.*H\.264.*AAC/);
 });
+
+test('변환본을 못 열면 원래 음악으로 한 번만 다시 열고, 그것도 안 되면 알린다', (t) => {
+  let stops = 0;
+  const { player, video, errors } = setup(t, () => { stops++; });
+  const opened = [];
+  t.mock.method(URL, 'createObjectURL', (blob) => { opened.push(blob.type); return `blob:${opened.length}`; });
+  player.load(new Blob([], { type: 'video/quicktime' }), new Blob([], { type: 'audio/mpeg' }));
+  player.setLoop({ a: 2, b: 6, rate: 0.6, prepSec: 0 });
+  void player.play();
+  video.playbackRate = 1;
+  video.dispatchEvent(new Event('error'));
+  assert.deepEqual(opened, ['video/quicktime', 'audio/mpeg']);
+  assert.equal(video.src, 'blob:2');
+  assert.equal(video.playbackRate, 0.6);
+  assert.equal(player.playing, false);
+  assert.equal(stops, 1);
+  assert.deepEqual(errors, []);
+  video.dispatchEvent(new Event('error'));
+  assert.equal(opened.length, 2);
+  assert.equal(errors.length, 1);
+});

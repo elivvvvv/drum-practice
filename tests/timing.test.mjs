@@ -1,6 +1,24 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { barsForRange, buildBars, endOf, endSec, fillStarts, lateBy, linesOf, measuredBpm, medianBpm, originalBpm, shiftLines, timeLines, validFirst, weakBars, weakSections } from '../timing.js';
+import { barsForRange, buildBars, endOf, endSec, fillStarts, lateBy, linesOf, measuredBpm, medianBpm, originalBpm, rateForSpeed, shiftLines, stepRate, timeLines, validFirst, weakBars, weakSections } from '../timing.js';
+
+test('입력한 BPM은 반올림 전 원본을 기준으로 빠르기를 계산한다', () => {
+  assert.equal(rateForSpeed(105, 120.4), 105 / 120.4);
+  assert.equal(rateForSpeed(120, 120.4), 1);
+  assert.equal(rateForSpeed(87, null), 0.87);
+  assert.equal(rateForSpeed(29, 120.4), 0.25);
+  assert.equal(rateForSpeed(181, 120.4), 1.5);
+});
+
+test('빠르기 버튼은 현재 값 바로 옆의 10% 칸으로 간다', () => {
+  assert.equal(stepRate(0.87, -1), 0.8);
+  assert.equal(stepRate(0.87, 1), 0.9);
+  assert.equal(stepRate(1.5, -1), 1.4);
+  assert.equal(stepRate(0.25, 1), 0.3);
+  assert.equal(stepRate(1.4, -1), 1.3);
+  assert.equal(stepRate(0.53, -1), 0.5);
+  assert.equal(stepRate(0.99, 1), 1);
+});
 
 function bar(id, start, { end = null, joinsNext = true } = {}) {
   return { id, start, end, joinsNext };

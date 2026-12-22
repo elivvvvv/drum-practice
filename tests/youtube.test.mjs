@@ -4,8 +4,8 @@ import { downloadBackingTrack, isYouTubeLink, parseConnectionCode } from '../you
 
 const code = 'https://server.example/drum#sample-secret';
 const link = 'https://youtu.be/example';
-const mp3 = (title = '한글 반주', data = 'mp3') => new Response(data, {
-  headers: { 'Content-Type': 'audio/mpeg', 'X-Title': encodeURIComponent(title) },
+const audio = (title, data, type = 'audio/mp4') => new Response(data, {
+  headers: { 'Content-Type': type, 'X-Title': encodeURIComponent(title) },
 });
 
 test('연결 코드는 HTTPS와 명시된 로컬 HTTP 주소만 허용하고 키와 요청 주소를 분리한다', () => {
@@ -30,33 +30,41 @@ test('연결 코드는 HTTPS와 명시된 로컬 HTTP 주소만 허용하고 키
   }
 });
 
-test('X-Key로만 인증하고 MP3 본문과 영상 제목을 File로 변환한다', async (t) => {
+test('X-Key로만 인증하고 M4A를 청해 본문과 영상 제목을 File로 변환한다', async (t) => {
   const { signal } = new AbortController();
-  const fetch = t.mock.method(globalThis, 'fetch', async () => mp3('연습 / 반주'));
+  const fetch = t.mock.method(globalThis, 'fetch', async () => audio('연습 / 반주', 'm4a'));
   const { file, title } = await downloadBackingTrack(parseConnectionCode(code), link, signal);
   assert.deepEqual(fetch.mock.calls[0].arguments, ['https://server.example/drum/mp3', {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Key': 'sample-secret' },
-    body: JSON.stringify({ url: link }), cache: 'no-store', credentials: 'omit', redirect: 'error', signal,
+    body: JSON.stringify({ url: link, format: 'm4a' }), cache: 'no-store', credentials: 'omit', redirect: 'error', signal,
   }]);
   assert.equal(title, '연습 / 반주');
   assert.ok(file instanceof File);
-  assert.equal(file.name, '연습 - 반주.mp3');
+  assert.equal(file.name, '연습 - 반주.m4a');
+  assert.equal(file.type, 'audio/mp4');
+  assert.equal(await file.text(), 'm4a');
+});
+
+test('옛 서버가 MP3로 답해도 그대로 받는다', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => audio('반주', 'mp3', 'audio/mpeg'));
+  const { file } = await downloadBackingTrack(parseConnectionCode(code), link, new AbortController().signal);
+  assert.equal(file.name, '반주.mp3');
   assert.equal(file.type, 'audio/mpeg');
   assert.equal(await file.text(), 'mp3');
 });
 
-test('서버 연결, 인증, 요청 제한과 잘못된 MP3를 한국어로 안내한다', async (t) => {
+test('서버 연결, 인증, 요청 제한과 잘못된 음원을 한국어로 안내한다', async (t) => {
   let reply;
   t.mock.method(globalThis, 'fetch', () => reply());
   const request = () => downloadBackingTrack(parseConnectionCode(code), link, new AbortController().signal);
-  for (const [status, message] of [[400, /공유 링크/], [401, /연결 코드가 맞지/], [429, /잠시 후/], [502, /MP3를 받지 못했습니다/]]) {
+  for (const [status, message] of [[400, /공유 링크/], [401, /연결 코드가 맞지/], [429, /잠시 후/], [502, /음원을 받지 못했습니다/]]) {
     reply = async () => new Response(null, { status });
     await assert.rejects(request(), message);
   }
   reply = async () => { throw new TypeError('Failed to fetch'); };
   await assert.rejects(request(), /맥이 켜져 있는지/);
-  for (const response of [new Response('text'), mp3('제목', '')]) {
+  for (const response of [new Response('text'), audio('제목', '')]) {
     reply = async () => response;
-    await assert.rejects(request(), /MP3를 받지 못했습니다/);
+    await assert.rejects(request(), /음원을 받지 못했습니다/);
   }
 });

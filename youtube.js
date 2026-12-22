@@ -17,7 +17,9 @@ export function isYouTubeLink(link) {
     /^https:\/\/(?:(?:(?:www|m|music)\.)?youtube\.com|youtu\.be)(?::443)?(?:[/?#]|$)/i.test(link);
 }
 
-const downloadFailed = 'MP3를 받지 못했습니다. 영상 링크를 확인하고 다시 시도해 주세요.';
+const downloadFailed = '음원을 받지 못했습니다. 영상 링크를 확인하고 다시 시도해 주세요.';
+// 서버가 아직 옛 버전이면 M4A를 청해도 MP3로 답한다.
+const extensions = { 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3' };
 const serverErrors = new Map([
   [400, '유튜브 영상의 공유 링크를 확인해 주세요.'],
   [401, '연결 코드가 맞지 않습니다. 코드를 다시 붙여 넣어 주세요.'],
@@ -29,7 +31,7 @@ export async function downloadBackingTrack({ endpoint, key }, link, signal) {
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Key': key },
-    body: JSON.stringify({ url: link }),
+    body: JSON.stringify({ url: link, format: 'm4a' }),
     cache: 'no-store',
     credentials: 'omit',
     redirect: 'error',
@@ -43,9 +45,10 @@ export async function downloadBackingTrack({ endpoint, key }, link, signal) {
   try {
     const title = decodeURIComponent(response.headers.get('X-Title') ?? '').trim();
     const blob = await response.blob();
-    if (!blob.size || blob.type !== 'audio/mpeg') throw new Error(downloadFailed);
+    const extension = extensions[blob.type];
+    if (!blob.size || !extension) throw new Error(downloadFailed);
     const name = title.replace(/[\/\\\x00-\x1f\x7f]/g, '-');
-    return { title, file: new File([blob], `${name || '유튜브 반주'}.mp3`, { type: 'audio/mpeg' }) };
+    return { title, file: new File([blob], `${name || '유튜브 반주'}.${extension}`, { type: blob.type }) };
   } catch {
     throw new Error(downloadFailed);
   }

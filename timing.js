@@ -144,6 +144,18 @@ export function originalBpm(tempo, lines) {
   return Number.isFinite(bpm) && bpm > 0 ? bpm : null;
 }
 
+export function rateForSpeed(value, bpm) {
+  return bpm !== null && value === Math.round(bpm) ? 1
+    : Math.min(1.5, Math.max(0.25, value / (bpm ?? 100)));
+}
+
+export function stepRate(rate, by) {
+  const tenth = rate * 10;
+  const grid = Math.abs(tenth - Math.round(tenth)) < 1e-9 ? Math.round(tenth) : tenth;
+  const next = by < 0 ? Math.ceil(grid) - 1 : Math.floor(grid) + 1;
+  return (by < 0 ? Math.max(5, next) : Math.min(10, next)) / 10;
+}
+
 // 처음 친 줄에서 거꾸로 채운다. 시간이 모자라면 앞 줄을 0초부터 마디 수에 맞춰 나눈다.
 export function fillBefore(lines, from, step) {
   const filled = lines.slice(0, from);

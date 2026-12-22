@@ -78,7 +78,6 @@ test('온전히 보이는 줄의 절반부터 움직이고 끝에서는 스크�
   assert.equal(target(2, 11, 389), 200, '잘린 첫 줄은 보이는 줄 수에 넣지 않는다');
   assert.equal(target(1, 10, 300), 100, '세 줄이면 위 반은 한 줄이다');
   assert.equal(target(0, 10, 100), 10, '한 줄만 보이는 화면에서도 그 줄은 고정한다');
-  assert.equal(target(1, 10, 400, { align: true }), 100);
   assert.equal(target(1, 200), 100, '도돌이표로 이전 줄에 돌아간다');
   assert.equal(target(3, 200), 200, '건너가도 위 반에 이미 보이면 유지한다');
   assert.equal(target(4, 210, 400, { loop: { top: 310, bottom: 590 } }), 210);
