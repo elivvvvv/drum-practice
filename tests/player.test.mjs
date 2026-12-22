@@ -315,9 +315,9 @@ test('메트로놈의 박과 곡 시각을 마디로 잇는다', () => {
   assert.equal(map.beat(1.996), 4, 'Safari가 몇 ms 앞을 알려 줘도 그 박부터');
   const times = clickTimes(bars, 2, 20);
   assert.deepEqual(times.map(({ time }) => time), [1, 1.5, 2, 2.75, 3.5, 4.25]);
-  assert.deepEqual(times.map(({ strong }) => strong), [true, false, true, false, true, false]);
+  assert.deepEqual(times.map(({ beat }) => beat), [0, 1, 0, 1, 0, 1]);
   const split = clickTimes(bars, 2, 20, 2);
-  assert.deepEqual(split.slice(4, 8), [2, 2.375, 2.75, 3.125].map((time, i) => ({ time, strong: i === 0, sub: i % 2 === 1 })));
+  assert.deepEqual(split.slice(4, 8), [2, 2.375, 2.75, 3.125].map((time, i) => ({ time, beat: i >> 1, part: i % 2, split: 2 })));
 });
 
 function loopParts(t, loads = true) {

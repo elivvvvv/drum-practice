@@ -253,24 +253,24 @@ test('소리를 못 읽으면 알리고, 다음에는 다시 읽는다. 읽는 �
 const loud = ({ buffer, to }) => to.gain.value * (buffer.includes('_weak') ? 0.5 : 1);
 const same = (x, y) => x.buffer === y.buffer && x.to.gain.value === y.to.gain.value && x.playbackRate === y.playbackRate;
 
-test('첫 박·박·쪼갠 박 크기를 따로 정하고 재생 중에도 다음 소리부터 바뀐다', async () => {
+test('칸마다 크기를 따로 정하고 재생 중에도 다음 소리부터 바뀐다', async () => {
   const beats = [];
   const metro = createMetronome({ onBeat: (n) => beats.push(n) });
   for (const id of ['metronome', 'stick']) { // 여린 파일이 있는 소리와 없는 소리
-    metro.setLevels({ first: 1, beat: 0.5, sub: 0.25 });
+    metro.setLevels((beat, part) => (part ? 0.25 : beat ? 0.5 : 1));
     await metro.setSound(id);
     sources = [];
     beats.length = 0;
     await metro.start({ bpm: 60, beats: 2, split: 2 });
     run(2.2);
     assert.deepEqual(heard().slice(0, 5).map(loud), [1, 0.25, 0.5, 0.25, 1]);
-    metro.setLevels({ first: 0.7, beat: 0.7, sub: 3 });
+    metro.setLevels((beat, part, split) => (part ? (beat ? 1 : 0.25) : split / 4), 0.8);
     run(1.5);
-    const [sub, beat] = heard().slice(5);
-    const [first] = heard().slice(8);
+    const [sub, beat, last, first] = heard().slice(5);
     assert.ok(same(beat, first)); // 크기가 같으면 강조가 없다.
-    assert.deepEqual([loud(first), loud(sub)], [0.7, 1]);
-    metro.setLevels({ beat: 0, sub: 0 }); // 0이면 내지 않지만 박은 센다.
+    assert.deepEqual([sub, beat, last].map(loud), [0.2, 0.4, 0.8]); // 0.8은 전체 크기
+    assert.ok(strong(last)); // 쪼갠 박도 가장 크면 센 소리
+    metro.setLevels((beat, part) => (part || beat ? 0 : 1)); // 0이면 내지 않지만 박은 센다.
     run(4);
     evenly(times().slice(-2), times().at(-2), 2);
     assert.ok(beats.length >= 7 && beats.every((n, i) => n === i));
@@ -330,14 +330,14 @@ test('follow: sub는 쪼갠 박 크기로 내고 onBeat는 부르지 않는다',
   const beats = [];
   const metro = createMetronome({ onBeat: (n) => beats.push(n) });
   await metro.setSound(CLICKS[0].id);
-  const clicks = [0, 0.5, 1, 1.5].map((time, i) => ({ time, strong: i === 0, sub: i % 2 === 1 }));
+  const clicks = [0, 0.5, 1, 1.5].map((time, i) => ({ time, beat: i >> 1, part: i % 2, split: 2 }));
   const start = context.currentTime + 0.05;
   void metro.follow({ clicks, anchor: { at: start, a: 0, b: 2, rate: 1, loop: true } });
   run(4);
   evenly(times(), start, 0.5);
   assert.deepEqual(heard().slice(0, 5).map(loud), [1, 0.25, 0.5, 0.25, 1]);
   assert.deepEqual(beats, [0, 2, 0, 2]);
-  metro.setLevels({ sub: 0 });
+  metro.setLevels((beat, part) => (part ? 0 : 1));
   run(2.2);
   assert.equal(times().filter((time) => time > start + 4.02).length, 2);
   metro.stop();
@@ -348,7 +348,7 @@ test('follow: 반복하는 음악의 박을 같은 식의 시각에 바퀴마다
   const metro = createMetronome({ onBeat: (n) => beats.push(n) });
   await metro.setSound(CLICKS[0].id);
   // 구간 [10, 14), 고르지 않은 박. 9와 14(다음 마디 첫 박)는 구간 밖이다.
-  const clicks = [9, 10, 11.1, 12, 13.3, 14].map((time) => ({ time, strong: time === 10 }));
+  const clicks = [9, 10, 11.1, 12, 13.3, 14].map((time) => ({ time, beat: time === 10 ? 0 : 1, part: 0, split: 1 }));
   const at = context.currentTime - 2.05; // 구간 중간에서 시작한 음악
   void metro.follow({ clicks, anchor: { at, a: 10.0000001, b: 14, rate: 0.6, loop: true } });
   run(300);
@@ -366,7 +366,7 @@ test('follow: 반복하는 음악의 박을 같은 식의 시각에 바퀴마다
 test('follow: 준비돼 있으면 바로 시작하는 음악의 첫 박도 나고, 다시 부르면 앞의 예약은 없어진다', async () => {
   const metro = createMetronome();
   await metro.setSound(CLICKS[0].id);
-  const clicks = Array.from({ length: 8 }, (_, i) => ({ time: i / 2, strong: i % 4 === 0 }));
+  const clicks = Array.from({ length: 8 }, (_, i) => ({ time: i / 2, beat: i % 4, part: 0, split: 1 }));
   const first = context.currentTime;
   void metro.follow({ clicks, anchor: { at: first, a: 0, b: 4, rate: 1, loop: false } });
   assert.equal(times()[0], first);

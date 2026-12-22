@@ -2727,7 +2727,7 @@ let tasteEnd = 0;
 let awake = null;
 const clickDialog = $('#click-dialog');
 const clickKey = 'drum-practice.click';
-const click = { sound: CLICKS[0].id, bpm: 100, beats: 4, split: 1, levels: { first: 100, beat: 50, sub: 25 } };
+const click = { sound: CLICKS[0].id, bpm: 100, beats: 4, split: 1, powers: {} }; // powers: 기본과 다르게 고른 칸의 세기
 try {
   Object.assign(click, JSON.parse(localStorage.getItem(clickKey)));
   if (!CLICKS.some(({ id }) => id === click.sound)) click.sound = CLICKS[0].id;
@@ -2759,7 +2759,12 @@ function clickBpm({ tempo, lines, bars }, beats) {
   return 60 * beats / (lengths[lengths.length >> 1] ?? endSec(bars, 0, video.duration) - bars[0].start);
 }
 
-const clickLevels = () => Object.fromEntries(Object.entries(click.levels).map(([key, percent]) => [key, percent / 100]));
+// 칸의 세기: 3 강, 2 중, 1 약, 0 끔. 박의 세기는 음표를 바꿔도 그대로 간다.
+const powerNames = ['끔', '약', '중', '강'];
+const powerKey = (beat, part, split) => (part ? `${beat}+${part}/${split}` : `${beat}`);
+const powerOf = (beat, part, split) => click.powers[powerKey(beat, part, split)] ?? (part ? 1 : beat ? 2 : 3);
+const loudness = (power) => [0, 0.25, 0.5, 1][power];
+const clickLevel = (...at) => loudness(powerOf(...at));
 
 function applyClick() {
   const video = cur.media.mime.startsWith('video/');
@@ -2767,18 +2772,13 @@ function applyClick() {
   if (clickMode === 'music' || (clickMode === 'mixed' && video)) return player.setMetronome(null);
   const beats = cur.tempo?.beats ?? 4;
   player.setMetronome({ bars: cur.bars, beats, bpm: clickBpm(cur, beats), split: click.split, mixed: clickMode === 'mixed' });
-  player.setLevels(clickLevels());
+  player.setLevels(clickLevel);
   player.setSound(click.sound).catch(() => {}); // 못 읽으면 재생할 때 알린다.
 }
 
 function renderClick() {
   for (const button of document.querySelectorAll('#click-mode button')) button.ariaPressed = button.dataset.mode === clickMode;
   for (const button of document.querySelectorAll('#click-split button')) button.ariaPressed = Number(button.dataset.split) === click.split;
-  for (const input of document.querySelectorAll('#click-levels input')) {
-    input.value = click.levels[input.dataset.level];
-    input.nextElementSibling.textContent = `${input.value}%`;
-    input.disabled = input.dataset.level === 'sub' && click.split === 1;
-  }
   for (const button of $('#click-sounds').children) button.ariaPressed = button.dataset.sound === click.sound;
   // 음악만 들을 때는 고를 것이 없다.
   $('#click-notes').hidden = $('#click-options').hidden = Boolean(cur) && clickMode === 'music';
@@ -2788,17 +2788,59 @@ function renderClick() {
   $('#click-beats').textContent = `${click.beats}박`;
   $('#click-beats-less').disabled = click.beats <= 1;
   $('#click-beats-more').disabled = click.beats >= 12;
-  const dots = $('#click-dots');
-  if (dots.children.length !== click.beats) dots.replaceChildren(...Array.from({ length: click.beats }, () => element('i')));
+  renderCells();
   $('#click-start').textContent = clicker?.running ? '멈추기' : '시작';
 }
 
-function lightDot(at) {
-  for (const [i, dot] of [...$('#click-dots').children].entries()) dot.classList.toggle('on', i === at);
+function renderCells() {
+  const cells = $('#click-cells');
+  const { split } = click;
+  const beats = cur ? cur.tempo?.beats ?? 4 : click.beats;
+  if (cells.children.length !== beats || cells.dataset.split !== `${split}`) {
+    cells.dataset.split = split;
+    cells.replaceChildren(...Array.from({ length: beats }, (_, beat) => {
+      const group = element('div');
+      group.append(element('b', { textContent: beat + 1, ariaHidden: 'true' }), ...Array.from({ length: split }, (_, part) => {
+        const button = element('button', { type: 'button' });
+        button.addEventListener('click', () => turnPower(beat, part, split));
+        return button;
+      }));
+      return group;
+    }));
+    fitCells();
+  }
+  for (const [beat, group] of [...cells.children].entries()) {
+    for (const [part, button] of [...group.querySelectorAll('button')].entries()) {
+      const power = powerOf(beat, part, split);
+      button.dataset.power = power;
+      button.ariaLabel = `${beat + 1}박${part ? ` 쪼갠 ${part + 1}번째` : ''}, ${powerNames[power]}`;
+    }
+  }
+}
+
+// 칸이 44px보다 작아지지 않는 만큼만 한 줄에 놓고, 줄마다 박 수를 고르게 나눈다.
+function fitCells() {
+  const cells = $('#click-cells');
+  const beats = cells.children.length;
+  const most = Math.max(1, Math.floor((cells.clientWidth + 16) / (click.split * 52 + 8)));
+  cells.style.setProperty('--cols', Math.ceil(beats / Math.ceil(beats / most)));
+}
+
+function turnPower(beat, part, split) {
+  const power = (powerOf(beat, part, split) + 3) % 4;
+  saveClick({ powers: { ...click.powers, [powerKey(beat, part, split)]: power } });
+  (cur ? player : clicker).setLevels(clickLevel);
+  renderCells();
+  if (power) taste(0, loudness(power));
+  else taster.stop();
+}
+
+function lightBeat(at) {
+  for (const [i, group] of [...$('#click-cells').children].entries()) group.classList.toggle('on', i === at);
 }
 
 function clickStopped() {
-  lightDot(-1);
+  lightBeat(-1);
   renderClick();
   keepAwake();
   scheduleSync();
@@ -2820,14 +2862,15 @@ function openClick() {
       button.addEventListener('click', () => pickSound(id));
       return button;
     }));
+    new ResizeObserver(fitCells).observe($('#click-cells'));
   }
   clicker ??= createMetronome({
-    onBeat: (n) => lightDot(n % click.beats),
+    onBeat: (n) => lightBeat(n % click.beats),
     onStop: clickStopped,
   });
   if (!cur) clicker.setSound(click.sound).catch(() => {}); // 못 읽으면 시작할 때 알린다.
   taster ??= createMetronome({ onBeat: (n) => { if (n >= tasteEnd) taster.stop(); } });
-  clicker.setLevels(clickLevels());
+  clicker.setLevels(clickLevel);
   $('#click-practice').hidden = !cur;
   $('#click-home').hidden = $('#click-run').hidden = Boolean(cur);
   clickDialog.classList.toggle('practice', Boolean(cur));
@@ -2837,11 +2880,11 @@ function openClick() {
   $('#click-body').scrollTop = 0;
 }
 
-// 고른 소리는 한 번, 음표와 크기는 두 박 들려준다. 메트로놈이 켜져 있으면 그 소리로 듣는다.
-function taste(beats = 0) {
+// 고른 소리와 세기는 한 번, 음표는 두 박 들려준다. 메트로놈이 켜져 있으면 그 소리로 듣는다.
+function taste(beats = 0, level = 1) {
   if (clicker.running) return;
   tasteEnd = beats;
-  taster.setLevels(clickLevels());
+  taster.setLevels(beats ? clickLevel : () => level);
   taster.setSound(click.sound).catch(() => {});
   taster.start(beats ? { bpm: 100, beats, split: click.split } : { bpm: 20, beats: 1, split: 1 }).catch(clickFailed);
 }
@@ -2909,12 +2952,6 @@ on('#click-split', 'click', ({ target }) => {
   if (cur) applyClick();
   taste(2);
 });
-on('#click-levels', 'input', ({ target }) => {
-  saveClick({ levels: { ...click.levels, [target.dataset.level]: target.valueAsNumber } });
-  for (const metronome of [clicker, taster, ...cur ? [player] : []]) metronome.setLevels(clickLevels());
-  renderClick();
-});
-on('#click-levels', 'change', () => taste(2));
 for (const [id, by] of [['#click-slower', -1], ['#click-faster', 1]]) {
   on(id, 'click', () => setTempo({ bpm: Math.min(400, Math.max(20, click.bpm + by)) }));
 }

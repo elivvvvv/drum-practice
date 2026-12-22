@@ -18,7 +18,8 @@ export const CLICKS = [
 const AHEAD = 1.5; // 이만큼 미리 예약한다. 화면이 잠깐 막혀도 박이 빠지지 않는다.
 const KEEP = 0.02; // 이 안에 날 소리는 이미 난 것으로 보고 바꾸지 않는다.
 const LATE = 0.005; // 이보다 늦은 박은 몰아서 내지 않고 건너뛴다.
-export const LEVELS = { first: 1, beat: 0.5, sub: 0.25 }; // 첫 박, 나머지 박, 쪼갠 박의 기본 크기
+// 마디의 몇째 박(beat), 그 박을 split으로 쪼갠 몇째 소리(part)인지로 정하는 크기. part 0이 박이다.
+const usual = (beat, part) => (part ? 0.25 : beat ? 0.5 : 1);
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
 async function read(name) {
@@ -44,7 +45,8 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
   let loadedId;
   let buffers;
   let context;
-  let levels = LEVELS;
+  let levelOf = usual;
+  let volume = 1;
   let timer;
   let running = false;
   let turn = 0; // 읽는 동안 멈추거나 다시 시작하면 앞의 것을 버린다.
@@ -72,15 +74,15 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
     return Math.max(piece.first, (now - piece.base) / piece.gap - piece.shift);
   }
 
-  // 첫 박보다 작은 소리만 여린 소리로 낸다. 크기가 같으면 똑같이 들린다.
-  // 셋 다 1로 400 BPM 16분을 쳐도 합은 실측 0.98 이하(하이햇)라 깨지지 않는다.
+  // 가장 큰 소리(1)만 센 소리로 내고 나머지는 여린 소리로 낸다.
+  // 모두 1로 400 BPM 16분을 쳐도 합은 실측 0.98 이하(하이햇)라 깨지지 않는다.
   function play(time, level) {
     const [hard, soft] = buffers;
-    const gentle = level < levels.first;
+    const gentle = level < 1;
     const source = new AudioBufferSourceNode(context, {
       buffer: gentle && soft ? soft : hard, playbackRate: gentle && !soft ? 0.85 : 1,
     });
-    const gain = gentle && soft ? level * 2 : level; // 여린 파일은 이미 절반(-6dB) 크기다.
+    const gain = volume * (gentle && soft ? level * 2 : level); // 여린 파일은 이미 절반(-6dB) 크기다.
     source.connect(new GainNode(context, { gain })).connect(context.destination);
     source.start(Math.max(0, time));
     return source;
@@ -92,7 +94,8 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
       if (!(time <= context.currentTime + AHEAD)) return; // 잘못된 숫자(NaN)여도 멎지 않게
       const piece = pieces.at(-1);
       let n = song ? next % song.clicks.length : next / piece.split;
-      const sub = song ? Boolean(song.clicks[n].sub) : next % piece.split !== 0;
+      const part = song ? song.clicks[n].part : next % piece.split;
+      const sub = part !== 0;
       let wrap = false;
       if (!song && !sub) { // 되돌아가기와 새 간격·쪼개기는 박에서만
         wrap = Boolean(loop && n >= loop.to);
@@ -102,8 +105,7 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
         n = to;
         next = n * split;
       }
-      const strong = song ? song.clicks[n].strong : n % beats === 0;
-      const level = sub ? levels.sub : strong ? levels.first : levels.beat;
+      const level = song ? levelOf(song.clicks[n].beat, part, song.clicks[n].split) : levelOf(Math.floor(n) % beats, part, piece.split);
       let source;
       if (level && time >= context.currentTime - LATE) source = play(time, level);
       queue.push({ n, time, wrap, sub, source });
@@ -212,10 +214,10 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
       [buffers, loadedId] = [loaded, id];
       replan();
     },
-    // 각각 0~1, 0이면 내지 않는다. 재생 중이면 다음 소리부터. 멈춰도 남는다.
-    setLevels(values) {
-      levels = { ...levels, ...values };
-      for (const key in levels) levels[key] = clamp(levels[key], 0, 1);
+    // level(beat, part, split)은 0~1, 0이면 내지 않는다. 재생 중이면 다음 소리부터. 멈춰도 남는다.
+    setLevels(level, all = 1) {
+      levelOf = level;
+      volume = all;
       replan();
     },
     // split: 1=4분음표, 2=8분, 3=셋잇단, 4=16분. from과 beat, onBeat의 단위는 언제나 박이다.
@@ -229,8 +231,8 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
       if (!pieces.length) rest = from;
       return started;
     },
-    // 음악(loop.js의 anchor)과 같은 시계로 곡 시각마다 소리를 낸다. clicks: { time, strong, sub }, sub는 쪼갠 박.
-    // onBeat는 구간 안 clicks의 몇 번째인지 주고(sub도 센다), sub에는 부르지 않는다.
+    // 음악(loop.js의 anchor)과 같은 시계로 곡 시각마다 소리를 낸다. clicks: { time, beat, part, split }
+    // onBeat는 구간 안 clicks의 몇 번째인지 주고(쪼갠 박도 센다), 쪼갠 박에는 부르지 않는다.
     follow({ clicks, anchor }) {
       return begin(() => {
         const { a, b } = anchor;

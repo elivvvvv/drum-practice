@@ -31,7 +31,7 @@ export function clickTimes(bars, beats, duration, split = 1) {
   return bars.flatMap(({ start }, i) => {
     const end = bars[i + 1]?.start ?? endSec(bars, i, duration);
     return Array.from({ length: count }, (_, n) => ({
-      time: start + (end - start) * n / count, strong: n === 0, sub: n % split !== 0,
+      time: start + (end - start) * n / count, beat: Math.floor(n / split), part: n % split, split,
     }));
   });
 }
@@ -394,10 +394,10 @@ export function createPlayer(video, { onTime, onCount, onError, onStop, createLo
     },
     setSound: (id) => metronome.setSound(id),
     // 함께 들을 때는 둘을 똑같이 반으로 줄여, 더해도 1을 넘어 깨지지 않게 한다.
-    setLevels(levels) {
+    setLevels(level) {
       const room = plan?.mixed && looper?.setVolume ? 0.5 : 1;
       looper?.setVolume?.(room);
-      metronome.setLevels(Object.fromEntries(Object.entries(levels).map(([key, level]) => [key, level * room])));
+      metronome.setLevels(level, room);
     },
     // 메트로놈과 함께 들을 수 있는 음악인지
     loadMusic,
