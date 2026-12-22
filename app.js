@@ -5,7 +5,7 @@ import { editScan } from './scan-ui.js';
 import { cellsOf, expand, hasMarks, orderText, problemOf } from './repeats.js';
 import { boxFrom, fitRows, insertLine, lineAt, MIN_LINE_HEIGHT, MIN_LINE_WIDTH, overlaps, pointAt, resizeBox, resizeLines } from './score.js';
 import { syncSongs, SyncError } from './sync.js';
-import { barsForRange, buildBars, endSec, fillStarts, lateBy, linesOf, measuredBpm, shiftLines, timeLines, validFirst, weakBars, weakSections } from './timing.js';
+import { barsForRange, buildBars, endSec, fillStarts, lateBy, linesOf, measuredBpm, medianBpm, shiftLines, timeLines, validFirst, weakBars, weakSections } from './timing.js';
 import { downloadBackingTrack, isYouTubeLink, parseConnectionCode } from './youtube.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -1237,6 +1237,7 @@ let bpmEdited = false;
 let tuned = []; // 들어 보기에 쓰는, 지금 설정대로 계산한 마디
 let shownTuned;
 let taps = []; // 되돌릴 수 있는, 직접 친 줄
+let fillFrom = 0;
 let resumeFrom = null;
 let syncRate = 1; // 맞추는 동안만 쓰는 빠르기. 시각은 원래 음악 기준이라 느리게 쳐도 그대로 맞다.
 
@@ -1252,6 +1253,7 @@ function enterSync(rate = 1) {
   mountMedia();
   setSyncRate(rate);
   beats = cur.tempo?.beats ?? 4;
+  fillFrom = 0;
   bpmEdited = false;
   $('#bpm').value = cur.tempo?.bpm ?? '';
   const next = nextLine();
@@ -1311,17 +1313,18 @@ function renderSync() {
   const hand = manual && !done;
   const tapping = next >= 0 && (hand || first === null) && player.playing;
   const started = next > 0 || resumeFrom !== null;
-  const canFill = hand && next >= 2 && lines.slice(next).every(({ start }) => start === null);
-  const estimate = tempo ? null : measuredBpm(lines, beats);
-  const approx = estimate === null ? '' : `약 ${estimate} BPM`;
+  const canFill = hand && next - fillFrom >= 2 && lines.slice(next).every(({ start }) => start === null);
+  const estimate = tempo ? null : done ? medianBpm(lines, beats) : measuredBpm(lines, beats, fillFrom);
+  const shownBpm = estimate === null ? '' : Math.round(estimate * 10) / 10;
+  const approx = shownBpm === '' ? '' : `약 ${shownBpm} BPM`;
   const bpm = $('#bpm');
-  if (done && !tempo && !bpmEdited && document.activeElement !== bpm) setNum(bpm, estimate ?? '');
+  if (done && !tempo && !bpmEdited && document.activeElement !== bpm) setNum(bpm, shownBpm);
   // 줄마다 손으로 맞춘 옛 곡은 BPM 없이도 그대로 쓴다.
   const invalidBpm = bpmEdited && (bpm.value !== '' || bpm.validity.badInput);
   const missing = !tempo && (invalidBpm || (!manual && (Boolean(cur.song?.tempo) || !done)));
   const late = done && ready ? lateBy(lines, video.duration) : -1;
   const handHelp = canFill ? '이제 [나머지는 자동으로]를 눌러도 됩니다. 더 치면 더 정확해집니다.'
-    : '줄이 시작될 때마다 한 번씩 치세요. 두 줄만 쳐도 나머지는 자동으로 맞출 수 있습니다.';
+    : '줄이 시작될 때마다 한 번씩 치세요. 전주와 빠르기가 다르면 [세기 시작]을 본 연주가 시작되는 줄로 바꾸세요.';
   if (tapping && hand) describe(`${lines[next].no}번째 줄이 시작될 때 치세요`, handHelp);
   else if (tapping) describe('첫 박에 한 번만 치세요', '앞부분 반주는 그냥 듣다가, 악보 첫 줄이 시작될 때 치면 됩니다.');
   else if (done) describe('들어 보고 첫 박을 맞추세요', '빨간 막대가 어긋나면 첫 박만 옮기세요. 다음 줄로 너무 빨리 넘어가면 그 줄의 마디 수가 모자란 것입니다.');
@@ -1354,11 +1357,19 @@ function renderSync() {
   $('#sync-fill').disabled = !ready;
   nextButton(done ? '연습하기' : '', ready && !missing && late < 0);
   const preview = $('#sync-next');
+  const picker = $('#sync-fill-from');
+  picker.hidden = !hand || lines.length < 2;
   preview.hidden = !tapping && !hand;
   if (!preview.hidden) {
     const container = tapping ? $('#sync-tap') : $('#sync-ready');
-    if (preview.parentElement !== container) container.prepend(preview);
+    if (preview.parentElement !== container) container.prepend(preview, picker);
     renderSyncPreview(preview, hand ? next : 0);
+  }
+  if (!picker.hidden) {
+    const { no, via } = lines[fillFrom];
+    $('#fill-from-value').textContent = `${via ? `${VIA[via]} ` : ''}${no}번째 줄부터`;
+    $('#fill-from-less').disabled = fillFrom === 0;
+    $('#fill-from-more').disabled = fillFrom >= lines.length - 2;
   }
   if (tapping) $('#pad small').textContent = hand ? approx || '줄마다 한 번' : '첫 박에 한 번';
   if (!done) return;
@@ -1495,6 +1506,12 @@ on('#sync-stop', 'click', () => {
   renderSync();
 });
 for (const [id, by] of [['#sync-slower', -1], ['#sync-faster', 1]]) on(id, 'click', () => setSyncRate(stepRate(syncRate, by)));
+for (const [id, by] of [['#fill-from-less', -1], ['#fill-from-more', 1]]) {
+  on(id, 'click', () => {
+    fillFrom += by;
+    renderSync();
+  });
+}
 const tapSync = () => cur.manual ? tapLine() : tapFirst();
 on('#pad', 'pointerdown', (event) => {
   event.preventDefault();
@@ -1555,6 +1572,7 @@ function restartSync(change) {
   const old = { ...linesState(cur), changed: cur.changed };
   const oldTaps = taps;
   const oldBeats = beats;
+  const oldFillFrom = fillFrom;
   change?.();
   resetStarts();
   if ((cur.tempo || cur.manual) && durationKnown()) playSync();
@@ -1566,6 +1584,7 @@ function restartSync(change) {
     Object.assign(cur, old);
     enterSync(syncRate);
     beats = oldBeats;
+    fillFrom = oldFillFrom;
     taps = oldTaps;
     renderSync();
     void saveDraft();
@@ -1578,6 +1597,7 @@ function resetStarts() {
   cur.changed = true;
   cur.lines = cur.lines.map(({ bars, end, ...line }) => ({ ...line, start: null }));
   taps = [];
+  fillFrom = 0;
   resumeFrom = null;
   void saveDraft();
 }
@@ -1604,7 +1624,7 @@ on('#sync-undo', 'click', () => {
 on('#sync-fill', 'click', () => {
   void settleToast();
   player.pause();
-  cur.lines = fillStarts(cur.lines, video.duration);
+  cur.lines = fillStarts(cur.lines, video.duration, beats, fillFrom);
   cur.changed = true;
   renderSync();
   void saveDraft();

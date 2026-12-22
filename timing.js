@@ -114,21 +114,36 @@ function barLength(lines) {
   return count ? (lines.at(-1).start - lines[0].start) / count : Infinity;
 }
 
-export function measuredBpm(lines, beats) {
+export function measuredBpm(lines, beats, from = 0) {
   const next = lines.findIndex(({ start }) => start === null);
-  const known = next < 0 ? lines : lines.slice(0, next);
+  const known = lines.slice(from, next < 0 ? lines.length : next);
   if (known.length < 2) return null;
-  const bpm = Math.round(600 * beats / barLength(known)) / 10;
-  return Number.isFinite(bpm) && bpm > 0 ? bpm : null;
+  const bpm = 60 * beats / barLength(known);
+  if (!Number.isFinite(bpm) || bpm <= 0) return null;
+  const span = known.at(-1).start - known[0].start;
+  const nearest = Math.round(bpm);
+  return nearest > 0 && Math.abs(bpm - nearest) <= Math.min(0.5, bpm * 0.08 / span) ? nearest : bpm;
+}
+
+export function medianBpm(lines, beats) {
+  const lengths = lines.slice(0, -1).map(({ count, start }, i) => ({ count, length: (lines[i + 1].start - start) / count }));
+  let middle = lengths.reduce((sum, { count }) => sum + count, 0) / 2;
+  for (const { count, length } of lengths.sort((a, b) => a.length - b.length)) {
+    middle -= count;
+    if (middle <= 0) return 60 * beats / length;
+  }
+  return null;
 }
 
 // 앞에서 친 줄의 한 마디 평균 길이로 남은 줄을 채운다. 곡이 짧으면 끝에 맞춰 줄인다.
-export function fillStarts(lines, duration) {
+export function fillStarts(lines, duration, beats, from = 0) {
   const known = lines.findIndex(({ start }) => start === null);
-  if (known < 2 || lines.slice(known).some(({ start }) => start !== null)) return lines;
+  if (known < 0 || lines.slice(known).some(({ start }) => start !== null)) return lines;
+  const bpm = measuredBpm(lines, beats, from);
+  if (bpm === null) return lines;
   const done = lines.slice(0, known);
   const left = lines.slice(known - 1).reduce((sum, line) => sum + line.count, 0);
-  const step = Math.min(barLength(done), (duration - done.at(-1).start) / left);
+  const step = Math.min(60 * beats / bpm, (duration - done.at(-1).start) / left);
   const filled = [...done];
   for (const line of lines.slice(known)) {
     const previous = filled.at(-1);

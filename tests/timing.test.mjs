@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { barsForRange, buildBars, endOf, endSec, fillStarts, lateBy, linesOf, measuredBpm, shiftLines, timeLines, validFirst, weakBars, weakSections } from '../timing.js';
+import { barsForRange, buildBars, endOf, endSec, fillStarts, lateBy, linesOf, measuredBpm, medianBpm, shiftLines, timeLines, validFirst, weakBars, weakSections } from '../timing.js';
 
 function bar(id, start, { end = null, joinsNext = true } = {}) {
   return { id, start, end, joinsNext };
@@ -120,7 +120,7 @@ test('첫 줄이 8마디이면 BPM으로 계산한 둘째 줄은 8마디 뒤에 
 
 test('8마디 쉼표 뒤 4마디씩 치면 자동으로 채운 줄도 120 BPM에서 한 마디가 2초다', () => {
   const lines = [line(0.1, 3, 8), line(0.25, 19), line(0.4, 27), line(0.55, null), line(0.7, null)];
-  const filled = fillStarts(lines, 60);
+  const filled = fillStarts(lines, 60, 4);
   assert.deepEqual(at(filled), [3, 19, 27, 35, 43]);
   assert.deepEqual(at(buildBars(filled, 60, 's', newId)), Array.from({ length: 24 }, (_, i) => 3 + i * 2));
   assert.equal(buildBars(filled, 60, 's', newId).at(-1).end, 51);
@@ -130,11 +130,43 @@ test('앞에서 연달아 친 줄의 마디 수와 한 마디 박 수로 BPM을 
   const lines = [line(0.1, 3, 8), line(0.25, 19), line(0.4, 27, 6), line(0.55, null)];
   assert.equal(measuredBpm(lines, 4), 120);
   assert.equal(measuredBpm(lines, 3), 90);
-  assert.equal(measuredBpm(lines.with(2, line(0.4, 28, 6)), 4), 115.2);
+  assert.equal(measuredBpm(lines.with(2, line(0.4, 28, 6)), 4), 115);
   assert.equal(measuredBpm([lines[0], lines[3], lines[2]], 4), null);
   assert.equal(measuredBpm(lines.slice(0, 1), 4), null);
   assert.equal(measuredBpm([lines[0], line(0.25, 3)], 4), null);
   assert.equal(measuredBpm([lines[0], line(0.25, 2)], 4), null);
+});
+
+test('둘째 줄부터 재면 전주를 건너뛰고 120 BPM으로 남은 줄을 채운다', () => {
+  const lines = [line(0.1, 0.81, 8), line(0.25, 18.967), line(0.4, 26.988), line(0.55, null), line(0.7, null)];
+  assert.equal(measuredBpm(lines, 4, 1), 120);
+  assert.notEqual(measuredBpm(lines, 4), 120);
+  assert.equal(measuredBpm(lines.slice(0, 2), 4, 1), null);
+  const incomplete = lines.with(2, { ...lines[2], start: null });
+  assert.equal(fillStarts(incomplete, 60, 4, 1), incomplete);
+  const filled = fillStarts(lines, 60, 4, 1);
+  assert.deepEqual(filled.slice(0, 3), lines.slice(0, 3));
+  assert.deepEqual(at(filled), [0.81, 18.967, 26.988, 34.988, 42.988]);
+  assert.notDeepEqual(at(fillStarts(lines, 60, 4)), at(filled));
+  assert.deepEqual(at(fillStarts(lines, 44.988, 4, 1)), [0.81, 18.967, 26.988, 32.988, 38.988]);
+});
+
+test('긴 구간에서 잰 BPM은 허용 폭을 벗어나면 반올림 없이 채운다', () => {
+  for (const bpm of [117.4, 117.43]) {
+    const span = 64 * 240 / bpm;
+    const lines = [line(0.1, 0, 64), line(0.25, span), line(0.4, null)];
+    assert.ok(Math.abs(measuredBpm(lines, 4) - bpm) < 1e-10);
+    assert.ok(Math.abs(fillStarts(lines, 200, 4)[2].start - (span + 960 / bpm)) < 1e-10);
+  }
+});
+
+test('확인 BPM은 마지막 줄을 빼고 마디 수로 가중해 전주에 끌려가지 않는다', () => {
+  const lines = [line(0.1, 0.81, 8), line(0.25, 18.967), line(0.4, 26.988), line(0.55, 34.988), line(0.7, 42.988), line(0.85, 50.988)];
+  assert.equal(medianBpm(lines, 4), 120);
+  assert.equal(medianBpm(lines.slice(0, 1), 4), null);
+  // 전주가 두 줄이어도 본 연주 한 줄의 마디 수가 더 많다.
+  const weighted = [line(0.1, 0, 1), line(0.25, 3, 1), line(0.4, 6, 4), { ...line(0.55, 14, 64), end: 206 }];
+  assert.equal(medianBpm(weighted, 4), 120);
 });
 
 test('손으로 맞춘 곡은 간격을 그대로 두고 통째로 옮긴다', () => {
