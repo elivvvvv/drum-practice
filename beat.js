@@ -1,0 +1,101 @@
+// 소리가 커지는 순간의 세기. 기본 해상도는 100분의 1초다.
+export function onsets(pcm, rate, fps = 100) {
+  const hop = rate / fps;
+  const frames = Math.floor(pcm.length / hop);
+  const low = new Float32Array(frames);
+  const high = new Float32Array(frames);
+  let filtered = 0;
+  let previous = 0;
+  for (let i = 0; i < frames; i++) {
+    const from = Math.floor(i * hop);
+    const to = Math.floor((i + 1) * hop);
+    let lowEnergy = 0;
+    let highEnergy = 0;
+    for (let j = from; j < to; j++) {
+      const sample = pcm[j];
+      filtered += 0.08 * (sample - filtered);
+      lowEnergy += filtered * filtered;
+      const delta = sample - previous;
+      previous = sample;
+      highEnergy += delta * delta;
+    }
+    low[i] = Math.log(1e-6 + lowEnergy / (to - from));
+    high[i] = Math.log(1e-6 + highEnergy / (to - from));
+  }
+  const strength = new Float32Array(frames);
+  for (let i = 2; i < frames; i++) {
+    strength[i] = Math.max(0, low[i] - low[i - 2]) * 0.5 + Math.max(0, high[i] - high[i - 2]);
+  }
+  return strength;
+}
+
+function wave(strength, fps, from, to, period, origin) {
+  let re = 0;
+  let im = 0;
+  let sum = 0;
+  const first = Math.max(0, Math.round(from * fps));
+  const end = Math.min(strength.length, Math.round(to * fps));
+  for (let i = first; i < end; i++) {
+    const phase = 2 * Math.PI * ((i + 0.5) / fps - origin) / period;
+    re += strength[i] * Math.cos(phase);
+    im += strength[i] * Math.sin(phase);
+    sum += strength[i];
+  }
+  return {
+    power: sum ? Math.hypot(re, im) / sum : 0,
+    shift: Math.atan2(im, re) / (2 * Math.PI) * period,
+  };
+}
+
+// 친 줄의 { start, count }와 남은 줄의 마디 수로 시작을 찾는다.
+// 앞 줄을 거꾸로 채울 수 있도록 첫 구간에서 찾은 한 박도 돌려준다.
+export function follow(strength, fps, known, rest, beats) {
+  if (known.length < 2) return null;
+  const bars = known.slice(0, -1).reduce((sum, line) => sum + line.count, 0);
+  const first = known[0].start;
+  const last = known.at(-1).start;
+  const span = last - first;
+  const tapped = span / bars / beats;
+  if (!Number.isFinite(tapped) || tapped <= 0) return null;
+
+  const slack = Math.min(0.06, 0.4 / span);
+  const end = last + 40;
+  let best = { power: 0 };
+  for (let r = -slack; r <= slack; r += 0.0005) {
+    const beat = tapped * (1 + r);
+    let power = 0;
+    for (const subdivision of [1, 2]) {
+      power += wave(strength, fps, first, end, beat / subdivision, first).power;
+    }
+    if (power > best.power) best = { power, beat };
+  }
+  if (best.power < 0.25) return null;
+
+  let beat = best.beat;
+  let at = first + bars * beat * beats;
+  let count = 0;
+  let offset = 0;
+  for (const line of known) {
+    offset += line.start - (first + count * beat * beats);
+    count += line.count;
+  }
+  at += offset / known.length;
+
+  const half = beat / 2;
+  const reference = wave(strength, fps, first, at + 8, half, at).shift;
+  const lines = [];
+  count = known.at(-1).count;
+  for (const next of rest) {
+    at += count * beat * beats;
+    count = next;
+    const { power, shift } = wave(strength, fps, at - 8 * beat, at + 8 * beat, half, at);
+    let error = shift - reference;
+    error -= Math.round(error / half) * half;
+    if (power > 0.15) {
+      at += error * 0.6;
+      beat *= 1 + 0.25 * error / (16 * beat);
+    }
+    lines.push({ start: at, power });
+  }
+  return Object.defineProperty(lines, 'beat', { value: best.beat });
+}

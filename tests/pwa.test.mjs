@@ -63,7 +63,7 @@ test('하위 경로에서 시작 URL, 아이콘, 앱의 모든 자산을 찾고 
   assert.match(await read('app.js'), /\.register\(['"]\.\/sw\.js['"]\)/);
 
   const { entries } = await worker();
-  for (const name of ['scan.js', 'scan-ui.js', 'sync.js', 'youtube.js']) assert.ok(entries.has(`${scope}${name}`));
+  for (const name of ['audio-analysis.js', 'beat.js', 'scan.js', 'scan-ui.js', 'sync.js', 'waveform.js', 'youtube.js']) assert.ok(entries.has(`${scope}${name}`));
   const files = new Set(['./index.html', ...manifest.icons.map(({ src }) => src)]);
   for (const [, link] of html.matchAll(/(?:href|src)="([^"]+)"/g)) files.add(link);
   for (const file of files) {
@@ -76,6 +76,9 @@ test('하위 경로에서 시작 URL, 아이콘, 앱의 모든 자산을 찾고 
       for (const [, dependency] of content.toString().matchAll(/^import .* from ['"]([^'"]+)['"]/gm)) {
         files.add(dependency);
       }
+      for (const [, worker] of content.toString().matchAll(/new Worker\(new URL\(['"]([^'"]+)['"], import\.meta\.url\)/g)) {
+        files.add(worker);
+      }
     }
   }
   assert.equal(entries.size, files.size);
@@ -84,8 +87,8 @@ test('하위 경로에서 시작 URL, 아이콘, 앱의 모든 자산을 찾고 
 test('캐시가 갱신되면 이 설치 경로의 이전 버전만 삭제한다', async () => {
   const { handlers, caches } = await worker();
   const [current] = caches.keys();
-  assert.equal(current, 'drum-practice:/drum/:v27');
-  const previous = 'drum-practice:/drum/:v25';
+  assert.equal(current, 'drum-practice:/drum/:v28');
+  const previous = 'drum-practice:/drum/:v27';
   caches.set(previous, {});
   const otherScope = 'drum-practice:/other/:v1';
   caches.set(otherScope, {});

@@ -140,7 +140,7 @@ export function medianBpm(lines, beats) {
 }
 
 // 처음 친 줄에서 거꾸로 채운다. 시간이 모자라면 앞 줄을 0초부터 마디 수에 맞춰 나눈다.
-function fillBefore(lines, from, step) {
+export function fillBefore(lines, from, step) {
   const filled = lines.slice(0, from);
   for (let right = from; right > 0;) {
     let left = right - 1;

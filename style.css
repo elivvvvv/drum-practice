@@ -176,6 +176,13 @@ input.num[type='number'] {
 .crop img { position: absolute; max-width: none; }
 .sync { display: grid; grid-template-rows: min(max(44%, 260px), max(0px, 100% - 162px)) minmax(150px, 1fr); gap: 12px; width: 100%; height: 100%; container-type: inline-size; }
 .sync:has(#sync-fill-from:not([hidden])) { grid-template-rows: min(max(44%, 260px), max(0px, 100% - 222px)) 48px minmax(150px, 1fr); }
+.sync:has(> .wave:not([hidden])) {
+  --wave-space: 84px;
+  grid-template-rows: min(max(calc(44% - var(--wave-space)), 176px), max(0px, 100% - 162px - var(--wave-space))) 72px minmax(150px, 1fr);
+}
+.sync:has(#sync-fill-from:not([hidden])):has(> .wave:not([hidden])) {
+  grid-template-rows: min(max(calc(44% - var(--wave-space)), 176px), max(0px, 100% - 222px - var(--wave-space))) 48px 72px minmax(150px, 1fr);
+}
 .sync-preview { display: grid; grid-auto-rows: minmax(0, 1fr); gap: 6px; min-height: 0; }
 .sync-score { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; text-align: center; }
 .sync-score p { overflow: hidden; font-size: 15px; font-weight: 650; line-height: 24px; text-overflow: ellipsis; white-space: nowrap; }
@@ -188,6 +195,28 @@ input.num[type='number'] {
 .tune { align-self: start; display: grid; gap: 16px; width: min(640px, 100%); }
 .tune > button { justify-self: center; min-width: 240px; min-height: 56px; }
 .tune:has(.sync-preview:not([hidden])) { height: min(100%, 460px); grid-template-rows: minmax(0, 1fr); gap: 8px; }
+.tune:has(#sync-first:not([hidden])) { gap: 8px; }
+.tune:has(#sync-first:not([hidden])) > button { min-height: 48px; }
+.wave {
+  position: relative; height: 72px; width: 100%; min-width: 0; overflow: hidden;
+  border-radius: 8px; background: #f3f5f8; touch-action: none; cursor: ew-resize;
+}
+.next > .wave { height: 96px; width: auto; margin: 4px -16px; }
+.wave canvas, .wave-labels, .wave p { position: absolute; inset: 0; width: 100%; height: 100%; }
+.wave p { display: grid; place-items: center; font-size: 15px; }
+.wave-labels > div {
+  position: absolute; top: 0; display: flex; justify-content: center; align-items: start;
+  width: 44px; height: 44px; padding-top: 3px; transform: translateX(-50%);
+}
+.wave-labels span {
+  min-width: 24px; padding-inline: 4px; border-radius: 12px;
+  background: var(--blue); color: #fff; text-align: center; font-size: 14px; font-weight: 650;
+}
+.wave-labels > div:focus-visible { outline-offset: -3px; }
+.wave output {
+  position: absolute; right: 6px; bottom: 4px; padding: 0 6px; border-radius: 4px;
+  background: #fff; color: var(--ink); font-size: 14px; pointer-events: none;
+}
 /* 안내가 치는 버튼을 가려도 칠 수 있다. */
 #toast { pointer-events: none; }
 #toast button { pointer-events: auto; }
@@ -359,6 +388,20 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
   .tip.choosing { font-size: 14px; }
 }
 @media (max-width: 420px) {
+  .sync > .wave, .tune:has(.sync-preview:not([hidden])) > .wave { display: none; }
+  .sync:has(> .wave:not([hidden])) {
+    grid-template-rows: min(max(44%, 260px), max(0px, 100% - 162px)) minmax(150px, 1fr);
+  }
+  .sync:has(#sync-fill-from:not([hidden])):has(> .wave:not([hidden])) {
+    grid-template-rows: min(max(44%, 260px), max(0px, 100% - 222px)) 48px minmax(150px, 1fr);
+  }
+  .tune:has(#sync-first:not([hidden])) { gap: 8px; }
+  .tune:has(#sync-first:not([hidden])) .set { padding-block: 0; }
+  .tune:has(#sync-first:not([hidden])) .set > div { min-height: 56px; }
+  #sync-first { padding-block: 4px; }
+  #sync-first .count { margin-bottom: 0; }
+  #tuned-line .crop { max-width: calc(8vh * var(--ratio)); }
+  #first-row { padding-block: 0; }
   #step:has(#sync-fill-from:not([hidden])) { row-gap: 8px; }
   #step:has(#sync-tap:not([hidden]) #sync-fill-from:not([hidden])) #step-help { min-height: 4.5em; }
   #sync-fill-from { gap: 6px; font-size: 15px; }

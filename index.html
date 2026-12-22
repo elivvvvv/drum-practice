@@ -111,6 +111,7 @@
           </div>
           <p id="sync-bpm" hidden></p>
           <button type="button" class="go" id="sync-play" disabled>음악 재생</button>
+          <button type="button" id="sync-redo-line" hidden>여기부터 다시 치기</button>
         </div>
         <div class="sync" id="sync-tap">
           <div class="sync-preview" id="sync-next"></div>
@@ -119,6 +120,12 @@
             <button type="button" id="fill-from-less" aria-label="치기 시작 줄 앞으로">−</button>
             <output id="fill-from-value"></output>
             <button type="button" id="fill-from-more" aria-label="치기 시작 줄 뒤로">+</button>
+          </div>
+          <div id="sync-wave" class="wave" hidden>
+            <p role="status">파형을 그리는 중…</p>
+            <canvas aria-hidden="true"></canvas>
+            <div class="wave-labels"></div>
+            <output hidden></output>
           </div>
           <button type="button" class="pad" id="pad"><span>톡!</span><small>첫 박에 한 번</small></button>
         </div>
@@ -146,7 +153,7 @@
           <output id="sync-speed"></output>
           <button type="button" id="sync-faster" aria-label="빠르게">+</button>
         </div>
-        <button type="button" data-step="sync" id="sync-mode">줄마다 직접 치기</button>
+        <button type="button" data-step="sync" id="sync-mode">두 번 쳐서 맞추기</button>
         <button type="button" data-step="sync" id="sync-undo">방금 친 것 취소</button>
         <button type="button" data-step="sync" id="sync-stop">멈추기</button>
         <button type="button" data-step="sync" class="go" id="sync-fill">나머지는 자동으로</button>
