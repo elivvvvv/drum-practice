@@ -399,10 +399,20 @@ async function newSong() {
   await ready();
   assert.match(await text('#toast span'), /첫 박에 한 번/);
   await tap('#sync-play');
+  // 치는 중에도 느리게 할 수 있고, 친 시각은 원래 음악 기준이다.
+  const playback = () => run(`(({ playbackRate, paused }) => [playbackRate, paused])(document.querySelector('#video'))`);
+  for (let i = 0; i < 5; i++) await tap('#sync-slower');
+  assert.deepEqual(await playback(), [0.5, false]);
+  assert.equal(await text('#sync-speed'), '빠르기 50%');
+  assert.equal(await run(`document.querySelector('#sync-slower').disabled`), true);
   await at(3);
   assert.equal(await run(`document.querySelector('#toast').hidden`), true);
   await check('첫 박 치기');
   await tap('#pad');
+  near([await firstValue()], [3], 0.3);
+  assert.deepEqual(await playback(), [0.5, false], '확인할 때도 느린 채로 듣는다');
+  for (let i = 0; i < 5; i++) await tap('#sync-faster');
+  assert.deepEqual(await playback(), [1, false]);
   assert.equal(await run(`document.querySelector('#first-row').checkVisibility()`), true, '한 번만 치면 끝난다');
   assert.equal(await run(`document.querySelector('#video').paused`), false, '치고 나면 이어서 들으며 확인한다');
   await until(`!document.querySelector('#sync-first .head').hidden`);
@@ -1104,6 +1114,8 @@ async function videoSong() {
   const end = await run(`document.querySelector('#video').duration`);
   await typeBpm(480 / 4);
   assert.match(await text('#step-state'), /음악보다 깁니다/);
+  // 휴대폰에서 영상까지 있으면 이 칸은 내려야 보인다.
+  await run(`document.querySelector('#beats-less').scrollIntoView({ block: 'center' })`);
   for (let i = 0; i < 3; i++) await tap('#beats-less');
   // 들어 보다가 기기가 멈춰도 다시 들을 수 있다.
   await run(`document.querySelector('#sync-play').scrollIntoView({ block: 'nearest' })`);

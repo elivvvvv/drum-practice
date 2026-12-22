@@ -1160,6 +1160,7 @@ let tuned = []; // 들어 보기에 쓰는, 지금 설정대로 계산한 마디
 let shownTuned;
 let taps = []; // 되돌릴 수 있는, 직접 친 줄
 let resumeFrom = null;
+let syncRate = 1; // 맞추는 동안만 쓰는 빠르기. 시각은 원래 음악 기준이라 느리게 쳐도 그대로 맞다.
 
 const timed = () => cur.lines.length > 0 && cur.lines.every(({ start }) => start !== null);
 const nextLine = () => cur.lines.findIndex(({ start }) => start === null);
@@ -1169,9 +1170,9 @@ function retime(song) {
   if (song.tempo && song.first !== null) song.lines = timeLines(song.lines, song.first, song.tempo);
 }
 
-function enterSync() {
+function enterSync(rate = 1) {
   mountMedia();
-  player.setLoop(NO_LOOP);
+  setSyncRate(rate);
   beats = cur.tempo?.beats ?? 4;
   $('#bpm').value = cur.tempo?.bpm ?? '';
   const next = nextLine();
@@ -1193,6 +1194,16 @@ function crop(line, room) {
   node.append(image);
   return node;
 }
+
+function setSyncRate(rate) {
+  syncRate = rate;
+  player.setLoop({ ...NO_LOOP, rate });
+  $('#sync-speed').textContent = `빠르기 ${Math.round(rate * 100)}%`;
+  $('#sync-slower').disabled = rate <= 0.5;
+  $('#sync-faster').disabled = rate >= 1;
+}
+
+const stepRate = (rate, by) => Math.min(1, Math.max(0.5, Math.round(rate * 10 + by) / 10));
 
 function renderSync() {
   const { lines, tempo, first, manual } = cur;
@@ -1368,6 +1379,7 @@ async function finishSync() {
 }
 
 on('#sync-play', 'click', playSync);
+for (const [id, by] of [['#sync-slower', -1], ['#sync-faster', 1]]) on(id, 'click', () => setSyncRate(stepRate(syncRate, by)));
 const tapSync = () => cur.manual ? tapLine() : tapFirst();
 on('#pad', 'pointerdown', (event) => {
   event.preventDefault();
@@ -1421,7 +1433,7 @@ function restartSync(change) {
     if (cur !== song || step !== 'sync' || $('#step').hidden) return;
     player.pause();
     Object.assign(cur, old);
-    enterSync();
+    enterSync(syncRate);
     taps = oldTaps;
     renderSync();
     void saveDraft();
@@ -1717,7 +1729,7 @@ on('#play-toggle', 'click', () => {
 });
 on('#scrub', 'input', () => seek($('#scrub').valueAsNumber));
 for (const [id, by] of [['#slower', -1], ['#faster', 1]]) {
-  on(id, 'click', () => setLoop({ rate: Math.min(1, Math.max(0.5, Math.round(cur.loop.rate * 10 + by) / 10)) }));
+  on(id, 'click', () => setLoop({ rate: stepRate(cur.loop.rate, by) }));
 }
 for (const [id, view] of [['#view-song', 'song'], ['#view-page', 'page']]) {
   on(id, 'click', () => { if (onPaper() !== (view === 'page')) void setLoop({ view }); });
