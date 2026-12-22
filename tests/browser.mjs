@@ -206,6 +206,27 @@ async function newSong() {
   await run(`makePage().then((b) => pick('#capture-page', [new File([b], '사진.png', { type: 'image/png' })]))`);
   await until(`!document.querySelector('#scan-preview').hidden`);
   await check('모서리 맞추기');
+  const scanPhoto = (clockwise = false) => run(`(() => {
+    const canvas = document.querySelector('#scan-surface canvas');
+    const { width, height } = canvas;
+    const rect = canvas.getBoundingClientRect();
+    const ctx = canvas.getContext('2d');
+    // 원본에서 첫 오선 위와 그 반대편 여백의 픽셀을 비교한다.
+    const points = [[100, 234], [899, 1165]];
+    const pixels = points.map(([x, y]) => [...ctx.getImageData(
+      ${clockwise} ? width - 1 - y : x, ${clockwise} ? x : y, 1, 1).data]);
+    return { width, height, ratio: rect.width / rect.height, pixels };
+  })()`);
+  const original = await scanPhoto();
+  assert.notDeepEqual(original.pixels[0], original.pixels[1]);
+  await tap('#scan-rotate');
+  const rotated = await scanPhoto(true);
+  assert.deepEqual([rotated.width, rotated.height], [original.height, original.width]);
+  near([rotated.ratio], [1 / original.ratio], 0.002);
+  assert.deepEqual(rotated.pixels, original.pixels);
+  await check('사진 돌림');
+  for (let i = 0; i < 3; i++) await tap('#scan-rotate');
+  assert.deepEqual(await scanPhoto(), original);
   await tap('#scan-preview');
   await check('모서리 결과');
   await tap('#scan-use');

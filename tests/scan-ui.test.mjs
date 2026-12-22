@@ -39,7 +39,7 @@ function environment(t, [imageWidth, imageHeight] = [6000, 8000]) {
     }
     if (tag === 'canvas') {
       const pixels = (w, h) => ({ data: new Uint8ClampedArray(w * h * 4).fill(160) });
-      const ctx = { drawImage() {}, fillRect() {}, getImageData: (_x, _y, w, h) => pixels(w, h),
+      const ctx = { drawImage() {}, fillRect() {}, translate() {}, rotate() {}, getImageData: (_x, _y, w, h) => pixels(w, h),
         putImageData(image) { node.pixel = image.data[0]; } };
       node.getContext = () => ctx;
       node.toBlob = (callback) => setImmediate(() => callback(failJpeg ? null : new Blob(['jpeg'], { type: 'image/jpeg' })));
@@ -94,6 +94,53 @@ test('방향이 반영된 디코더 크기로 축소하고 비트맵과 사진 U
   const fallback = await decodePage(photo('B.png'), 200);
   assert.deepEqual([fallback.width, fallback.height], [150, 200]);
   assert.equal(revoke.mock.callCount(), 2);
+});
+
+test('원본 사진과 맞춘 모서리를 오른쪽으로 돌리고 결과 단계에서는 회전을 무시한다', async (t) => {
+  const { get, dialog, corners } = environment(t, [180, 240]);
+  const surface = get('#scan-surface');
+  const rotate = get('#scan-rotate');
+  const original = get('#scan-original');
+  const status = get('#scan-status');
+  const positions = () => corners.map(({ style }) => [style.left, style.top].map((value) => Math.round(parseFloat(value))));
+  const done = editScan(photo('A.png'), { root: dialog, allowRetake: false });
+  assert.equal(rotate.hidden, true);
+  await rotate.fire('click');
+  await tick();
+  assert.equal(rotate.hidden, false);
+  const [first] = surface.children;
+  const guidance = [status.textContent, status.className];
+  const [handle] = corners;
+  surface.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 });
+  await handle.fire('pointerdown', { pointerId: 1, button: 0, clientX: 5, clientY: 5 });
+  await handle.fire('pointermove', { pointerId: 1, clientX: 20, clientY: 10 });
+  const before = positions();
+  assert.deepEqual(before[0], [20, 10]);
+
+  await rotate.fire('click');
+  assert.equal(surface.children.length, 1);
+  const [rotated] = surface.children;
+  assert.deepEqual([rotated.width, rotated.height], [240, 180]);
+  assert.deepEqual([first.width, first.height], [0, 0]);
+  assert.equal(original.style['--scan-ratio'], 240 / 180);
+  assert.deepEqual([status.textContent, status.className], guidance);
+  await handle.fire('pointermove', { pointerId: 1, clientX: 40, clientY: 30 });
+  assert.deepEqual(positions(), [[5, 5], [90, 20], [95, 95], [5, 95]]);
+
+  for (let i = 0; i < 3; i++) await rotate.fire('click');
+  const [restored] = surface.children;
+  assert.deepEqual([restored.width, restored.height], [180, 240]);
+  assert.equal(original.style['--scan-ratio'], 180 / 240);
+  assert.deepEqual(positions(), before);
+
+  await get('#scan-preview').fire('click');
+  assert.equal(get('#scan-step').textContent, '② 결과');
+  assert.equal(rotate.hidden, true);
+  await rotate.fire('click');
+  assert.equal(surface.children[0], restored);
+  assert.deepEqual(positions(), before);
+  await get('#scan-cancel').fire('click');
+  assert.equal((await done).action, 'cancel');
 });
 
 test('사진 보정 취소와 JPEG 실패는 목록을 유지하고 확정과 재촬영은 한 번만 반영한다', async (t) => {

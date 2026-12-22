@@ -86,6 +86,7 @@ export function editScan(file, { root, allowRetake }) {
   const surface = get('surface');
   const outline = get('outline');
   const handles = [...root.querySelectorAll('.scan-handle')];
+  const rotate = get('rotate');
   const preview = get('preview');
   const result = get('result');
   const use = get('use');
@@ -133,7 +134,7 @@ export function editScan(file, { root, allowRetake }) {
     step.textContent = showingResult ? '② 결과' : '① 원본';
     original.hidden = !canvas || showingResult;
     result.hidden = options.hidden = back.hidden = use.hidden = !showingResult;
-    preview.hidden = !canvas || showingResult;
+    rotate.hidden = preview.hidden = !canvas || showingResult;
     retakeButton.hidden = !allowRetake;
   }
 
@@ -143,6 +144,11 @@ export function editScan(file, { root, allowRetake }) {
       handles[i].style.top = `${y * 100}%`;
     }
     outline.setAttribute('points', quad.map(({ x, y }) => `${x * 100},${y * 100}`).join(' '));
+  }
+
+  function showOriginal(image) {
+    original.style.setProperty('--scan-ratio', image.width / image.height);
+    surface.replaceChildren(image);
   }
 
   function load(next) {
@@ -160,8 +166,7 @@ export function editScan(file, { root, allowRetake }) {
         if (ending) return;
         const detection = detectIn(canvas);
         quad = detection.quad;
-        original.style.setProperty('--scan-ratio', canvas.width / canvas.height);
-        surface.append(canvas);
+        showOriginal(canvas);
         placeHandles();
         controls();
         status.className = detection.automatic ? '' : 'warning';
@@ -185,6 +190,26 @@ export function editScan(file, { root, allowRetake }) {
     finish({ action: 'error', message: '악보 미리보기를 만들 수 없습니다. 더 작은 사진을 선택해 주세요.' });
   }
 
+  on(rotate, 'click', () => {
+    if (!canvas || warped || pending || ending) return;
+    drag = null;
+    let rotated;
+    try {
+      rotated = canvasAt(canvas.height, canvas.width);
+      const ctx = rotated.getContext('2d', { alpha: false });
+      ctx.translate(rotated.width, 0);
+      ctx.rotate(Math.PI / 2);
+      ctx.drawImage(canvas, 0, 0);
+      quad = [quad[3], quad[0], quad[1], quad[2]].map(({ x, y }) => ({ x: 1 - y, y: x }));
+      showOriginal(rotated);
+      placeHandles();
+      release(canvas);
+      canvas = rotated;
+    } catch {
+      release(rotated);
+      previewError();
+    }
+  });
   on(preview, 'click', () => {
     if (!canvas || warped || pending || ending) return;
     try {
