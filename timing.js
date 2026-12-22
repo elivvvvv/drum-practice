@@ -44,6 +44,36 @@ export function barsForRange(bars, a, b, duration) {
   return last < 0 ? null : { first, last };
 }
 
+export function weakBars(bars, pageIds, points) {
+  const indices = new Set();
+  for (const { page, x, y } of points) {
+    const pageId = pageIds[page];
+    if (pageId === undefined) continue;
+    let nearest = -1;
+    let distance = Infinity;
+    for (const [i, bar] of bars.entries()) {
+      if (bar.pageId !== pageId || x < bar.x || x > bar.x + bar.w || y < bar.y || y > bar.y + bar.h) continue;
+      const squared = (x - (bar.x + bar.w / 2)) ** 2 + (y - (bar.y + bar.h / 2)) ** 2;
+      if (squared < distance) {
+        nearest = i;
+        distance = squared;
+      }
+    }
+    if (nearest >= 0) indices.add(nearest);
+  }
+  return [...indices].sort((a, b) => a - b);
+}
+
+export function weakSections(indices) {
+  const sections = [];
+  for (const index of indices) {
+    const last = sections.at(-1);
+    if (last && index === last.last + 1) last.last = index;
+    else sections.push({ first: index, last: index });
+  }
+  return sections;
+}
+
 export function splitBox({ x, y, w, h }, count) {
   return Array.from({ length: count }, (_, i) => ({ x: x + (w * i) / count, y, w: w / count, h }));
 }

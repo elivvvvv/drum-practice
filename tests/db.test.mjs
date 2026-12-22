@@ -61,6 +61,22 @@ test('곡의 악보를 참조하는 마디만 허용한다', () => {
   assert.throws(() => validateBundle(entry), /마디/);
 });
 
+test('약한 마디는 곡의 쪽 순번과 쪽 안의 좌표만 받는다', () => {
+  const entry = bundle();
+  const point = { page: 1, x: 0, y: 1 };
+  for (const weak of [undefined, [], [point]]) {
+    entry.song.loop.weak = weak;
+    assert.doesNotThrow(() => validateBundle(entry));
+  }
+  const invalid = [
+    { page: -1 }, { page: 0.5 }, { page: 2 }, { page: 'p1' }, { x: -0.1 }, { x: NaN }, { y: 1.1 }, { y: Infinity },
+  ].map((change) => [{ ...point, ...change }]);
+  for (const weak of [null, point, [null], ...invalid]) {
+    entry.song.loop.weak = weak;
+    assert.throws(() => validateBundle(entry), /약한 마디 위치/);
+  }
+});
+
 test('줄의 마디 수는 초안과 반복 악보에서 1~64 정수만 허용한다', () => {
   const entry = bundle();
   const line = { pageId: 'p1', x: 0, y: 0, w: 1, h: 0.1, count: 64 };

@@ -19,6 +19,7 @@
         <button type="button" class="go" id="new-song" disabled>새 곡 만들기</button>
       </header>
       <p id="library-state" role="status">곡 목록을 불러오는 중입니다.</p>
+      <button type="button" id="weak-all" hidden>약한 부분 연습하기<small></small></button>
       <ul id="song-list" class="songs"></ul>
       <footer class="home-foot">
         <div>
@@ -85,11 +86,14 @@
       <section class="body" data-step="sync" aria-label="첫 박 맞추기">
         <div class="tune" id="sync-ready">
           <div class="next" id="sync-first">
-            <div class="count"><label for="tuned-count" id="tuned-label"></label> <input class="bar-input" id="tuned-count" type="number" inputmode="numeric" min="1" max="64"> 마디</div>
+            <div class="count">
+              <label for="tuned-count" id="tuned-label"></label>
+              <label class="num-unit"><input class="num" id="tuned-count" type="number" inputmode="numeric" min="1" max="64"><span>마디</span></label>
+            </div>
             <div class="ln" id="tuned-line"></div>
           </div>
           <div class="set">
-            <div><label for="bpm">BPM</label><input id="bpm" type="number" inputmode="decimal" min="30" max="300" step="any" placeholder="예: 90" autocomplete="off"></div>
+            <div><label for="bpm">BPM</label><input class="num" id="bpm" type="number" inputmode="decimal" min="30" max="300" step="any" placeholder="눌러서 적기" autocomplete="off"></div>
             <div><span id="beats-label">한 마디</span>
               <div class="count" role="group" aria-labelledby="beats-label">
                 <button type="button" id="beats-less" aria-label="박 줄이기">−</button>
@@ -100,12 +104,12 @@
             <div id="first-row"><span id="first-label">첫 박<small>막대가 늦으면 −, 빠르면 +</small></span>
               <div class="count" role="group" aria-labelledby="first-label">
                 <button type="button" id="first-less" aria-label="첫 박 0.05초 앞으로">−</button>
-                <span class="first-seconds"><input id="first" type="number" inputmode="decimal" min="0" step="any" aria-label="첫 박 (초)">초</span>
+                <label class="num-unit"><input class="num" id="first" type="number" inputmode="decimal" min="0" step="any" aria-label="첫 박 (초)"><span>초</span></label>
                 <button type="button" id="first-more" aria-label="첫 박 0.05초 뒤로">+</button>
               </div>
             </div>
           </div>
-          <button type="button" class="go" id="sync-play" disabled>음악 틀기</button>
+          <button type="button" class="go" id="sync-play" disabled>음악 재생</button>
         </div>
         <div class="sync" id="sync-tap">
           <div class="next"><p class="target" id="sync-target">여기가 시작될 때 톡!</p><div id="sync-next"></div></div>
@@ -122,14 +126,15 @@
           <button type="button" id="page-next" aria-label="다음 쪽">›</button>
         </div>
         <div class="count" data-step="lines" role="group" aria-label="한 줄에 들어 있는 마디 수" id="bar-count">
-          <button type="button" id="count-less" aria-label="마디 수 줄이기">−</button>
           <label for="count" id="count-label"></label>
-          <input class="bar-input" id="count" type="number" inputmode="numeric" min="1" max="64"> 마디
+          <button type="button" id="count-less" aria-label="마디 수 줄이기">−</button>
+          <label class="num-unit"><input class="num" id="count" type="number" inputmode="numeric" min="1" max="64"><span>마디</span></label>
           <button type="button" id="count-more" aria-label="마디 수 늘리기">+</button>
         </div>
         <button type="button" data-step="lines" id="open-marks"></button>
         <button type="button" data-step="lines" id="mark-again"></button>
-        <div class="count" data-step="sync" role="group" aria-label="빠르기">
+        <div class="count speed" data-step="sync" role="group" aria-label="빠르기">
+          <span>빠르기</span>
           <button type="button" id="sync-slower" aria-label="느리게">−</button>
           <output id="sync-speed"></output>
           <button type="button" id="sync-faster" aria-label="빠르게">+</button>
@@ -149,6 +154,7 @@
         <div class="seg" role="group" aria-label="보기">
           <button type="button" id="view-song">노래방</button>
           <button type="button" id="view-page">악보</button>
+          <button type="button" id="view-weak">약한 부분</button>
         </div>
         <button type="button" id="open-fix" aria-haspopup="dialog">고치기</button>
       </header>
@@ -157,7 +163,8 @@
         <input type="range" id="scrub" aria-label="재생 위치" min="0" max="0" step="any" value="0" disabled>
         <p class="tip" id="tip" role="status"></p>
         <div class="r">
-          <div class="count" role="group" aria-label="빠르기">
+          <div class="count speed" role="group" aria-label="빠르기">
+            <span>빠르기</span>
             <button type="button" id="slower" aria-label="느리게">−</button>
             <output id="speed"></output>
             <button type="button" id="faster" aria-label="빠르게">+</button>
@@ -175,7 +182,7 @@
     <h2 id="fix-heading">무엇을 고칠까요?</h2>
     <div class="stack">
       <button type="button" id="fix-lines">줄 표시 고치기·지우기</button>
-      <button type="button" id="fix-marks">도돌이표·달세뇨·코다 넣기</button>
+      <button type="button" id="fix-marks">반복 기호 넣기<small>도돌이표·달세뇨·코다</small></button>
       <button type="button" id="fix-sync">첫 박·BPM 고치기</button>
       <button type="button" class="plain" id="close-fix">닫기</button>
     </div>
@@ -188,6 +195,7 @@
     <div class="mark-list" id="marks-back" role="group" aria-labelledby="back-heading"></div>
     <div class="mark-foot">
     <div class="count" id="mark-times" role="group" aria-label="반복 횟수">
+      <span>반복 횟수</span>
       <button type="button" id="times-less" aria-label="반복 줄이기">−</button>
       <output id="times"></output>
       <button type="button" id="times-more" aria-label="반복 늘리기">+</button>

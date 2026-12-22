@@ -53,6 +53,11 @@ function validatePractice(song, bars, loop) {
       !Number.isFinite(loop.rate) || loop.rate <= 0 || ![0, 1, 2].includes(loop.prepSec)) {
     throw new Error('반복 설정이 올바르지 않습니다.');
   }
+  if (loop.weak !== undefined && (!Array.isArray(loop.weak) || !loop.weak.every((point) => point &&
+    Number.isInteger(point.page) && point.page >= 0 && point.page < song.pageIds.length &&
+    isTime(point.x) && point.x <= 1 && isTime(point.y) && point.y <= 1))) {
+    throw new Error('약한 마디 위치가 올바르지 않습니다.');
+  }
 
   if (!Array.isArray(bars)) throw new Error('마디 목록이 올바르지 않습니다.');
   const ids = new Set();

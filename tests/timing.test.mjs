@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { barsForRange, buildBars, endOf, endSec, fillStarts, lateBy, linesOf, shiftLines, timeLines, validFirst } from '../timing.js';
+import { barsForRange, buildBars, endOf, endSec, fillStarts, lateBy, linesOf, shiftLines, timeLines, validFirst, weakBars, weakSections } from '../timing.js';
 
 function bar(id, start, { end = null, joinsNext = true } = {}) {
   return { id, start, end, joinsNext };
@@ -144,4 +144,24 @@ test('반복 구간을 마디 번호로 되찾는다', () => {
   const bars = [bar('a', 1), bar('b', 3), bar('c', 5, { end: 8 })];
   assert.deepEqual(barsForRange(bars, 3, 8, 60), { first: 1, last: 2 });
   assert.equal(barsForRange(bars, 3.1, 8, 60), null);
+});
+
+test('약한 마디는 점을 품은 가장 가까운 상자의 첫 연주 순서로 찾는다', () => {
+  const box = { pageId: 'p1', x: 0, y: 0, w: 0.5, h: 0.5 };
+  const bars = [
+    box, { ...box, x: 0.25 }, { ...box, pageId: 'p2' }, { ...box }, { ...box, x: 0.25 },
+  ];
+  const point = (page, x, y = 0.25) => ({ page, x, y });
+
+  assert.deepEqual(weakBars(bars, ['p1', 'p2'], [point(1, 0.25), point(0, 0.375), point(0, 0.3)]), [0, 2]);
+  assert.deepEqual(weakBars(bars, ['p1', 'p2'], [point(0, 0.5), point(0, 0.6)]), [1]);
+  assert.deepEqual(weakBars(bars, ['p2', 'p1'], [point(1, 0.6), point(0, 0.25)]), [1, 2]);
+  assert.deepEqual(weakBars(bars, ['p1', 'p2'], [point(0, 0.8), point(1, 0.25, 0.6), point(2, 0.25)]), []);
+});
+
+test('약한 마디의 연주 순서가 이어지는 곳만 한 조각으로 묶는다', () => {
+  assert.deepEqual(weakSections([]), []);
+  assert.deepEqual(weakSections([0, 1, 4, 7, 8, 9]), [
+    { first: 0, last: 1 }, { first: 4, last: 4 }, { first: 7, last: 9 },
+  ]);
 });
