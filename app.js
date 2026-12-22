@@ -4,9 +4,9 @@ import { openRepo } from './db.js';
 import { createPlayer } from './player.js';
 import { editScan } from './scan-ui.js';
 import { cellsOf, expand, hasMarks, orderText, problemOf } from './repeats.js';
-import { boxFrom, fitRows, insertLine, lineAt, MIN_LINE_HEIGHT, MIN_LINE_WIDTH, overlaps, paperLayout, paperScroll, pointAt, resizeBox, resizeLines } from './score.js';
+import { boxFrom, insertLine, lineAt, MIN_LINE_HEIGHT, MIN_LINE_WIDTH, overlaps, paperLayout, paperScroll, pointAt, resizeBox, resizeLines } from './score.js';
 import { syncSongs, SyncError } from './sync.js';
-import { barsForRange, buildBars, endSec, fillBefore, fillStarts, lateBy, linesOf, measuredBpm, medianBpm, nextUntimedLine, shiftLines, timeLines, validFirst, weakBars, weakSections } from './timing.js';
+import { barsForRange, buildBars, endSec, fillBefore, fillStarts, lateBy, linesOf, measuredBpm, medianBpm, nextUntimedLine, originalBpm, shiftLines, timeLines, validFirst, weakBars, weakSections } from './timing.js';
 import { ANALYSIS_FPS, analyzeAudio, createWaveform } from './waveform.js';
 import { downloadBackingTrack, isYouTubeLink, parseConnectionCode } from './youtube.js';
 
@@ -396,6 +396,8 @@ document.addEventListener('visibilitychange', () => {
 function showStep(name) {
   void settleToast();
   step = name;
+  $('#step').dataset.step = name;
+  if (name !== 'sync') $('#step').classList.remove('sync-review');
   showScreen('step');
   const index = STEPS.indexOf(name);
   for (const node of document.querySelectorAll('#step [data-step]')) node.hidden = node.dataset.step !== name;
@@ -882,18 +884,23 @@ function renderLines() {
     }
     return [box, ...cells.flatMap((cell, bar) => markNodes(line, index, cell, bar))];
   }));
+  const needsPick = cur.edit && !picked;
   $('#bar-count').hidden = marking;
+  $('#bar-count').classList.toggle('picked', Boolean(picked));
+  $('#count-controls').hidden = needsPick;
+  $('#count-hint').hidden = !needsPick;
   $('#open-marks').hidden = marking || !lines.length;
   $('#open-marks').textContent = markAction;
   const kinds = new Set(lines.flatMap(({ marks }) => marks?.map(({ kind }) => kind) ?? []));
   $('#mark-again').hidden = !marking || !kinds.has('repeat') || !(kinds.has('ds') || kinds.has('dc'));
+  $('#line-controls').hidden = marking && $('#mark-again').hidden;
   $('#mark-again').textContent = `돌아간 뒤 도돌이표: ${cur.again ? '다시 반복' : '한 번만'}`;
   $('#pager').hidden = pages.length < 2;
   $('#page-number').textContent = `${pageIndex + 1} / ${pages.length}쪽`;
   $('#page-prev').disabled = pageIndex === 0;
   $('#page-next').disabled = last;
   const count = picked?.count ?? perLine;
-  $('#count-label').textContent = picked ? `${pickedLine + 1}번째 줄` : '모든 줄';
+  $('#count-label').textContent = picked ? `${pickedLine + 1}번째 줄` : '한 줄에';
   if (document.activeElement !== $('#count')) setNum($('#count'), count);
   $('#count-less').disabled = count <= 1;
   $('#count-more').disabled = count >= 64;
@@ -931,6 +938,7 @@ const countAt = (index) => cur.written[index]?.count ?? perLine;
 
 function changeCount(count, selected) {
   const before = countAt(selected);
+  if (step === 'lines' && cur.edit && selected === null) return before;
   if (!Number.isInteger(count) || count < 1 || count > 64 || count === before) return before;
   // 줄을 고르지 않았으면 같은 마디 수로 표시한 줄을 함께 바꾼다.
   const lines = cur.written.map((line, index) => {
@@ -1278,7 +1286,8 @@ function retime(song) {
 
 function enterSync(rate = 1) {
   mountMedia();
-  setSyncRate(rate);
+  syncRate = rate;
+  player.setLoop({ ...NO_LOOP, rate });
   beats = cur.tempo?.beats ?? 4;
   fillFrom = 0;
   bpmEdited = false;
@@ -1352,21 +1361,48 @@ function renderSyncPreview(container, next, listening) {
   }));
 }
 
+function renderRate(prefix, rate, bpm) {
+  const output = $(`#${prefix}speed`);
+  const group = output.closest('.speed');
+  const label = bpm === null ? '빠르기' : 'BPM';
+  const value = Math.round(rate * (bpm ?? 100));
+  const original = Math.round(bpm);
+  group.ariaLabel = label;
+  group.querySelector('span').textContent = label;
+  const note = group.querySelector('small');
+  note.hidden = bpm === null;
+  note.textContent = bpm === null ? '' : `원본 ${original}`;
+  output.textContent = bpm === null ? `${value}%` : value;
+  output.ariaLabel = bpm === null ? output.textContent : `${value} BPM, 원본 ${original} BPM`;
+  $(`#${prefix}slower`).disabled = rate <= 0.5;
+  $(`#${prefix}faster`).disabled = rate >= 1;
+}
+
 function setSyncRate(rate) {
   syncRate = rate;
   player.setLoop({ ...NO_LOOP, rate });
-  $('#sync-speed').textContent = `${Math.round(rate * 100)}%`;
-  $('#sync-slower').disabled = rate <= 0.5;
-  $('#sync-faster').disabled = rate >= 1;
+  renderSyncRate();
+}
+
+function renderSyncRate(done = cur.first !== null && nextLine() === -1) {
+  renderRate('sync-', syncRate, originalBpm(cur.tempo, done ? cur.lines : []));
 }
 
 const stepRate = (rate, by) => Math.min(1, Math.max(0.5, Math.round(rate * 10 + by) / 10));
 
+function placeSyncControl(control, container, focused, before = null) {
+  if (control.parentElement === container) return;
+  container.insertBefore(control, before);
+  if (control.contains(focused)) focused.focus({ preventScroll: true });
+}
+
 function renderSync() {
+  const focused = document.activeElement;
   const { lines, tempo, first, manual } = cur;
   const ready = durationKnown();
   const next = nextLine();
   const done = first !== null && next === -1;
+  renderSyncRate(done);
   if (fillJob && !sameFill(fillJob)) fillJob = null;
   const hand = manual && !done;
   const tapping = next >= 0 && (hand || first === null) && player.playing;
@@ -1391,9 +1427,9 @@ function renderSync() {
     : '이 줄과 다음 줄, 두 번만 치면 나머지는 앱이 맞춥니다. 전주가 있으면 [치기 시작]을 드럼이 들어오는 줄로 바꾸세요.';
   if (hand && next >= 0 && (tapping || !hasTiming)) describe(`${lines[next].no}번째 줄이 시작될 때 치세요`, handHelp);
   else if (tapping) describe('첫 박에 한 번만 치세요', '앞부분 반주는 그냥 듣다가, 악보 첫 줄이 시작될 때 치면 됩니다.');
-  else if (done) describe(tempo ? '들어 보고 첫 박을 맞추세요' : '들어 보고 어긋난 줄만 고치세요', !tempo
-    ? '파형의 번호표를 끌어 옮기세요. 많이 어긋나면 그 줄에서 [여기부터 다시 치기]를 누르세요.'
-    : '빨간 막대가 어긋나면 첫 박만 옮기세요. 다음 줄로 너무 빨리 넘어가면 그 줄의 마디 수가 모자란 것입니다.');
+  else if (done) describe('들어 보고 어긋나면 고치세요', !tempo
+    ? '파형의 번호표를 옮기거나 [이 줄부터 다시 치기]를 누르세요.'
+    : '빨간 막대가 어긋나면 첫 박 시각을 바꾸세요. 다음 줄로 너무 일찍 넘어가면 마디 수를 확인하세요.');
   else if (hand) describe(started ? '이어서 맞춰 볼까요?' : '곡이 어디서 시작하는지 알려 주세요', handHelp);
   else describe('BPM을 적으세요', first === null ? '그다음 음악을 재생하고 첫 박에 한 번만 치면, 나머지 줄은 자동으로 맞춰집니다.' : '나머지 줄은 자동으로 맞춰집니다.');
   const typing = document.activeElement === bpm && !(bpm.valueAsNumber > 300);
@@ -1402,22 +1438,42 @@ function renderSync() {
 
   $('#sync-ready').hidden = tapping;
   $('#sync-tap').hidden = !tapping;
+  const review = $('#step').classList;
+  const enteringReview = done && !review.contains('sync-review');
+  review.toggle('sync-review', done);
   $('#sync-bpm').hidden = tapping || !hand || !approx;
   $('#sync-bpm').textContent = approx;
   $('#sync-ready .set').hidden = hand;
+  $('#sync-set-title').hidden = $('#sync-restart').hidden = !done;
+  $('#sync-bpm-label').textContent = done ? '곡 BPM' : 'BPM';
+  $('#sync-bpm-hint').hidden = !done || Boolean(tempo);
+  if (done && !tempo) bpm.setAttribute('aria-describedby', 'sync-bpm-hint');
+  else bpm.removeAttribute('aria-describedby');
+  $('#beats-label').textContent = done ? '한 마디 박 수' : '한 마디';
   $('#beats').textContent = `${beats}박`;
   $('#beats-less').disabled = beats <= 1;
   $('#beats-more').disabled = beats >= 16;
   $('#first-row').hidden = $('#sync-first').hidden = !done;
-  $('#sync-play').hidden = !hand && first !== null && !done;
-  $('#sync-play').textContent = done ? (player.playing ? '멈추기' : '들어 보기') : started ? '이어서 재생' : '음악 재생';
-  $('#sync-play').classList.toggle('go', !done && !canFill);
-  $('#sync-play').disabled = !ready || missing || Boolean(fillJob);
+  const play = $('#sync-play');
+  play.hidden = !hand && first !== null && !done;
+  play.classList.toggle('go', !done && !canFill);
+  play.disabled = !ready || missing || Boolean(fillJob);
+  $('#sync-play-label').textContent = done ? (player.playing ? '멈추기' : '들어 보기') : started ? '이어서 재생' : '음악 재생';
+  $('.sync-play-icon').hidden = !done || player.playing;
   $('#sync-redo-line').hidden = !done || Boolean(tempo);
   $('#sync-redo-line').disabled = !ready;
   $('#sync-redo').hidden = !done || !tempo;
-  $('#sync-mode').hidden = tapping;
-  $('#sync-mode').textContent = hand ? 'BPM으로 맞추기' : '두 번 쳐서 맞추기';
+  const mode = $('#sync-mode');
+  mode.hidden = tapping;
+  $('#sync-mode-label').textContent = hand ? 'BPM으로 맞추기' : '두 번 쳐서 맞추기';
+  const modeHint = $('#sync-mode-hint');
+  modeHint.hidden = !done;
+  modeHint.textContent = lines.length === 1 ? '지금 맞춘 것을 지우고 한 줄만 칩니다' : '지금 맞춘 것을 지우고 두 줄만 칩니다';
+  const foot = $('#step .foot');
+  const listen = $('#sync-listen-controls');
+  placeSyncControl(play, done ? listen : $('#sync-ready'), focused);
+  placeSyncControl(mode, done ? $('#sync-restart-controls') : foot, focused, done ? null : $('#sync-undo'));
+  placeSyncControl($('#sync-rate'), done ? listen : foot, focused, done ? null : mode);
   $('#sync-undo').hidden = !hand;
   $('#sync-undo').disabled = !taps.length;
   $('#sync-stop').hidden = !tapping;
@@ -1448,6 +1504,7 @@ function renderSync() {
     updateTuned();
   }
   renderSyncWave();
+  if (enteringReview) $('#sync-ready').parentElement.scrollTop = 0;
 }
 
 function renderSyncWave() {
@@ -1898,7 +1955,6 @@ let weakPicked = [];
 let weakParts = [];
 let shown = null;
 let currentBar = -1;
-let practiceRows;
 let paperView;
 let paperSeek;
 const scoreMotion = { duration: 700, easing: 'cubic-bezier(0.4, 0, 0.2, 1)' };
@@ -1908,9 +1964,9 @@ const practiceHeader = $('#practice > .bar');
 const sheet = $('#sheet');
 const scrub = $('#scrub');
 const playToggle = $('#play-toggle');
-const views = [['#view-song', 'song'], ['#view-page', 'page'], ['#view-weak', 'weak']];
+const views = [['#view-page', 'page'], ['#view-weak', 'weak']];
 
-const viewOf = () => (medley || cur.loop.view === 'weak') ? 'weak' : cur.loop.view === 'page' ? 'page' : 'song';
+const viewOf = () => (medley || cur.loop.view === 'weak') ? 'weak' : 'page';
 const weakView = () => viewOf() === 'weak' && !choosing;
 const onPaper = () => viewOf() === 'page' || choosing;
 
@@ -2028,17 +2084,6 @@ function headAt(bars, time) {
   const end = durationKnown() ? endSec(bars, index, video.duration) : 0;
   const active = time >= bar.start - 1e-6 && time < end;
   return { index, x: active ? bar.x + (bar.w * (time - bar.start)) / (end - bar.start) : null };
-}
-
-// 노래방 보기에서 맨 위에 둘 줄, 약한 마디 고르기에서 펼칠 쪽
-function topOf(index) {
-  if (choosing) return cur.pages.findIndex(({ id }) => id === cur.bars[index].pageId);
-  if (hasLoop() && !picking) {
-    // 두 줄 안에서 반복하면 처음으로 돌아가도 악보가 움직이지 않는다.
-    const first = Math.max(0, lineOfBar(barAt(cur.loop.a)));
-    if (lineOfBar(barAt(cur.loop.b - 1e-3)) - first <= 1) return first;
-  }
-  return lineOfBar(index);
 }
 
 function hitBar(bar, box, num, index) {
@@ -2199,7 +2244,6 @@ function followPaper(index) {
 }
 
 function drawSheet(first) {
-  const moved = typeof shown === 'number' && first === shown + 1 && player.playing && !paperSeek;
   shown = first;
   sheet.classList.toggle('whole', onPaper());
   sheet.classList.toggle('continuous', first === 'paper');
@@ -2210,44 +2254,20 @@ function drawSheet(first) {
     sheet.classList.remove('pick');
     return drawWeak();
   }
-  const { lines, bars, pages } = cur;
+  const { bars, pages } = cur;
   const style = getComputedStyle(sheet);
   const width = sheet.clientWidth - parseFloat(style.paddingLeft) * 2;
   const height = sheet.clientHeight - parseFloat(style.paddingTop) * 2;
-  if (choosing) {
-    const page = pages[first];
-    const box = element('div', { className: 'page' }, element('img', { src: page.image.src, alt: '', decoding: 'sync', draggable: false }));
-    box.style.width = `${Math.min(width, height * page.ratio)}px`;
-    box.style.aspectRatio = page.ratio;
-    // 여러 번 치는 마디도 악보에는 한 번만 있다.
-    const nums = barNumbers();
-    for (const [i, bar] of bars.entries()) {
-      if (bar.pageId === page.id && nums.indexOf(nums[i]) === i) box.append(hitBar(bar, { x: 0, y: 0, w: 1, h: 1 }, nums[i], i));
-    }
-    sheet.replaceChildren(box);
-    return markLoop();
+  const page = pages[first];
+  const box = element('div', { className: 'page' }, element('img', { src: page.image.src, alt: '', decoding: 'sync', draggable: false }));
+  box.style.width = `${Math.min(width, height * page.ratio)}px`;
+  box.style.aspectRatio = page.ratio;
+  // 여러 번 치는 마디도 악보에는 한 번만 있다.
+  const nums = barNumbers();
+  for (const [i, bar] of bars.entries()) {
+    if (bar.pageId === page.id && nums.indexOf(nums[i]) === i) box.append(hitBar(bar, { x: 0, y: 0, w: 1, h: 1 }, nums[i], i));
   }
-  const widest = Math.max(...lines.map(({ w }) => w));
-  // 악보마다 줄 길이가 달라도 음표 크기는 같게 보이도록 폭을 맞춘다.
-  // 크게 볼 때 줄을 더 넣느라 음표가 작아지지 않도록 한다.
-  const full = practice.classList.contains('playing-full');
-  const { count, scale } = fitRows(lines.map((line) => line.h / widest / pages.find(({ id }) => id === line.pageId).ratio),
-    width, height, full ? practiceRows : undefined);
-  if (!full) practiceRows = count;
-  sheet.style.gridTemplateRows = `repeat(${count}, minmax(0, 1fr))`;
-  sheet.replaceChildren(...lines.slice(first, first + count).map((line, i) => {
-    const box = element('div', { className: i > 1 ? 'ln later' : 'ln' }, crop(line),
-      ...line.bars.map((bar, k) => hitBar({ ...bar, y: line.y, h: line.h }, line, line.nums[k], line.first + k)));
-    box.style.width = `${(line.w / widest) * scale}px`;
-    box.dataset.line = first + i;
-    if (line.via && line.via !== 'ending') box.append(element('span', { className: 'via', textContent: `↪ ${VIA[line.via]}` }));
-    return box;
-  }));
-  if (moved && !reducedMotion?.matches) {
-    for (const node of sheet.children) {
-      node.animate([{ transform: `translateY(${height / count}px)` }, { transform: 'none' }], scoreMotion);
-    }
-  }
+  sheet.replaceChildren(box);
   markLoop();
 }
 
@@ -2258,15 +2278,14 @@ function markLoop() {
   for (const hit of sheet.querySelectorAll('.hit-bar')) {
     const index = Number(hit.dataset.bar);
     // 악보 보기에서는 반복 구간을 고르는 동안에만 파랗게 칠한다.
-    hit.classList.toggle('in', choosing ? weakPicked.includes(index) : onPaper() ? Boolean(picking) && inside.has(Number(hit.dataset.num))
-      : Boolean(range) && index >= range.first && index <= range.last);
+    hit.classList.toggle('in', choosing ? weakPicked.includes(index) : Boolean(picking) && inside.has(Number(hit.dataset.num)));
   }
 }
 
 function updateTime() {
   const time = video.currentTime;
   const { index, x } = headAt(cur.bars, time);
-  const top = choosing ? weakPage : weakView() ? -1 : onPaper() ? 'paper' : topOf(index);
+  const top = choosing ? weakPage : weakView() ? -1 : 'paper';
   const redraw = top !== shown;
   if (redraw) drawSheet(top);
   if (paperView) followPaper(index);
@@ -2305,9 +2324,7 @@ function updateControls() {
   const focused = document.activeElement;
   if (full && (practiceHeader.contains(focused) || focused === scrub || (!weakView() && tip.contains(focused)))) playToggle.focus();
   practice.classList.toggle('playing-full', full);
-  $('#speed').textContent = `${Math.round(rate * 100)}%`;
-  $('#slower').disabled = rate <= 0.5;
-  $('#faster').disabled = rate >= 1;
+  renderRate('', rate, originalBpm(cur.tempo, cur.lines));
   const loop = $('#loop-toggle');
   loop.disabled = medley ? medley.ids.length < 2 : choosing ? !weakPicked.length : !weakView() && !ready;
   loop.textContent = medley ? '다음 곡' : picking || choosing ? '선택 완료' : weakView() ? '마디 고르기' : hasLoop() ? '반복 끄기' : '마디 반복';
@@ -2344,7 +2361,7 @@ async function setLoop(changes) {
   const song = cur;
   const loop = song.loop = { ...song.loop, prepSec: 0, ...changes };
   player.setLoop(playerLoop());
-  if ('view' in changes || viewOf() === 'song') shown = null;
+  if ('view' in changes) shown = null;
   updateControls();
   updateTime();
   if (onPaper()) markLoop();
@@ -2361,7 +2378,7 @@ async function setLoop(changes) {
       layoutWeak(song.loop.weak ?? []);
       weakAt = weakRound = 0;
       choosing = viewOf() === 'weak' && (choosing || !weakParts.length);
-      if (choosing) weakPage = topOf(Math.max(0, barAt(video.currentTime)));
+      if (choosing) weakPage = pageAtTime();
       shown = null;
       player.setLoop(playerLoop());
       updateControls();
@@ -2407,10 +2424,15 @@ function toggleWeak(index) {
   void setLoop({ weak });
 }
 
+function pageAtTime() {
+  const { pageId } = cur.bars[Math.max(0, barAt(video.currentTime))];
+  return cur.pages.findIndex(({ id }) => id === pageId);
+}
+
 function startChoosing() {
   player.pause();
   choosing = true;
-  weakPage = topOf(Math.max(0, barAt(video.currentTime)));
+  weakPage = pageAtTime();
 }
 
 function moveWeak(at) {
@@ -2499,7 +2521,7 @@ sheet.addEventListener('click', (event) => {
     const index = Number(hit.dataset.bar);
     return moveWeak(weakParts.findIndex(({ first, last }) => index >= first && index <= last));
   }
-  const index = onPaper() ? nearestBar(Number(hit.dataset.num)) : Number(hit.dataset.bar);
+  const index = nearestBar(Number(hit.dataset.num));
   if (!picking) return seek(cur.bars[index].start, 'bar');
   const { first, last } = picking;
   picking = first === null || (index >= first && index <= last) ? { first: index, last: index }

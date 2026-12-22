@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { barsForRange, buildBars, endOf, endSec, fillStarts, lateBy, linesOf, measuredBpm, medianBpm, shiftLines, timeLines, validFirst, weakBars, weakSections } from '../timing.js';
+import { barsForRange, buildBars, endOf, endSec, fillStarts, lateBy, linesOf, measuredBpm, medianBpm, originalBpm, shiftLines, timeLines, validFirst, weakBars, weakSections } from '../timing.js';
 
 function bar(id, start, { end = null, joinsNext = true } = {}) {
   return { id, start, end, joinsNext };
@@ -235,4 +235,15 @@ test('약한 마디의 연주 순서가 이어지는 곳만 한 조각으로 묶
   assert.deepEqual(weakSections([0, 1, 4, 7, 8, 9]), [
     { first: 0, last: 1 }, { first: 4, last: 4 }, { first: 7, last: 9 },
   ]);
+});
+
+test('연습 빠르기에 쓸 원본 BPM은 저장된 BPM이나 줄 시각에서 얻는다', () => {
+  const lines = [{ start: 1, count: 4 }, { start: 9, count: 4 }];
+  assert.equal(originalBpm({ bpm: 128.5 }, lines), 128.5);
+  assert.equal(originalBpm(null, lines), 120);
+  assert.equal(originalBpm(null, lines.slice(0, 1)), null);
+  assert.equal(originalBpm(null, [{ ...lines[0], start: null }, lines[1]]), null);
+  assert.equal(originalBpm(null, [{ ...lines[0], start: undefined }, lines[1]]), null);
+  assert.equal(originalBpm(null, [lines[0], lines[0]]), null);
+  for (const bpm of [NaN, Infinity, 0, -120]) assert.equal(originalBpm({ bpm }, lines), null);
 });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { boxFrom, fitRows, insertLine, lineAt, overlaps, paperLayout, paperScroll, pointAt, resizeBox, resizeLines } from '../score.js';
+import { boxFrom, insertLine, lineAt, overlaps, paperLayout, paperScroll, pointAt, resizeBox, resizeLines } from '../score.js';
 import { buildBars } from '../timing.js';
 
 test('이미지 크기와 화면 위치가 바뀌어도 같은 비율 좌표를 구한다', () => {
@@ -43,25 +43,6 @@ test('새 줄은 읽는 순서에 끼워 넣고 원래 연주 순서는 바꾸�
   assert.equal(lineAt(lines, 'p1', { x: 0.6, y: 0.15 }), 1);
   assert.equal(overlaps(lines, line('p1', 0.1, 0.12)), true);
   assert.equal(overlaps(lines, line('p1', 0, 0.3)), false);
-});
-
-test('두꺼운 줄도 지금 줄과 다음 줄은 화면 안에 다 들어온다', () => {
-  for (const h of [0.08, 0.15, 0.3, 0.6]) {
-    for (const [width, height] of [[1100, 540], [740, 900], [700, 300]]) {
-      const { scale, count } = fitRows([h, h / 2], width, height);
-      assert.ok(count >= 2 && scale > 0 && scale <= width);
-      assert.ok(scale * h * count <= height, `${h} ${width}x${height}`);
-    }
-  }
-});
-
-test('크게 볼 때 줄 수를 제한하면 줄을 더 넣느라 악보가 작아지지 않는다', () => {
-  const before = fitRows([0.25], 700, 460);
-  assert.equal(before.count, 2);
-  assert.equal(fitRows([0.25], 720, 570).count, 3);
-  assert.deepEqual(fitRows([0.25], 720, 570, before.count), { count: 2, scale: 720 });
-  assert.equal(fitRows([0.25], 720, 300, 4).count, 2);
-  assert.equal(fitRows([0.25], 720, 570, 4).count, 3);
 });
 
 test('이어진 악보는 빈 쪽과 제목을 빼고 같은 배율로 네 줄을 맞춘다', () => {

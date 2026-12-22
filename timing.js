@@ -139,6 +139,11 @@ export function medianBpm(lines, beats) {
   return null;
 }
 
+export function originalBpm(tempo, lines) {
+  const bpm = tempo?.bpm ?? (lines.every(({ start }) => Number.isFinite(start)) ? medianBpm(lines, 4) : null);
+  return Number.isFinite(bpm) && bpm > 0 ? bpm : null;
+}
+
 // 처음 친 줄에서 거꾸로 채운다. 시간이 모자라면 앞 줄을 0초부터 마디 수에 맞춰 나눈다.
 export function fillBefore(lines, from, step) {
   const filled = lines.slice(0, from);

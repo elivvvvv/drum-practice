@@ -81,16 +81,6 @@ export function insertLine(lines, line, pageIds) {
   return lines.toSpliced(index < 0 ? lines.length : index, 0, line);
 }
 
-// 지금 칠 두 줄은 항상 온전히 보이게 하고, 남는 자리에만 다음 줄을 보여 준다.
-// 노래방 보기: 곡 전체에서 같은 크기로, 지금 줄과 다음 줄이 꼭 보이고 자리가 남으면 더 보인다.
-export function fitRows(sizes, width, height, maxRows = 4) {
-  const gap = 32;
-  const tallest = Math.max(...sizes);
-  const scale = (count) => Math.max(0, Math.min(width, (height / count - gap) / tallest));
-  const count = Math.min(maxRows, [4, 3].find((rows) => scale(rows) >= scale(2) * 0.85) ?? 2);
-  return { count, scale: scale(count) };
-}
-
 // 올라온 줄 위에 적힌 작은 기호가 잘리지 않게 띄우는 자리
 export const PAPER_PAD = 10;
 
