@@ -751,8 +751,8 @@ function renderLines() {
   const picked = lines[pickedLine];
   describe(picked ? `${pickedLine + 1}번째 줄을 골랐습니다` : cur.edit ? '틀린 줄을 고쳐 주세요' : lines.length ? '다음 줄도 톡 치세요' : '첫 번째 줄을 손가락으로 감싸 주세요',
     picked ? '아래에서 이 줄의 마디 수만 바꿀 수 있습니다. ✕를 누르면 지워집니다.'
-      : cur.edit ? '잘못 표시한 줄은 ✕로 지우고, 빠진 줄은 톡 쳐서 넣으세요.'
-        : lines.length ? `잘못 표시한 줄은 ✕로 지웁니다.${last ? ' 도돌이표·세뇨·달세뇨·코다는 아래 버튼으로 넣습니다.' : ''}`
+      : cur.edit ? '마디 수가 틀린 줄은 눌러서 고치세요. 8처럼 숫자가 적힌 긴 쉼표는 8마디입니다. 잘못 표시한 줄은 ✕로 지우고, 빠진 줄은 톡 쳐서 넣으세요.'
+        : lines.length ? `8처럼 숫자가 적힌 긴 쉼표는 그 줄을 눌러 8마디로 바꾸세요. 잘못 표시한 줄은 ✕로 지웁니다.${last ? ' 도돌이표·세뇨·달세뇨·코다는 아래 버튼으로 넣습니다.' : ''}`
           : '악보 한 줄이 프레이즈 하나입니다. 줄의 왼쪽 위에서 오른쪽 아래로 쭉 그으세요.');
   if (marking) describe('기호가 있는 마디를 누르세요', `연주 순서: ${orderText(cur.lines, lines)}`);
   const problem = problemOf(lines);
@@ -1051,7 +1051,7 @@ function renderSync() {
   const missing = !tempo && ($('#bpm').value !== '' || $('#bpm').validity.badInput || Boolean(cur.song?.tempo) || !done);
   const late = done && ready ? lateBy(lines, video.duration) : -1;
   if (tapping) describe('첫 박에 한 번만 치세요', '앞부분 반주는 그냥 듣다가, 악보 첫 줄이 시작될 때 치면 됩니다.');
-  else if (done) describe('들어 보고 첫 박을 맞추세요', '빨간 막대가 어긋나면 첫 박만 옮기세요. 나머지 줄도 함께 움직입니다.');
+  else if (done) describe('들어 보고 첫 박을 맞추세요', '빨간 막대가 어긋나면 첫 박만 옮기세요. 다음 줄로 너무 빨리 넘어가면 그 줄의 마디 수가 모자란 것입니다.');
   else describe('BPM을 적으세요', first === null ? '그다음 음악을 틀고 첫 박에 한 번만 치면, 나머지 줄은 자동으로 맞춰집니다.' : '나머지 줄은 자동으로 맞춰집니다.');
   const typing = document.activeElement === $('#bpm') && !($('#bpm').valueAsNumber > 300);
   say(missing && !typing && ($('#bpm').value !== '' || $('#bpm').validity.badInput) ? 'BPM은 30에서 300 사이로 적어 주세요.'
@@ -1088,7 +1088,7 @@ function updateTuned() {
   const box = $('#sync-first');
   if (!box.firstChild || box.dataset.row !== String(row)) {
     box.dataset.row = row;
-    box.replaceChildren(element('p', { textContent: `${line.via ? `${VIA[line.via]} ` : ''}${line.no}번째 줄` }),
+    box.replaceChildren(element('p', { textContent: `${line.via ? `${VIA[line.via]} ` : ''}${line.no}번째 줄 · ${line.count}마디` }),
       element('div', { className: 'ln' }, crop(line, '20vh'), element('i', { className: 'head' })));
   }
   const head = box.querySelector('.head');
