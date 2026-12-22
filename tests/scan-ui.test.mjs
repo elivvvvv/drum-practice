@@ -110,9 +110,12 @@ test('원본 사진과 맞춘 모서리를 오른쪽으로 돌리고 결과 단�
   assert.equal(rotate.hidden, false);
   const [first] = surface.children;
   const guidance = [status.textContent, status.className];
+  assert.deepEqual(guidance, [
+    '종이 테두리가 안 보여 사진 전체를 골랐습니다. 잘라 내거나 기울기를 맞추려면 빨간 점을 끌어 옮기세요.', '',
+  ]);
   const [handle] = corners;
   surface.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 });
-  await handle.fire('pointerdown', { pointerId: 1, button: 0, clientX: 5, clientY: 5 });
+  await handle.fire('pointerdown', { pointerId: 1, button: 0, clientX: 0, clientY: 0 });
   await handle.fire('pointermove', { pointerId: 1, clientX: 20, clientY: 10 });
   const before = positions();
   assert.deepEqual(before[0], [20, 10]);
@@ -125,7 +128,7 @@ test('원본 사진과 맞춘 모서리를 오른쪽으로 돌리고 결과 단�
   assert.equal(original.style['--scan-ratio'], 240 / 180);
   assert.deepEqual([status.textContent, status.className], guidance);
   await handle.fire('pointermove', { pointerId: 1, clientX: 40, clientY: 30 });
-  assert.deepEqual(positions(), [[5, 5], [90, 20], [95, 95], [5, 95]]);
+  assert.deepEqual(positions(), [[0, 0], [90, 20], [100, 100], [0, 100]]);
 
   for (let i = 0; i < 3; i++) await rotate.fire('click');
   const [restored] = surface.children;
@@ -166,10 +169,10 @@ test('사진 보정 취소와 JPEG 실패는 목록을 유지하고 확정과 �
   assert.equal(handle.captured, 1);
   surface.getBoundingClientRect = () => ({ left: 30, top: 40, width: 200, height: 400 });
   await handle.fire('pointermove', { pointerId: 1, clientX: 70, clientY: 80 });
-  assert.deepEqual([handle.style.left, handle.style.top], ['20%', '10%']);
+  assert.deepEqual([handle.style.left, handle.style.top], ['17.5%', '7.5%']);
   await handle.fire('pointercancel', { pointerId: 1 });
   await handle.fire('pointermove', { pointerId: 1, clientX: 140, clientY: 160 });
-  assert.deepEqual([handle.style.left, handle.style.top], ['20%', '10%']);
+  assert.deepEqual([handle.style.left, handle.style.top], ['17.5%', '7.5%']);
   await get('#scan-cancel').fire('click');
   assert.equal((await cancelled).action, 'cancel');
   assert.equal(dialog.open, false);

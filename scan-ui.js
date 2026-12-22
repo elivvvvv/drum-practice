@@ -169,9 +169,8 @@ export function editScan(file, { root, allowRetake }) {
         showOriginal(canvas);
         placeHandles();
         controls();
-        status.className = detection.automatic ? '' : 'warning';
         status.textContent = detection.automatic ? '추정한 모서리를 확인하고 손잡이로 맞추세요.'
-          : '주의: 종이 모서리를 찾지 못했습니다. 손잡이를 끌어 맞추세요.';
+          : '종이 테두리가 안 보여 사진 전체를 골랐습니다. 잘라 내거나 기울기를 맞추려면 빨간 점을 끌어 옮기세요.';
       } catch {
         finish({ action: 'error', message: '사진을 열거나 처리할 수 없습니다. PNG 또는 JPG 사진을 선택해 주세요.' });
       } finally {

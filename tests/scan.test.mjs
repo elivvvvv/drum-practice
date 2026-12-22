@@ -27,12 +27,21 @@ test('그림자와 오선이 있어도 사다리꼴 종이의 네 모서리를 5
   }
 });
 
-test('균일하거나 거의 균일한 사진은 5% 안쪽에서 수동 편집을 시작한다', () => {
+test('균일하거나 거의 균일한 사진은 사진 전체에서 수동 편집을 시작한다', () => {
   for (const gray of [new Uint8Array(64).fill(140), Uint8Array.from({ length: 64 }, (_, i) => 140 + i % 5)]) {
-    assert.deepEqual(detectQuad(gray, 8, 8), {
-      automatic: false, quad: [point(0.05, 0.05), point(0.95, 0.05), point(0.95, 0.95), point(0.05, 0.95)],
-    });
+    assert.deepEqual(detectQuad(gray, 8, 8), { automatic: false, quad: square });
   }
+});
+
+test('오선이 가장자리까지 차고 한쪽이 그늘진 사진은 전체를 선택한다', () => {
+  const w = 256, h = 192;
+  const gray = Uint8Array.from({ length: w * h }, (_, i) => {
+    const x = i % w, y = Math.floor(i / w);
+    const staffRow = y % 48;
+    if (staffRow < 25 && staffRow % 5 < 2) return 25;
+    return 232 - Math.max(0, x - w / 2) * 0.9;
+  });
+  assert.deepEqual(detectQuad(gray, w, h), { automatic: false, quad: square });
 });
 
 test('호모그래피로 네 점을 0.01px 미만 오차로 대응시키고 잘못된 사각형을 거부한다', () => {

@@ -227,7 +227,32 @@ async function newSong() {
   await check('사진 돌림');
   for (let i = 0; i < 3; i++) await tap('#scan-rotate');
   assert.deepEqual(await scanPhoto(), original);
+  assert.equal(await run(`document.querySelectorAll('.scan-handle').length`), 4);
+  for (const [i, [dx, dy]] of [[12, 12], [-12, 12], [-12, -12], [12, -12]].entries()) {
+    const selector = `#scan-original .scan-handle:nth-of-type(${i + 1})`;
+    assert.ok(await run(`(() => {
+      const { left, top, right, bottom } = document.querySelector('${selector}').getBoundingClientRect();
+      return left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight;
+    })()`), `화면 밖 손잡이: ${i + 1}`);
+    const [x, y] = await center(selector);
+    const position = () => run(`(() => {
+      const { left, top } = document.querySelector('${selector}').style;
+      return [left, top];
+    })()`);
+    const start = await position();
+    await mouse('mousePressed', [x, y]);
+    await mouse('mouseMoved', [x + dx, y + dy]);
+    assert.notDeepEqual(await position(), start, `움직이지 않는 손잡이: ${i + 1}`);
+    await mouse('mouseMoved', [x - dx / 2, y - dy / 2]);
+    await mouse('mouseReleased', [x - dx / 2, y - dy / 2]);
+    assert.deepEqual(await position(), start);
+  }
   await tap('#scan-preview');
+  assert.deepEqual([original.width, original.height], [1000, 1400]);
+  assert.deepEqual(await run(`(() => {
+    const { width, height } = document.querySelector('#scan-result canvas');
+    return [width, height];
+  })()`), [original.width, original.height]);
   await check('모서리 결과');
   await tap('#scan-use');
   await until(`document.querySelectorAll('#page-list li').length === 1`);
@@ -244,7 +269,7 @@ async function newSong() {
   assert.equal(await run(`document.querySelectorAll('#page-list li').length`), 1);
   await tap('#toast button');
   assert.equal(await run(`document.querySelectorAll('#page-list li').length`), 2);
-  // 첫 장은 모서리를 맞추며 잘렸을 수 있으니, 좌표를 아는 악보로 바꾼다.
+  // 이후 줄 좌표 시험에서는 두 장 모두 같은 PNG 시험 악보를 사용한다.
   await run(`document.querySelectorAll('#page-list li')[0].querySelector('button:last-child').click()`);
   await run(`makePage(5).then((b) => pick('#pages', [new File([b], '셋째.png', { type: 'image/png' })]))`);
   await until(`document.querySelectorAll('#page-list li').length === 2`);

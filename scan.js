@@ -113,7 +113,7 @@ function edgeContrast(quad, gray, w, h) {
 // Input is a grayscale preview (long side at most 512px); output is TL, TR, BR, BL in 0…1.
 export function detectQuad(gray, w, h) {
   const fallback = { automatic: false, quad: [
-    { x: 0.05, y: 0.05 }, { x: 0.95, y: 0.05 }, { x: 0.95, y: 0.95 }, { x: 0.05, y: 0.95 },
+    { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 },
   ] };
   if (Math.min(w, h) < 8) return fallback;
   const blurred = neighborhood(gray, w, h, (a, b, c, d, e, f, g, i, j) =>
