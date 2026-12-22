@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { barsForRange, buildBars, endOf, endSec, lateBy, linesOf, shiftLines, timeLines } from '../timing.js';
+import { barsForRange, buildBars, endOf, endSec, fillStarts, lateBy, linesOf, shiftLines, timeLines, validFirst } from '../timing.js';
 
 function bar(id, start, { end = null, joinsNext = true } = {}) {
   return { id, start, end, joinsNext };
@@ -113,9 +113,31 @@ test('BPM과 첫 박만으로 모든 줄의 시작을 계산한다', () => {
   assert.ok(lateBy(lines, 42) > 0);
 });
 
+test('첫 줄이 8마디이면 BPM으로 계산한 둘째 줄은 8마디 뒤에 시작한다', () => {
+  const lines = [line(0.1, null, 8), line(0.3, null)];
+  assert.deepEqual(at(timeLines(lines, 3, { bpm: 120, beats: 4 })), [3, 19]);
+});
+
+test('8마디 쉼표 뒤 4마디씩 치면 자동으로 채운 줄도 120 BPM에서 한 마디가 2초다', () => {
+  const lines = [line(0.1, 3, 8), line(0.25, 19), line(0.4, 27), line(0.55, null), line(0.7, null)];
+  const filled = fillStarts(lines, 60);
+  assert.deepEqual(at(filled), [3, 19, 27, 35, 43]);
+  assert.deepEqual(at(buildBars(filled, 60, 's', newId)), Array.from({ length: 24 }, (_, i) => 3 + i * 2));
+  assert.equal(buildBars(filled, 60, 's', newId).at(-1).end, 51);
+});
+
 test('손으로 맞춘 곡은 간격을 그대로 두고 통째로 옮긴다', () => {
   const lines = [{ ...line(0.1, 2), end: 6, bars: [bar('a', 2), bar('b', 4, { end: 6 })] }, line(0.3, 7)];
   assert.deepEqual(shiftLines(lines, 0.5), [{ ...line(0.1, 2.5), end: 6.5, bars: [bar('a', 2.5), bar('b', 4.5, { end: 6.5 })] }, line(0.3, 7.5)]);
+});
+
+test('첫 박에 3.5초를 적으면 첫 줄과 뒤 줄이 함께 움직이고 잘못된 값은 유지한다', () => {
+  const lines = [line(0.1, 2), line(0.3, 7)];
+  const apply = (first) => validFirst(first, 30) ? shiftLines(lines, first - lines[0].start) : lines;
+  assert.deepEqual(at(apply(3.5)), [3.5, 8.5]);
+  assert.deepEqual(at(timeLines(lines, 3.5, { bpm: 120, beats: 4 })), [3.5, 11.5]);
+  assert.equal(validFirst(0, 30), true);
+  for (const first of [-1, NaN, Infinity, '', '숫자', 30, 31]) assert.equal(apply(first), lines);
 });
 
 test('반복 구간을 마디 번호로 되찾는다', () => {

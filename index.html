@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="theme-color" content="#eef0f3">
   <title>드럼 연습</title>
@@ -84,7 +84,10 @@
 
       <section class="body" data-step="sync" aria-label="첫 박 맞추기">
         <div class="tune" id="sync-ready">
-          <div class="next" id="sync-first"></div>
+          <div class="next" id="sync-first">
+            <div class="count"><label for="tuned-count" id="tuned-label"></label> <input class="bar-input" id="tuned-count" type="number" inputmode="numeric" min="1" max="64"> 마디</div>
+            <div class="ln" id="tuned-line"></div>
+          </div>
           <div class="set">
             <div><label for="bpm">BPM</label><input id="bpm" type="number" inputmode="decimal" min="30" max="300" step="any" placeholder="예: 90" autocomplete="off"></div>
             <div><span id="beats-label">한 마디</span>
@@ -97,7 +100,7 @@
             <div id="first-row"><span id="first-label">첫 박<small>막대가 늦으면 −, 빠르면 +</small></span>
               <div class="count" role="group" aria-labelledby="first-label">
                 <button type="button" id="first-less" aria-label="첫 박 0.05초 앞으로">−</button>
-                <output id="first"></output>
+                <span class="first-seconds"><input id="first" type="number" inputmode="decimal" min="0" step="any" aria-label="첫 박 (초)">초</span>
                 <button type="button" id="first-more" aria-label="첫 박 0.05초 뒤로">+</button>
               </div>
             </div>
@@ -105,7 +108,7 @@
           <button type="button" class="go" id="sync-play" disabled>음악 틀기</button>
         </div>
         <div class="sync" id="sync-tap">
-          <div class="next"><p class="target">여기가 시작될 때 톡!</p><div id="sync-next"></div></div>
+          <div class="next"><p class="target" id="sync-target">여기가 시작될 때 톡!</p><div id="sync-next"></div></div>
           <button type="button" class="pad" id="pad"><span>톡!</span><small>첫 박에 한 번</small></button>
         </div>
       </section>
@@ -120,11 +123,15 @@
         </div>
         <div class="count" data-step="lines" role="group" aria-label="한 줄에 들어 있는 마디 수" id="bar-count">
           <button type="button" id="count-less" aria-label="마디 수 줄이기">−</button>
-          <output id="count"></output>
+          <label for="count" id="count-label"></label>
+          <input class="bar-input" id="count" type="number" inputmode="numeric" min="1" max="64"> 마디
           <button type="button" id="count-more" aria-label="마디 수 늘리기">+</button>
         </div>
         <button type="button" data-step="lines" id="open-marks"></button>
         <button type="button" data-step="lines" id="mark-again"></button>
+        <button type="button" data-step="sync" id="sync-mode">줄마다 직접 치기</button>
+        <button type="button" data-step="sync" id="sync-undo">방금 친 것 취소</button>
+        <button type="button" data-step="sync" id="sync-fill">남은 줄 자동으로 채우기</button>
         <button type="button" data-step="sync" id="sync-redo">첫 박 다시 치기</button>
         <button type="button" class="go" id="step-next"></button>
       </footer>

@@ -84,6 +84,21 @@ function barLength(lines) {
   return count ? (lines.at(-1).start - lines[0].start) / count : Infinity;
 }
 
+// 앞에서 친 줄의 한 마디 평균 길이로 남은 줄을 채운다. 곡이 짧으면 끝에 맞춰 줄인다.
+export function fillStarts(lines, duration) {
+  const known = lines.findIndex(({ start }) => start === null);
+  if (known < 2 || lines.slice(known).some(({ start }) => start !== null)) return lines;
+  const done = lines.slice(0, known);
+  const left = lines.slice(known - 1).reduce((sum, line) => sum + line.count, 0);
+  const step = Math.min(barLength(done), (duration - done.at(-1).start) / left);
+  const filled = [...done];
+  for (const line of lines.slice(known)) {
+    const previous = filled.at(-1);
+    filled.push({ ...line, start: previous.start + step * previous.count });
+  }
+  return filled;
+}
+
 // 첫 박과 빠르기로 모든 줄의 시작을 계산한다.
 export function timeLines(lines, first, { bpm, beats }) {
   const step = (beats * 60) / bpm;
@@ -99,6 +114,10 @@ export function timeLines(lines, first, { bpm, beats }) {
 export function shiftLines(lines, by) {
   const move = (item) => ({ ...item, start: item.start + by, ...item.end != null && { end: item.end + by } });
   return lines.map((line) => ({ ...move(line), ...line.bars && { bars: line.bars.map(move) } }));
+}
+
+export function validFirst(first, duration) {
+  return Number.isFinite(first) && first >= 0 && first < duration;
 }
 
 // 마지막 마디가 음악이 끝난 뒤에 시작하면 몇 초 늦는지

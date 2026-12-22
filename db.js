@@ -13,12 +13,16 @@ function isBox({ x, y, w, h }) {
   return [x, y, w, h].every(isTime) && w > 0 && h > 0 && x + w <= 1 + 1e-9 && y + h <= 1 + 1e-9;
 }
 
+function isLineCount(count) {
+  return Number.isInteger(count) && count >= 1 && count <= 64;
+}
+
 // 아직 만드는 중인 곡의 줄. 시작을 모두 맞추면 마디로 바꾸고 지운다.
 function validateDraft(song, draft) {
   if (draft == null) return;
   const valid = Array.isArray(draft.lines) && draft.lines.every((line) => line &&
     song.pageIds.includes(line.pageId) && isBox(line) &&
-    Number.isInteger(line.count) && line.count >= 1 && line.count <= 16 &&
+    isLineCount(line.count) &&
     (line.start === null || isTime(line.start)));
   if (!valid) throw new Error('줄 표시가 올바르지 않습니다.');
 }
@@ -27,7 +31,7 @@ function validateDraft(song, draft) {
 function validateScore(song, score) {
   if (score == null) return;
   const valid = Array.isArray(score.lines) && score.lines.every((line) => line &&
-    song.pageIds.includes(line.pageId) && isBox(line) && Number.isInteger(line.count) && line.count >= 1 &&
+    song.pageIds.includes(line.pageId) && isBox(line) && isLineCount(line.count) &&
     (line.cells === undefined || (Array.isArray(line.cells) && line.cells.length === line.count && line.cells.every((cell) => cell && isBox(cell)))) &&
     (line.marks === undefined || (Array.isArray(line.marks) && line.marks.every((mark) => mark && KINDS.includes(mark.kind) &&
       Number.isInteger(mark.bar) && mark.bar >= 0 && mark.bar < line.count &&

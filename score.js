@@ -25,6 +25,50 @@ export function overlaps(lines, line) {
     Math.abs(middle(line) - middle(other)) < Math.max(line.h, other.h) / 2);
 }
 
+export const MIN_LINE_WIDTH = 0.1;
+export const MIN_LINE_HEIGHT = 0.015;
+
+export function resizeBox({ x, y, w, h }, side, by) {
+  const box = { x, y, w, h };
+  if (!by) return box;
+  const horizontal = side === 'left' || side === 'right';
+  const origin = horizontal ? 'x' : 'y';
+  const size = horizontal ? 'w' : 'h';
+  const min = horizontal ? MIN_LINE_WIDTH : MIN_LINE_HEIGHT;
+  const start = box[origin];
+  const end = start + box[size];
+  if (side === 'left' || side === 'top') {
+    const edge = Math.max(0, Math.min(end - min, start + by));
+    if (edge !== start) Object.assign(box, { [origin]: edge, [size]: end - edge });
+  } else {
+    const edge = Math.min(1, Math.max(start + min, end + by));
+    if (edge !== end) box[size] = edge - start;
+  }
+  return box;
+}
+
+export function resizeLines(written, lines, index, box) {
+  const original = written[index];
+  const next = { ...original, ...box };
+  if (overlaps(written.toSpliced(index, 1), next)) return null;
+  const sx = box.w / original.w;
+  const sy = box.h / original.h;
+  const move = (item) => ({
+    ...item,
+    ...(sx !== 1 || box.x !== original.x) && { x: box.x + (item.x - original.x) * sx, w: item.w * sx },
+    ...(sy !== 1 || box.y !== original.y) && { y: box.y + (item.y - original.y) * sy, h: item.h * sy },
+  });
+  const moveCells = (line) => ({
+    ...move(line),
+    ...line.cells && { cells: line.cells.map(move) },
+    ...line.bars && { bars: line.bars.map(move) },
+  });
+  return {
+    written: written.with(index, { ...moveCells(original), ...box }),
+    lines: lines.map((line) => line.id === original.id ? moveCells(line) : line),
+  };
+}
+
 // 이미 정한 연주 순서는 그대로 두고, 새 줄만 악보에서 읽는 순서에 끼워 넣는다.
 export function insertLine(lines, line, pageIds) {
   const after = (other) => {

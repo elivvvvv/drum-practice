@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { boxFrom, fitRows, insertLine, lineAt, overlaps, pointAt } from '../score.js';
+import { boxFrom, fitRows, insertLine, lineAt, overlaps, pointAt, resizeBox, resizeLines } from '../score.js';
+import { buildBars } from '../timing.js';
 
 test('이미지 크기와 화면 위치가 바뀌어도 같은 비율 좌표를 구한다', () => {
   const original = { left: 20, top: 80, width: 400, height: 200 };
@@ -52,4 +53,51 @@ test('두꺼운 줄도 지금 줄과 다음 줄은 화면 안에 다 들어온�
       assert.ok(scale * h * count <= height, `${h} ${width}x${height}`);
     }
   }
+});
+
+test('줄의 한 변만 움직이고 악보 경계와 최소 크기에서 멈춘다', () => {
+  const box = { x: 0.125, y: 0.25, w: 0.5, h: 0.125 };
+  assert.deepEqual(resizeBox(box, 'left', -1), { ...box, x: 0, w: 0.625 });
+  assert.deepEqual(resizeBox(box, 'right', 1), { ...box, w: 0.875 });
+  assert.deepEqual(resizeBox(box, 'top', -1), { ...box, y: 0, h: 0.375 });
+  assert.deepEqual(resizeBox(box, 'bottom', 1), { ...box, h: 0.75 });
+  for (const [side, by, size, min] of [
+    ['left', 1, 'w', 0.1], ['right', -1, 'w', 0.1], ['top', 1, 'h', 0.015], ['bottom', -1, 'h', 0.015],
+  ]) assert.ok(Math.abs(resizeBox(box, side, by)[size] - min) < 1e-12);
+});
+
+test('줄 크기를 바꾸면 모든 반복의 마디 좌표만 옮기고 다른 줄과 겹치면 거부한다', () => {
+  const box = { x: 0.125, y: 0.125, w: 0.5, h: 0.125 };
+  const cells = [
+    { x: 0.125, y: 0.125, w: 0.375, h: 0.125 },
+    { x: 0.5, y: 0.15625, w: 0.125, h: 0.09375 },
+  ];
+  const written = [
+    { ...box, pageId: 'p', id: 1, count: 2, cells, marks: [{ kind: 'repeat', bar: 1 }] },
+    { ...box, pageId: 'p', id: 2, count: 1, y: 0.5 },
+  ];
+  const first = { ...written[0], start: 1, end: 4.5, bars: cells.map((cell, i) => ({
+    ...cell, id: `a${i}`, pageId: 'p', songId: 's', start: [1, 2.5][i], end: i ? 4.5 : null,
+  })) };
+  const repeat = { ...first, ...cells[1], count: 1, cells: [cells[1]], start: 5, end: 7,
+    bars: [{ ...first.bars[1], id: 'repeat', start: 5, end: 7 }] };
+  const other = { ...written[1], start: 8, end: 10 };
+  const lines = [first, repeat, other];
+  const next = { ...box, w: 0.25, h: 0.25 };
+  const resized = resizeLines(written, lines, 0, next);
+  const scaled = [
+    { x: 0.125, y: 0.125, w: 0.1875, h: 0.25 },
+    { x: 0.3125, y: 0.1875, w: 0.0625, h: 0.1875 },
+  ];
+  assert.deepEqual(resized.written[0], { ...written[0], ...next, cells: scaled });
+  assert.deepEqual(resized.lines[0].cells, scaled);
+  assert.deepEqual(resized.lines[1].cells, scaled.slice(1));
+  assert.equal(resized.lines[1].x, scaled[1].x);
+  assert.equal(resized.lines[2], other);
+  assert.deepEqual(resized.lines.map(({ id, start, end }) => [id, start, end]), [[1, 1, 4.5], [1, 5, 7], [2, 8, 10]]);
+  const bars = buildBars(resized.lines, 12, 's', () => 'new');
+  assert.deepEqual(bars.slice(0, 3), [
+    { ...first.bars[0], ...scaled[0] }, { ...first.bars[1], ...scaled[1] }, { ...repeat.bars[0], ...scaled[1] },
+  ]);
+  assert.equal(resizeLines(written, lines, 0, { ...box, h: 0.5 }), null);
 });

@@ -60,3 +60,19 @@ test('곡의 악보를 참조하는 마디만 허용한다', () => {
   entry.bars[0].pageId = 'missing';
   assert.throws(() => validateBundle(entry), /마디/);
 });
+
+test('줄의 마디 수는 초안과 반복 악보에서 1~64 정수만 허용한다', () => {
+  const entry = bundle();
+  const line = { pageId: 'p1', x: 0, y: 0, w: 1, h: 0.1, count: 64 };
+  entry.song.draft = { lines: [{ ...line, start: null }] };
+  entry.song.score = { lines: [line] };
+  assert.doesNotThrow(() => validateBundle(entry));
+
+  for (const count of [0, 7.5, 65]) {
+    entry.song.draft.lines[0].count = count;
+    assert.throws(() => validateBundle(entry), /줄 표시/);
+    entry.song.draft.lines[0].count = 64;
+    line.count = count;
+    assert.throws(() => validateBundle(entry), /반복 기호/);
+  }
+});
