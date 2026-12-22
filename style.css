@@ -222,6 +222,9 @@ input.num[type='number'] {
 .ln .crop { width: 100%; }
 .via { position: absolute; left: 0; bottom: 100%; padding-inline: 4px; border-radius: 4px; background: #fff; color: #174f9f; font-size: 14px; font-weight: 650; line-height: 18px; white-space: nowrap; }
 .later { opacity: 0.45; }
+/* 안내 글자는 읽히게 두고 악보만 흐리게 한다. */
+.sync-score.later { opacity: 1; }
+.sync-score.later .sync-crop { opacity: 0.45; }
 .sheet.whole { grid-template-rows: minmax(0, 1fr) !important; padding: 8px; }
 .sheet.weak {
   --weak-gap: 12px; --weak-pad: 8px;

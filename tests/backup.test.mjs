@@ -118,14 +118,16 @@ test('만드는 중인 곡은 줄 표시와 친 시각까지 백업하고 악보
   const original = bundle();
   original.bars = [];
   original.song.draft = { lines: [
-    { pageId: 'p2', x: 0, y: 0.1, w: 1, h: 0.1, count: 4, start: 3.5 },
-    { pageId: 'p1', x: 0, y: 0.1, w: 1, h: 0.1, count: 2, start: null },
+    { pageId: 'p2', x: 0, y: 0.1, w: 1, h: 0.1, count: 4, start: null },
+    { pageId: 'p1', x: 0, y: 0.1, w: 1, h: 0.1, count: 4, start: 3.5 },
+    { pageId: 'p1', x: 0, y: 0.3, w: 1, h: 0.1, count: 2, start: null },
   ] };
   const [restored] = await unpack(pack([original]));
   assert.deepEqual(restored.song.draft, original.song.draft);
   let id = 0;
   const [copy] = rekey([restored], () => `새 ${++id}`);
-  assert.deepEqual(copy.song.draft.lines.map(({ pageId }) => pageId), copy.song.pageIds);
+  const [firstPage, secondPage] = copy.song.pageIds;
+  assert.deepEqual(copy.song.draft.lines.map(({ pageId }) => pageId), [firstPage, secondPage, secondPage]);
   assert.doesNotThrow(() => pack([copy]));
   assert.equal(original.song.draft.lines[0].pageId, 'p2');
   original.song.draft.lines[0].pageId = 'missing';

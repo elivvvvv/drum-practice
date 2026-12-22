@@ -114,8 +114,12 @@ function barLength(lines) {
   return count ? (lines.at(-1).start - lines[0].start) / count : Infinity;
 }
 
+export function nextUntimedLine(lines, from = 0) {
+  return lines.findIndex(({ start }, index) => index >= from && start === null);
+}
+
 export function measuredBpm(lines, beats, from = 0) {
-  const next = lines.findIndex(({ start }) => start === null);
+  const next = nextUntimedLine(lines, from);
   const known = lines.slice(from, next < 0 ? lines.length : next);
   if (known.length < 2) return null;
   const bpm = 60 * beats / barLength(known);
@@ -135,17 +139,47 @@ export function medianBpm(lines, beats) {
   return null;
 }
 
-// 앞에서 친 줄의 한 마디 평균 길이로 남은 줄을 채운다. 곡이 짧으면 끝에 맞춰 줄인다.
+// 처음 친 줄에서 거꾸로 채운다. 시간이 모자라면 앞 줄을 0초부터 마디 수에 맞춰 나눈다.
+function fillBefore(lines, from, step) {
+  const filled = lines.slice(0, from);
+  for (let right = from; right > 0;) {
+    let left = right - 1;
+    let count = 0;
+    while (left >= 0 && lines[left].start === null) count += lines[left--].count;
+    if (count) {
+      const end = lines[right].start;
+      const previous = lines[left];
+      const available = end - (previous?.start ?? 0);
+      const fit = available / (count + (previous?.count ?? 0));
+      const barSec = Math.min(step, fit);
+      let start = step < fit ? Math.max(0, end - count * step) : previous ? previous.start + previous.count * fit : 0;
+      for (let i = left + 1; i < right; i++) {
+        filled[i] = { ...lines[i], start };
+        start += lines[i].count * barSec;
+      }
+    }
+    right = left;
+  }
+  return filled;
+}
+
+// 친 줄에서 잰 한 마디 길이로 빈 앞뒤 줄을 채운다.
 export function fillStarts(lines, duration, beats, from = 0) {
-  const known = lines.findIndex(({ start }) => start === null);
-  if (known < 0 || lines.slice(known).some(({ start }) => start !== null)) return lines;
+  const next = nextUntimedLine(lines, from);
+  if (next >= 0 && lines.slice(next).some(({ start }) => start !== null)) return lines;
+  const missingBefore = lines.slice(0, from).some(({ start }) => start === null);
+  if (next < 0 && !missingBefore) return lines;
   const bpm = measuredBpm(lines, beats, from);
   if (bpm === null) return lines;
-  const done = lines.slice(0, known);
-  const left = lines.slice(known - 1).reduce((sum, line) => sum + line.count, 0);
-  const step = Math.min(60 * beats / bpm, (duration - done.at(-1).start) / left);
-  const filled = [...done];
-  for (const line of lines.slice(known)) {
+  const barSec = 60 * beats / bpm;
+  const knownEnd = next < 0 ? lines.length : next;
+  const filled = missingBefore
+    ? [...fillBefore(lines, from, barSec), ...lines.slice(from, knownEnd)]
+    : lines.slice(0, knownEnd);
+  if (next < 0) return filled;
+  const left = lines.slice(next - 1).reduce((sum, line) => sum + line.count, 0);
+  const step = Math.min(barSec, (duration - filled.at(-1).start) / left);
+  for (const line of lines.slice(next)) {
     const previous = filled.at(-1);
     filled.push({ ...line, start: previous.start + step * previous.count });
   }

@@ -96,6 +96,22 @@ async function pair(t) {
   return { server, mac, ipad, id };
 }
 
+test('앞 줄을 건너뛴 초안의 빈 시각도 기기 사이에 그대로 전달된다', async (t) => {
+  const { mac, ipad, id } = await pair(t);
+  mac.edit(id, ({ song, bars }) => {
+    bars.length = 0;
+    const pageId = song.pageIds[0];
+    song.draft = { lines: [null, 18.842, 26.842, null].map((start, index) => ({
+      pageId, x: 0, y: index / 4, w: 1, h: 0.1, count: index === 0 ? 8 : 4, start,
+    })) };
+  });
+  await mac.sync();
+  await ipad.sync();
+  const received = await ipad.repo.load(id);
+  assert.deepEqual(received.song.draft.lines.map(({ start }) => start), [null, 18.842, 26.842, null]);
+  assert.deepEqual(received.bars, []);
+});
+
 test('처음 맞추면 양쪽 곡이 합쳐지고 파일까지 같다', async (t) => {
   const { server, mac, ipad, id } = await pair(t);
   await ipad.add('아이패드 곡');

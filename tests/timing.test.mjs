@@ -151,6 +151,34 @@ test('둘째 줄부터 재면 전주를 건너뛰고 120 BPM으로 남은 줄을
   assert.deepEqual(at(fillStarts(lines, 44.988, 4, 1)), [0.81, 18.967, 26.988, 32.988, 38.988]);
 });
 
+test('둘째 줄부터 두 번 치면 전주와 뒷줄을 같은 빠르기로 채운다', () => {
+  const lines = [line(0.1, null, 8), line(0.25, 18.842), line(0.4, 26.842), line(0.55, null), line(0.7, null)];
+  assert.equal(measuredBpm(lines, 4, 1), 120);
+  const incomplete = lines.with(2, { ...lines[2], start: null });
+  assert.equal(fillStarts(incomplete, 60, 4, 1), incomplete);
+  const filled = fillStarts(lines, 60, 4, 1);
+  assert.deepEqual(at(filled).map((start) => Number(start.toFixed(3))), [2.842, 18.842, 26.842, 34.842, 42.842]);
+  assert.deepEqual(filled.slice(1, 3), lines.slice(1, 3));
+});
+
+test('전주 시간이 모자라면 0초부터 친 줄까지 마디 수에 맞춰 나눈다', () => {
+  const lines = [line(0.1, null, 8), line(0.25, null, 4), line(0.4, 6), line(0.55, 14), line(0.7, null)];
+  assert.deepEqual(at(fillStarts(lines, 60, 4, 2)), [0, 4, 6, 14, 22]);
+});
+
+test('앞에 시각이 섞여 있으면 기존 시각 사이의 빈 줄만 채운다', () => {
+  const lines = [line(0.1, null), line(0.25, 4), line(0.4, null), line(0.55, 8), line(0.7, 16)];
+  assert.deepEqual(at(fillStarts(lines, 60, 4, 3)), [0, 4, 6, 8, 16]);
+});
+
+test('마지막 줄까지 직접 치면 건너뛴 앞 줄만 채운다', () => {
+  const lines = [line(0.1, null, 8), line(0.25, 19), line(0.4, 27), line(0.55, 36), line(0.7, 43)];
+  const filled = fillStarts(lines, 60, 4, 1);
+  assert.equal(filled[0].start, 3);
+  assert.deepEqual(filled.slice(1), lines.slice(1));
+  assert.equal(lines[0].start, null);
+});
+
 test('긴 구간에서 잰 BPM은 허용 폭을 벗어나면 반올림 없이 채운다', () => {
   for (const bpm of [117.4, 117.43]) {
     const span = 64 * 240 / bpm;
