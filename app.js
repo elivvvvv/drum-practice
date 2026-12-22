@@ -5,7 +5,7 @@ import { editScan } from './scan-ui.js';
 import { cellsOf, expand, hasMarks, orderText, problemOf } from './repeats.js';
 import { boxFrom, fitRows, insertLine, lineAt, MIN_LINE_HEIGHT, MIN_LINE_WIDTH, overlaps, pointAt, resizeBox, resizeLines } from './score.js';
 import { syncSongs, SyncError } from './sync.js';
-import { barsForRange, buildBars, endSec, fillStarts, lateBy, linesOf, shiftLines, timeLines, validFirst, weakBars, weakSections } from './timing.js';
+import { barsForRange, buildBars, endSec, fillStarts, lateBy, linesOf, measuredBpm, shiftLines, timeLines, validFirst, weakBars, weakSections } from './timing.js';
 import { downloadBackingTrack, isYouTubeLink, parseConnectionCode } from './youtube.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -1233,6 +1233,7 @@ function finishLines() {
 
 /* ---------- 4 첫 박 맞추기 ---------- */
 let beats = 4;
+let bpmEdited = false;
 let tuned = []; // 들어 보기에 쓰는, 지금 설정대로 계산한 마디
 let shownTuned;
 let taps = []; // 되돌릴 수 있는, 직접 친 줄
@@ -1251,6 +1252,7 @@ function enterSync(rate = 1) {
   mountMedia();
   setSyncRate(rate);
   beats = cur.tempo?.beats ?? 4;
+  bpmEdited = false;
   $('#bpm').value = cur.tempo?.bpm ?? '';
   const next = nextLine();
   taps = cur.manual && !cur.edit && next > 0 ? cur.lines.slice(0, next).map((_, index) => index) : [];
@@ -1272,6 +1274,25 @@ function crop(line, room) {
   return node;
 }
 
+function renderSyncPreview(container, next) {
+  const start = Math.max(0, next - 1);
+  const rows = cur.lines.slice(start, start + 2);
+  // 쪽 너비를 기준으로 두 줄에 같은 배율을 적용한다.
+  const heights = rows.map((line) => line.h / cur.pages.find(({ id }) => id === line.pageId).ratio);
+  const height = Math.max(...heights);
+  const width = Math.max(...rows.map((line) => line.w));
+  container.replaceChildren(...rows.map((line, i) => {
+    const target = start + i === next;
+    const label = target ? '여기가 시작될 때 톡!' : next === 0 ? '다음 줄' : player.playing ? '지금 연주 중' : '방금 친 줄';
+    const via = line.via ? `${VIA[line.via]} ` : '';
+    const score = crop(line, `${100 * heights[i] / height}cqh`);
+    score.style.maxWidth = `${100 * line.w / width}cqw`;
+    return element('div', { className: 'sync-score' },
+      element('p', target ? { id: 'sync-target', className: 'target' } : {}, `${via}${line.no}번째 줄 · ${label}`),
+      element('div', { className: 'sync-crop' }, score));
+  }));
+}
+
 function setSyncRate(rate) {
   syncRate = rate;
   player.setLoop({ ...NO_LOOP, rate });
@@ -1290,46 +1311,56 @@ function renderSync() {
   const hand = manual && !done;
   const tapping = next >= 0 && (hand || first === null) && player.playing;
   const started = next > 0 || resumeFrom !== null;
+  const canFill = hand && next >= 2 && lines.slice(next).every(({ start }) => start === null);
+  const estimate = tempo ? null : measuredBpm(lines, beats);
+  const approx = estimate === null ? '' : `약 ${estimate} BPM`;
+  const bpm = $('#bpm');
+  if (done && !tempo && !bpmEdited && document.activeElement !== bpm) setNum(bpm, estimate ?? '');
   // 줄마다 손으로 맞춘 옛 곡은 BPM 없이도 그대로 쓴다.
-  const invalidBpm = $('#bpm').value !== '' || $('#bpm').validity.badInput;
+  const invalidBpm = bpmEdited && (bpm.value !== '' || bpm.validity.badInput);
   const missing = !tempo && (invalidBpm || (!manual && (Boolean(cur.song?.tempo) || !done)));
   const late = done && ready ? lateBy(lines, video.duration) : -1;
-  if (tapping && hand) describe(`${lines[next].no}번째 줄이 시작될 때 치세요`, '앞부분 반주는 듣다가, 줄이 시작될 때마다 한 번씩 치세요.');
+  const handHelp = canFill ? '이제 [나머지는 자동으로]를 눌러도 됩니다. 더 치면 더 정확해집니다.'
+    : '줄이 시작될 때마다 한 번씩 치세요. 두 줄만 쳐도 나머지는 자동으로 맞출 수 있습니다.';
+  if (tapping && hand) describe(`${lines[next].no}번째 줄이 시작될 때 치세요`, handHelp);
   else if (tapping) describe('첫 박에 한 번만 치세요', '앞부분 반주는 그냥 듣다가, 악보 첫 줄이 시작될 때 치면 됩니다.');
   else if (done) describe('들어 보고 첫 박을 맞추세요', '빨간 막대가 어긋나면 첫 박만 옮기세요. 다음 줄로 너무 빨리 넘어가면 그 줄의 마디 수가 모자란 것입니다.');
-  else if (hand) describe(started ? '이어서 맞춰 볼까요?' : '곡이 어디서 시작하는지 알려 주세요',
-    next > 0 ? `${lines.length}줄 중 ${lines.filter(({ start }) => start !== null).length}줄을 맞췄습니다.` : '앞부분 반주는 듣다가, 줄이 시작될 때마다 한 번씩 치세요.');
+  else if (hand) describe(started ? '이어서 맞춰 볼까요?' : '곡이 어디서 시작하는지 알려 주세요', handHelp);
   else describe('BPM을 적으세요', first === null ? '그다음 음악을 재생하고 첫 박에 한 번만 치면, 나머지 줄은 자동으로 맞춰집니다.' : '나머지 줄은 자동으로 맞춰집니다.');
-  const typing = document.activeElement === $('#bpm') && !($('#bpm').valueAsNumber > 300);
+  const typing = document.activeElement === bpm && !(bpm.valueAsNumber > 300);
   say(missing && !typing && invalidBpm ? 'BPM은 30에서 300 사이로 적어 주세요.'
     : late >= 0 ? '악보가 음악보다 깁니다. BPM, 한 마디 박 수, 마디 수, 도돌이표를 확인해 주세요.' : '', 'error');
 
   $('#sync-ready').hidden = tapping;
   $('#sync-tap').hidden = !tapping;
+  $('#sync-bpm').hidden = tapping || !hand || !approx;
+  $('#sync-bpm').textContent = approx;
   $('#sync-ready .set').hidden = hand;
   $('#beats').textContent = `${beats}박`;
   $('#beats-less').disabled = beats <= 1;
   $('#beats-more').disabled = beats >= 16;
   $('#first-row').hidden = $('#sync-first').hidden = !done;
   $('#sync-play').hidden = !hand && first !== null && !done;
-  $('#sync-play').textContent = done ? (player.playing ? '멈추기' : '들어 보기') : hand && started ? '이어서 재생' : '음악 재생';
-  $('#sync-play').classList.toggle('go', !done);
+  $('#sync-play').textContent = done ? (player.playing ? '멈추기' : '들어 보기') : started ? '이어서 재생' : '음악 재생';
+  $('#sync-play').classList.toggle('go', !done && !canFill);
   $('#sync-play').disabled = !ready || missing;
   $('#sync-redo').hidden = !done || !tempo;
   $('#sync-mode').hidden = tapping;
   $('#sync-mode').textContent = hand ? 'BPM으로 맞추기' : '줄마다 직접 치기';
   $('#sync-undo').hidden = !hand;
   $('#sync-undo').disabled = !taps.length;
-  $('#sync-fill').hidden = !hand || next < 3 || lines.slice(next).some(({ start }) => start !== null);
+  $('#sync-stop').hidden = !tapping;
+  $('#sync-fill').hidden = !canFill;
   $('#sync-fill').disabled = !ready;
   nextButton(done ? '연습하기' : '', ready && !missing && late < 0);
-  if (tapping) {
-    const line = lines[hand ? next : 0];
-    const via = hand && line.via ? `${VIA[line.via]} ` : '';
-    $('#sync-target').textContent = hand ? `${via}${line.no}번째 줄, 여기가 시작될 때 톡!` : '여기가 시작될 때 톡!';
-    $('#sync-next').replaceChildren(crop(line));
-    $('#pad small').textContent = hand ? '줄마다 한 번' : '첫 박에 한 번';
+  const preview = $('#sync-next');
+  preview.hidden = !tapping && !hand;
+  if (!preview.hidden) {
+    const container = tapping ? $('#sync-tap') : $('#sync-ready');
+    if (preview.parentElement !== container) container.prepend(preview);
+    renderSyncPreview(preview, hand ? next : 0);
   }
+  if (tapping) $('#pad small').textContent = hand ? approx || '줄마다 한 번' : '첫 박에 한 번';
   if (!done) return;
   if (document.activeElement !== $('#first')) setNum($('#first'), first.toFixed(2));
   $('#first-less').disabled = first <= 0;
@@ -1362,8 +1393,8 @@ function playSync() {
     if (cur.manual && !timed()) {
       const previous = cur.lines[nextLine() - 1]?.start ?? 0;
       player.seek(resumeFrom ?? Math.max(0, previous - 3));
-      resumeFrom = null;
-    } else player.seek(cur.first === null ? 0 : Math.max(0, cur.first - 2));
+    } else player.seek(cur.first === null ? resumeFrom ?? 0 : Math.max(0, cur.first - 2));
+    resumeFrom = null;
     void player.play();
   }
   renderSync();
@@ -1458,6 +1489,11 @@ async function finishSync() {
 }
 
 on('#sync-play', 'click', playSync);
+on('#sync-stop', 'click', () => {
+  resumeFrom = video.currentTime;
+  player.pause();
+  renderSync();
+});
 for (const [id, by] of [['#sync-slower', -1], ['#sync-faster', 1]]) on(id, 'click', () => setSyncRate(stepRate(syncRate, by)));
 const tapSync = () => cur.manual ? tapLine() : tapFirst();
 on('#pad', 'pointerdown', (event) => {
@@ -1478,18 +1514,23 @@ for (const input of document.querySelectorAll('.num')) {
 bindCount($('#tuned-count'), 'sync', () => shownTuned.line);
 on('#tuned-count', 'focus', () => player.pause());
 on('#tuned-count', 'blur', updateTuned);
-on('#bpm', 'input', changeTempo);
+on('#bpm', 'input', () => {
+  bpmEdited = true;
+  changeTempo();
+});
 on('#bpm', 'blur', () => {
   if (step !== 'sync') return;
   renderSync();
-  void saveDraft();
+  if (bpmEdited) void saveDraft();
 });
 on('#bpm', 'keydown', (event) => { if (event.key === 'Enter') $('#bpm').blur(); });
 for (const [id, by] of [['#beats-less', -1], ['#beats-more', 1]]) {
   on(id, 'click', () => {
     beats += by;
-    changeTempo();
-    void saveDraft();
+    if (cur.tempo || bpmEdited) {
+      changeTempo();
+      void saveDraft();
+    } else renderSync();
   });
 }
 on('#first', 'focus', () => player.pause());
@@ -1513,6 +1554,7 @@ function restartSync(change) {
   const song = cur;
   const old = { ...linesState(cur), changed: cur.changed };
   const oldTaps = taps;
+  const oldBeats = beats;
   change?.();
   resetStarts();
   if ((cur.tempo || cur.manual) && durationKnown()) playSync();
@@ -1523,6 +1565,7 @@ function restartSync(change) {
     player.pause();
     Object.assign(cur, old);
     enterSync(syncRate);
+    beats = oldBeats;
     taps = oldTaps;
     renderSync();
     void saveDraft();
@@ -1544,7 +1587,7 @@ on('#sync-mode', 'click', () => restartSync(() => {
   cur.manual = !cur.manual || timed();
   cur.tempo = null;
   $('#bpm').value = '';
-  beats = 4;
+  bpmEdited = false;
 }));
 on('#sync-undo', 'click', () => {
   const index = taps.pop();

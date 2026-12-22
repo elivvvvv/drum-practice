@@ -523,11 +523,38 @@ async function manualSync() {
   const draft = async () => (await stored(title)).song.draft.lines.map(({ start }) => start);
   const time = () => run(`document.querySelector('#video').currentTime`);
   const hit = async (start) => { await at(start); await tap('#pad'); };
+  const bpm = () => run(`document.querySelector('#bpm').valueAsNumber`);
+  const preview = (container) => run(`[...document.querySelectorAll('${container} .sync-score')]
+    .filter((row) => row.querySelector('.crop').checkVisibility()).map((row) => row.querySelector('p').textContent)`);
+  const padTop = () => run(`document.querySelector('#pad').getBoundingClientRect().top`);
+  const primary = () => run(`[...document.querySelectorAll('#step .go')].filter((button) => button.checkVisibility()).map((button) => button.id)`);
+  const tappingLayout = () => run(`(() => {
+    const body = document.querySelector('#sync-tap').parentElement;
+    const [first, second] = [...body.querySelectorAll('#sync-next .crop')].map((crop) => crop.getBoundingClientRect());
+    const pad = document.querySelector('#pad').getBoundingClientRect();
+    const foot = document.querySelector('#step .foot').getBoundingClientRect();
+    const fill = document.querySelector('#sync-fill');
+    return {
+      fits: body.scrollHeight <= body.clientHeight + 1 && body.scrollWidth <= body.clientWidth + 1 &&
+        first.height > 0 && second.height > 0 && first.bottom <= second.top && second.bottom <= pad.top &&
+        pad.height >= 150 && Math.abs(pad.width - pad.height) <= 1 && pad.bottom <= innerHeight && foot.bottom <= innerHeight &&
+        (pad.bottom <= foot.top || foot.right <= pad.left),
+      sameScale: Math.abs(first.width - second.width) <= 1,
+      fillAtEnd: !fill.checkVisibility() || Math.abs(fill.getBoundingClientRect().right - foot.right) <= 1,
+    };
+  })()`);
+  const firstRows = ['1번째 줄 · 여기가 시작될 때 톡!', '2번째 줄 · 다음 줄'];
+  const paused = ([now, next]) => [now.replace('지금 연주 중', '방금 친 줄'), next];
+  const secondRows = ['1번째 줄 · 지금 연주 중', '2번째 줄 · 여기가 시작될 때 톡!'];
+  const thirdRows = ['2번째 줄 · 지금 연주 중', '3번째 줄 · 여기가 시작될 때 톡!'];
+  const beforeHelp = '줄이 시작될 때마다 한 번씩 치세요. 두 줄만 쳐도 나머지는 자동으로 맞출 수 있습니다.';
+  const afterHelp = '이제 [나머지는 자동으로]를 눌러도 됩니다. 더 치면 더 정확해집니다.';
+  const layout = { fits: true, sameScale: true, fillAtEnd: true };
   await run(`(async () => {
     const repo = await (await import('./db.js')).openRepo();
     const page = { id: crypto.randomUUID(), mime: 'image/png', blob: await makePage() };
     const media = { id: crypto.randomUUID(), mime: 'audio/mpeg', blob: makeSound(60) };
-    const lines = [8, 4, 4, 4, 4].map((count, i) => ({ pageId: page.id, x: .05, y: .15 + i * .16, w: .9, h: .1, count, start: null }));
+    const lines = [8, 4, 4, 4, 4].map((count, i) => ({ pageId: page.id, x: .05, y: .15 + i * .16, w: .9, h: i % 2 ? .14 : .08, count, start: null }));
     const song = { id: crypto.randomUUID(), title: '${title}', pageIds: [page.id], mediaId: media.id,
       loop: { a: null, b: null, rate: 1, prepSec: 0 }, draft: { lines } };
     await repo.addAll([{ song, assets: [page, media], bars: [] }]);
@@ -537,17 +564,55 @@ async function manualSync() {
   await tap('#step-next');
   await ready();
   await typeBpm(120);
+  await tap('#beats-less');
+  await tap('#sync-play');
+  assert.deepEqual(await preview('#sync-tap'), firstRows);
+  assert.deepEqual(await tappingLayout(), layout);
+  await tap('#sync-stop');
+  await ready();
+  assert.equal(await text('#sync-play'), '이어서 재생');
   await tap('#sync-mode');
   assert.equal(await run(`document.querySelector('#bpm').value`), '');
   assert.equal(await run(`document.querySelector('#sync-mode').hidden`), true);
   assert.equal(await text('#pad small'), '줄마다 한 번');
+  assert.equal(await text('#step-help'), beforeHelp);
+  assert.deepEqual(await preview('#sync-tap'), firstRows);
+  assert.deepEqual(await tappingLayout(), layout);
   await check('줄마다 직접 치기');
+  const top = await padTop();
   await hit(3);
+  assert.deepEqual(await preview('#sync-tap'), secondRows);
+  assert.ok(Math.abs(await padTop() - top) <= 2);
+  assert.equal(await run(`document.querySelector('#sync-fill').hidden`), true);
   // 같은 순간에 두 번 들어온 입력은 다음 줄로 넘어가지 않는다.
   await tap('#pad');
   assert.match(await text('#step-title'), /2번째 줄/);
+  await at(7);
+  await tap('#sync-stop');
+  await ready();
+  assert.equal(await run(`document.querySelector('#video').paused`), true);
+  assert.deepEqual(await preview('#sync-ready'), paused(secondRows));
+  assert.equal(await text('#sync-play'), '이어서 재생');
+  await tap('#sync-play');
+  near([await time()], [7], 0.6);
   await hit(19);
+  const [one, two] = await draft();
+  const approx = `약 ${Math.round(1800 * 8 / (two - one)) / 10} BPM`;
+  assert.equal(await text('#pad small'), approx);
+  assert.equal(await text('#step-help'), afterHelp);
+  assert.equal(await text('#sync-fill'), '나머지는 자동으로');
+  assert.deepEqual(await primary(), ['sync-fill']);
+  assert.deepEqual(await preview('#sync-tap'), thirdRows);
+  assert.deepEqual(await tappingLayout(), layout);
+  assert.ok(Math.abs(await padTop() - top) <= 2);
+  await tap('#sync-stop');
+  await ready();
+  assert.deepEqual(await preview('#sync-ready'), paused(thirdRows));
+  assert.equal(await text('#sync-bpm'), approx);
+  assert.deepEqual(await primary(), ['sync-fill']);
+  await tap('#sync-play');
   await hit(28);
+  assert.ok(Math.abs(await padTop() - top) <= 2);
   const before = await draft();
   near(before.slice(0, 3), [3, 19, 28], 0.2);
   assert.deepEqual(before.slice(3), [null, null]);
@@ -567,7 +632,7 @@ async function manualSync() {
   near([await time()], [before[2] - 3], 0.6);
   assert.deepEqual(await draft(), [...before.slice(0, 2), null, null, null]);
   await check('직접 치기 취소');
-  await hit(27);
+  await hit(27.4);
   const [first, second, third] = await draft();
   await check('직접 치기 자동 채우기 전');
   await tap('#sync-fill');
@@ -575,6 +640,21 @@ async function manualSync() {
   assert.equal(await text('#sync-mode'), '줄마다 직접 치기');
   const step = (third - first) / 12;
   near(await draft(), [first, second, third, third + 4 * step, third + 8 * step]);
+  const filled = await stored(title);
+  assert.equal(await bpm(), Math.round(2400 / step) / 10);
+  await tap('#bpm');
+  await run(`document.querySelector('#bpm').blur()`);
+  assert.equal(await bpm(), Math.round(2400 / step) / 10);
+  assert.deepEqual(await stored(title), filled);
+  await tap('#beats-less');
+  assert.equal(await text('#beats'), '3박');
+  assert.equal(await bpm(), Math.round(1800 / step) / 10);
+  await tap('#beats-less');
+  await tap('#beats-less');
+  assert.equal(await bpm(), Math.round(600 / step) / 10);
+  assert.ok(await bpm() < 30);
+  assert.equal(await text('#step-state'), '');
+  assert.deepEqual(await stored(title), filled, '보이는 BPM과 박 수만 바뀌어도 저장된 시각은 그대로다');
   await tap('#step-next');
   await until(`!document.querySelector('#practice').hidden`);
   const saved = await stored(title);
@@ -1217,7 +1297,7 @@ async function repeatSigns() {
   await tap('#sync-mode');
   await at(2);
   await tap('#pad');
-  assert.match(await text('#sync-target'), /도돌이표로 돌아가서 1번째 줄/);
+  assert.equal(await text('#sync-target'), '도돌이표로 돌아가서 1번째 줄 · 여기가 시작될 때 톡!');
   await check('도돌이표 줄 직접 치기');
   await run(`document.querySelector('#video').pause()`);
   await ready();

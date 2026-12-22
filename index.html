@@ -109,10 +109,11 @@
               </div>
             </div>
           </div>
+          <p id="sync-bpm" hidden></p>
           <button type="button" class="go" id="sync-play" disabled>음악 재생</button>
         </div>
         <div class="sync" id="sync-tap">
-          <div class="next"><p class="target" id="sync-target">여기가 시작될 때 톡!</p><div id="sync-next"></div></div>
+          <div class="sync-preview" id="sync-next"></div>
           <button type="button" class="pad" id="pad"><span>톡!</span><small>첫 박에 한 번</small></button>
         </div>
       </section>
@@ -141,7 +142,8 @@
         </div>
         <button type="button" data-step="sync" id="sync-mode">줄마다 직접 치기</button>
         <button type="button" data-step="sync" id="sync-undo">방금 친 것 취소</button>
-        <button type="button" data-step="sync" id="sync-fill">남은 줄 자동으로 채우기</button>
+        <button type="button" data-step="sync" id="sync-stop">멈추기</button>
+        <button type="button" data-step="sync" class="go" id="sync-fill">나머지는 자동으로</button>
         <button type="button" data-step="sync" id="sync-redo">첫 박 다시 치기</button>
         <button type="button" class="go" id="step-next"></button>
       </footer>

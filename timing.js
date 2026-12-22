@@ -114,6 +114,14 @@ function barLength(lines) {
   return count ? (lines.at(-1).start - lines[0].start) / count : Infinity;
 }
 
+export function measuredBpm(lines, beats) {
+  const next = lines.findIndex(({ start }) => start === null);
+  const known = next < 0 ? lines : lines.slice(0, next);
+  if (known.length < 2) return null;
+  const bpm = Math.round(600 * beats / barLength(known)) / 10;
+  return Number.isFinite(bpm) && bpm > 0 ? bpm : null;
+}
+
 // 앞에서 친 줄의 한 마디 평균 길이로 남은 줄을 채운다. 곡이 짧으면 끝에 맞춰 줄인다.
 export function fillStarts(lines, duration) {
   const known = lines.findIndex(({ start }) => start === null);
