@@ -16,6 +16,7 @@
     <main class="screen home" id="home">
       <header class="top">
         <h1 tabindex="-1">내 곡</h1>
+        <button type="button" id="open-click" aria-haspopup="dialog">메트로놈</button>
         <button type="button" class="go" id="new-song" disabled>새 곡 만들기</button>
       </header>
       <p id="library-state" role="status">곡 목록을 불러오는 중입니다.</p>
@@ -210,7 +211,12 @@
             <small aria-hidden="true" hidden></small>
           </div>
           <button type="button" class="go" id="play-toggle" disabled>재생</button>
+          <div class="ctl-end">
+          <button type="button" id="click-toggle" aria-haspopup="dialog" aria-label="메트로놈">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8l4 18H4zM6 15h12M12 15l7-10"/></svg><span>메트로놈</span>
+          </button>
           <button type="button" id="loop-toggle">마디 반복</button>
+          </div>
         </div>
       </div>
     </main>
@@ -226,6 +232,60 @@
       <button type="button" id="fix-sync">첫 박·BPM 고치기</button>
       <button type="button" class="plain" id="close-fix">닫기</button>
     </div>
+  </dialog>
+  <dialog class="ask" id="click-dialog" aria-labelledby="click-heading">
+    <h2 id="click-heading">메트로놈</h2>
+    <div class="body" id="click-body">
+    <div id="click-practice">
+      <h3 id="click-mode-label">듣기</h3>
+      <div class="seg" id="click-mode" role="group" aria-labelledby="click-mode-label">
+        <button type="button" data-mode="music">음악</button>
+        <button type="button" data-mode="click">메트로놈</button>
+        <button type="button" data-mode="mixed" aria-describedby="click-why">함께</button>
+      </div>
+      <p id="click-why" role="status"></p>
+    </div>
+    <div id="click-home">
+      <div class="count" id="click-tempo" role="group" aria-label="BPM">
+        <button type="button" id="click-slower" aria-label="느리게">−</button>
+        <label class="num-unit"><input class="num" id="click-bpm" type="number" inputmode="numeric" min="20" max="400" step="1" autocomplete="off" aria-label="BPM"><span aria-hidden="true">BPM</span></label>
+        <button type="button" id="click-faster" aria-label="빠르게">+</button>
+      </div>
+      <div id="click-dots" aria-hidden="true"></div>
+      <div class="click-row">
+        <span id="click-beats-label">한 마디</span>
+        <div class="count" role="group" aria-labelledby="click-beats-label">
+          <button type="button" id="click-beats-less" aria-label="박 줄이기">−</button>
+          <output id="click-beats"></output>
+          <button type="button" id="click-beats-more" aria-label="박 늘리기">+</button>
+        </div>
+      </div>
+    </div>
+    <div id="click-notes">
+      <h3 id="click-split-label">음표</h3>
+      <div class="seg" id="click-split" role="group" aria-labelledby="click-split-label">
+        <button type="button" data-split="1"><svg viewBox="0 0 40 24" aria-hidden="true"><ellipse cx="19" cy="19" rx="3.6" ry="2.8"/><path d="M22 19V3"/></svg>4분</button>
+        <button type="button" data-split="2"><svg viewBox="0 0 40 24" aria-hidden="true"><ellipse cx="12" cy="19" rx="3.6" ry="2.8"/><ellipse cx="24" cy="19" rx="3.6" ry="2.8"/><path d="M15 19V4M27 19V4M15 5H27"/></svg>8분</button>
+        <button type="button" data-split="3"><svg viewBox="0 0 40 24" aria-hidden="true"><ellipse cx="7" cy="19" rx="3.6" ry="2.8"/><ellipse cx="18" cy="19" rx="3.6" ry="2.8"/><ellipse cx="29" cy="19" rx="3.6" ry="2.8"/><path d="M10 19V8M21 19V8M32 19V8M10 9H32"/><text x="21" y="6">3</text></svg>셋잇단</button>
+        <button type="button" data-split="4"><svg viewBox="0 0 40 24" aria-hidden="true"><ellipse cx="4" cy="19" rx="3.6" ry="2.8"/><ellipse cx="14" cy="19" rx="3.6" ry="2.8"/><ellipse cx="24" cy="19" rx="3.6" ry="2.8"/><ellipse cx="34" cy="19" rx="3.6" ry="2.8"/><path d="M7 19V4M17 19V4M27 19V4M37 19V4M7 5H37M7 9H37"/></svg>16분</button>
+      </div>
+    </div>
+    <div id="click-run">
+      <button type="button" class="go" id="click-start">시작</button>
+    </div>
+    <div id="click-options">
+      <h3>소리 크기</h3>
+      <div id="click-levels">
+        <label>첫 박<input type="range" data-level="first" min="0" max="100" step="5"><output></output></label>
+        <label>박<input type="range" data-level="beat" min="0" max="100" step="5"><output></output></label>
+        <label>쪼갠 박<input type="range" data-level="sub" min="0" max="100" step="5"><output></output></label>
+      </div>
+      <h3 id="click-sounds-label">소리 종류</h3>
+      <div id="click-sounds" role="group" aria-labelledby="click-sounds-label"></div>
+    </div>
+    </div>
+    <p id="click-state" role="status"></p>
+    <button type="button" class="plain" id="close-click">닫기</button>
   </dialog>
   <dialog class="ask" id="mark-dialog" aria-labelledby="mark-heading">
     <h2 id="mark-heading"></h2>

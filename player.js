@@ -1,7 +1,43 @@
+import { audio, heardAt } from './sound.js';
+import { endSec } from './timing.js';
+
 const defaultLoop = { a: null, b: null, rate: 1, prepSec: 0 };
 const formatHelp = '미디어를 재생할 수 없습니다. MP3 또는 MP4(H.264 영상, AAC 음성)를 사용해 주세요.';
+const clickHelp = '메트로놈 소리를 읽지 못했습니다. 다른 소리를 고르거나 다시 눌러 주세요.';
+const mixHelp = '이 음악은 메트로놈과 함께 들을 수 없습니다.';
 
-export function createPlayer(video, { onTime, onCount, onError, onStop }) {
+// 메트로놈의 박 번호와 곡 시각을 마디로 잇는다. 마디 사이 빈 시간은 없는 것으로 본다.
+export function beatMap(bars, beats, duration) {
+  const spans = bars.map(({ start }, i) => ({ start, length: endSec(bars, i, duration) - start }));
+  return {
+    total: bars.length * beats,
+    end: spans.at(-1).start + spans.at(-1).length,
+    time(beat) {
+      const i = Math.min(bars.length - 1, Math.max(0, Math.floor(beat / beats)));
+      return spans[i].start + spans[i].length * Math.min(1, Math.max(0, beat / beats - i));
+    },
+    beat(time) {
+      const i = Math.max(0, spans.findLastIndex(({ start }) => start <= time + 1e-6));
+      const beat = (i + Math.min(1, Math.max(0, (time - spans[i].start) / spans[i].length))) * beats;
+      // Safari가 멈춘 자리를 조금 다르게 알려 줘도 그 박을 빠뜨리지 않는다.
+      return Math.abs(beat - Math.round(beat)) < 0.03 ? Math.round(beat) : beat;
+    },
+  };
+}
+
+// 음악과 함께 칠 박의 곡 시각. 마디 시작마다 다시 맞춘다.
+export function clickTimes(bars, beats, duration, split = 1) {
+  const count = beats * split;
+  return bars.flatMap(({ start }, i) => {
+    const end = bars[i + 1]?.start ?? endSec(bars, i, duration);
+    return Array.from({ length: count }, (_, n) => ({
+      time: start + (end - start) * n / count, strong: n === 0, sub: n % split !== 0,
+    }));
+  });
+}
+
+// 소리는 셋 중 하나가 낸다: video(engine null), 틈 없는 반복기('song'), 메트로놈('click').
+export function createPlayer(video, { onTime, onCount, onError, onStop, createLooper, createMetronome }) {
   let loop = defaultLoop;
   let phase = 'paused';
   let started = false;
@@ -10,6 +46,16 @@ export function createPlayer(video, { onTime, onCount, onError, onStop }) {
   let session;
   let mediaUrl;
   let spare;
+  let engine = null;
+  let music = null; // 반복기가 풀 음악. 영상 곡은 null
+  let loaded; // 음악 풀기의 약속
+  let heard; // 반복기가 지금 내는 구간
+  let turn = 0; // 마지막 준비 요청만 쓴다.
+  let plan = null; // 메트로놈으로 연습할 때 { bars, beats, bpm, split, mixed }
+  let map;
+  let primed = false;
+  const looper = createLooper?.({ onWrap: wrapped, onStop: stoppedOutside, onEnd: () => { if (engine === 'song') finish(video.duration); } });
+  const metronome = createMetronome?.({ onWrap: () => { if (engine === 'click') wrapped(); }, onStop: stoppedOutside });
 
   if ('preservesPitch' in video) video.preservesPitch = true;
   else if ('webkitPreservesPitch' in video) video.webkitPreservesPitch = true;
@@ -24,15 +70,118 @@ export function createPlayer(video, { onTime, onCount, onError, onStop }) {
     onCount(count);
   }
 
+  const now = () => engine === 'song' ? looper.time : engine === 'click' ? map.time(metronome.beat) : video.currentTime;
+
   function reportTime() {
-    onTime(video.currentTime);
+    onTime(now());
   }
 
   function pause() {
+    const at = engine && now();
     phase = 'paused';
     session?.abort();
     cancelAnimationFrame(frame);
+    if (engine) {
+      engine = null;
+      looper?.stop();
+      metronome?.stop();
+    }
     video.pause();
+    if (at !== null) video.currentTime = at; // 멈춘 자리는 늘 video가 기억한다.
+  }
+
+  // 반복기로 낼 구간. 함께 들을 때는 반복이 아니어도 곡 전체를 낸다.
+  function wanted() {
+    if (!looper || !music || (plan && !plan.mixed)) return null;
+    if (hasRange()) return { a: loop.a, b: loop.b, rate: loop.rate };
+    return plan && Number.isFinite(video.duration) ? { a: 0, b: video.duration, rate: loop.rate, loop: false } : null;
+  }
+
+  const songReady = () => {
+    const want = wanted();
+    return Boolean(want) && looper.ready(want);
+  };
+  const loadMusic = () => (loaded ??= looper && music ? looper.load(music) : Promise.resolve(false));
+
+  // 끝날 때까지는 지금 소리를 그대로 두고, 준비되면 같은 자리에서 갈아탄다.
+  async function prepare() {
+    const mine = ++turn;
+    const want = wanted();
+    if (!want) return;
+    const ok = await loadMusic() && mine === turn && await looper.prepare(want);
+    if (mine !== turn) return;
+    if (plan && !ok && phase !== 'paused') fail(mixHelp);
+    else if (plan && phase === 'waiting') launch('song', video.currentTime);
+    else if (engine === 'song' && ['a', 'b', 'rate'].some((key) => heard[key] !== want[key])) {
+      if (ok) sound(looper.time);
+      else {
+        pause();
+        void play();
+      }
+    }
+  }
+
+  const tempo = () => Math.min(400, Math.max(20, plan.bpm * loop.rate));
+
+  function sound(sec) {
+    const { signal } = session;
+    let clicks;
+    if (engine === 'song') {
+      heard = wanted();
+      looper.start(sec);
+      if (plan) clicks = metronome.follow({ clicks: clickTimes(plan.bars, plan.beats, video.duration, plan.split), anchor: looper.anchor });
+    } else {
+      map = beatMap(plan.bars, plan.beats, video.duration);
+      if (hasRange()) metronome.setLoop(map.beat(loop.a), map.beat(loop.b));
+      else metronome.setLoop(null);
+      clicks = metronome.start({ bpm: tempo(), beats: plan.beats, split: plan.split, from: map.beat(sec) });
+    }
+    clicks?.catch(() => { if (!signal.aborted) fail(clickHelp); });
+  }
+
+  function launch(kind, sec) {
+    cancelAnimationFrame(frame);
+    phase = 'playing';
+    engine = kind;
+    video.pause();
+    sound(sec);
+    frame = requestAnimationFrame(tick);
+  }
+
+  function counted() {
+    onCount(++count);
+    // 마지막 바퀴에는 다음 구간을 미리 준비한다.
+    if (engine === 'song' && loop.next && heard.rate === loop.rate && count === loop.rounds - 1) void looper.prepare({ ...loop.next, rate: loop.rate });
+  }
+
+  function wrapped() {
+    if (engine) counted();
+  }
+
+  function finish(sec) {
+    pause();
+    video.currentTime = Math.min(sec, video.duration);
+    reportTime();
+    onStop?.();
+  }
+
+  function stoppedOutside() {
+    if (!engine) return;
+    pause();
+    onStop?.();
+  }
+
+  // 이미 예약된 다음 소리가 나기 직전에 끝낸다.
+  function engineTick() {
+    frame = requestAnimationFrame(tick);
+    reportTime();
+    const last = hasRange() ? count === loop.rounds - 1 : engine === 'click';
+    if (!last) return;
+    const left = engine === 'song' ? (heard.b - looper.time) / heard.rate
+      : ((hasRange() ? map.beat(loop.b) : map.total) - metronome.beat) * 60 / tempo();
+    if (left > audio().currentTime - heardAt() + (hasRange() ? 0.02 : 0.05)) return;
+    if (hasRange()) counted();
+    else finish(map.end);
   }
 
   function fail(message) {
@@ -114,6 +263,11 @@ export function createPlayer(video, { onTime, onCount, onError, onStop }) {
   }
 
   function repeat() {
+    if (songReady()) {
+      launch('song', loop.a);
+      counted();
+      return;
+    }
     phase = 'waiting';
     cancelAnimationFrame(frame);
     video.pause();
@@ -124,6 +278,7 @@ export function createPlayer(video, { onTime, onCount, onError, onStop }) {
 
   function tick() {
     if (phase !== 'playing') return;
+    if (engine) return engineTick();
     if (hasRange() && !video.seeking && video.currentTime >= loop.b) repeat();
     else {
       frame = requestAnimationFrame(tick);
@@ -132,7 +287,7 @@ export function createPlayer(video, { onTime, onCount, onError, onStop }) {
   }
 
   function ended() {
-    if (phase !== 'playing' || !video.ended) return;
+    if (engine || phase !== 'playing' || !video.ended) return;
     if (hasRange()) repeat();
     else {
       pause();
@@ -143,7 +298,7 @@ export function createPlayer(video, { onTime, onCount, onError, onStop }) {
 
   // 이어폰을 빼거나 전화가 와서 기기가 멈춘 경우에도 상태를 맞춘다.
   function pausedOutside() {
-    if (phase !== 'playing' || !video.paused || video.ended) return;
+    if (engine || phase !== 'playing' || !video.paused || video.ended) return;
     pause();
     onStop?.();
   }
@@ -162,6 +317,24 @@ export function createPlayer(video, { onTime, onCount, onError, onStop }) {
     const fromA = hasRange() && (!started || video.currentTime < loop.a || video.currentTime >= loop.b);
     const prepSec = started ? 0 : loop.prepSec;
     started = true;
+    const mixed = Boolean(plan?.mixed);
+    if ((plan && !mixed) || wanted()) {
+      audio(); // 누르는 동작 안에서 소리 장치를 켠다.
+      const ready = songReady();
+      if (plan || ready) {
+        // 나중에 video로 돌아가도 Safari가 막지 않게 한 번 눌러 둔다.
+        if (!primed) video.play().catch(() => {});
+        primed = true;
+        video.pause();
+        const end = mixed ? video.duration : plan && beatMap(plan.bars, plan.beats, video.duration).end;
+        const from = fromA ? loop.a : !hasRange() && video.currentTime > end - 0.05 ? 0 : video.currentTime;
+        if (!mixed || ready) return launch(ready ? 'song' : 'click', from);
+        phase = 'waiting';
+        if (video.currentTime !== from) video.currentTime = from;
+        return void prepare();
+      }
+      void prepare();
+    }
     if (fromA && (prepSec || video.currentTime !== loop.a || video.seeking)) {
       // Safari needs play() in the tap handler, even when playback starts later.
       const playback = video.play();
@@ -174,14 +347,21 @@ export function createPlayer(video, { onTime, onCount, onError, onStop }) {
   }
 
   video.addEventListener('timeupdate', reportTime);
+  video.addEventListener('loadedmetadata', prepare);
   video.addEventListener('ended', ended);
   video.addEventListener('pause', pausedOutside);
   video.addEventListener('error', mediaError);
   document.addEventListener('visibilitychange', visibilityChanged);
 
   return {
-    load(media, original = null) {
+    // seamless는 반복기가 풀 음악이다.
+    load(media, original = null, seamless = null) {
       pause();
+      looper?.unload();
+      turn++;
+      loaded = undefined;
+      music = seamless;
+      plan = null;
       spare = original;
       loop = defaultLoop;
       setSource(media);
@@ -192,28 +372,58 @@ export function createPlayer(video, { onTime, onCount, onError, onStop }) {
       const changed = next.a !== loop.a || next.b !== loop.b;
       loop = { ...next };
       video.playbackRate = loop.rate;
-      if (!changed) return;
+      if (!changed) {
+        if (engine === 'click') metronome.change({ bpm: tempo(), beats: plan.beats });
+        return void prepare();
+      }
       const restart = phase === 'waiting' || (phase === 'playing' && hasRange());
       started = false;
       resetCount();
-      if (restart) {
+      if (restart || (engine === 'song' && !plan)) {
         pause();
         void play();
-      }
+      } else if (engine === 'click') metronome.setLoop(null);
+      void prepare();
     },
+    // null이면 음악만 듣는다.
+    setMetronome(next) {
+      pause();
+      plan = next;
+      if (!plan) looper?.setVolume?.(1);
+      void prepare();
+    },
+    setSound: (id) => metronome.setSound(id),
+    // 함께 들을 때는 둘을 똑같이 반으로 줄여, 더해도 1을 넘어 깨지지 않게 한다.
+    setLevels(levels) {
+      const room = plan?.mixed && looper?.setVolume ? 0.5 : 1;
+      looper?.setVolume?.(room);
+      metronome.setLevels(Object.fromEntries(Object.entries(levels).map(([key, level]) => [key, level * room])));
+    },
+    // 메트로놈과 함께 들을 수 있는 음악인지
+    loadMusic,
     play,
     pause,
+    get time() { return now(); },
     get playing() { return phase !== 'paused'; },
     seek(sec) {
       if (!Number.isFinite(sec) || !Number.isFinite(video.duration) || video.error) return;
       const time = Math.max(0, Math.min(sec, video.duration));
-      if (phase === 'waiting' || (hasRange() && (time < loop.a || time >= loop.b))) pause();
-      if (video.currentTime !== time) video.currentTime = time;
+      if ((phase === 'waiting' && !plan) || (hasRange() && (time < loop.a || time >= loop.b))) pause();
+      if (engine === 'song' && !songReady()) {
+        // 다른 구간을 준비하던 중이면 지금 구간부터 다시 준비한다.
+        pause();
+        video.currentTime = time;
+        void play();
+      } else if (engine) sound(time);
+      else if (video.currentTime !== time) video.currentTime = time;
       reportTime();
     },
     destroy() {
       pause();
+      turn++;
+      looper?.unload();
       video.removeEventListener('timeupdate', reportTime);
+      video.removeEventListener('loadedmetadata', prepare);
       video.removeEventListener('ended', ended);
       video.removeEventListener('pause', pausedOutside);
       video.removeEventListener('error', mediaError);

@@ -1,0 +1,258 @@
+// 메트로놈. 타이머는 예약만 하고 소리는 오디오 시계가 정확한 시각에 낸다.
+import { audio, heardAt } from './sound.js';
+
+// weak: 여린 소리 파일(<id>_weak.wav)이 따로 있다. 없으면 같은 소리를 낮게 낸다.
+export const CLICKS = [
+  { id: 'metronome', name: '기본', weak: true },
+  { id: 'woodblock', name: '우드블록', weak: true },
+  { id: 'claves', name: '클라베스', weak: true },
+  { id: 'rimclick', name: '림 클릭', weak: true },
+  { id: 'stick', name: '드럼 스틱' },
+  { id: 'hihat', name: '닫힌 하이햇', weak: true },
+  { id: 'cowbell', name: '카우벨', weak: true },
+  { id: 'digital', name: '디지털 클릭' },
+  { id: 'cabasa', name: '카바사' },
+  { id: 'clap', name: '손뼉', weak: true },
+];
+
+const AHEAD = 1.5; // 이만큼 미리 예약한다. 화면이 잠깐 막혀도 박이 빠지지 않는다.
+const KEEP = 0.02; // 이 안에 날 소리는 이미 난 것으로 보고 바꾸지 않는다.
+const LATE = 0.005; // 이보다 늦은 박은 몰아서 내지 않고 건너뛴다.
+export const LEVELS = { first: 1, beat: 0.5, sub: 0.25 }; // 첫 박, 나머지 박, 쪼갠 박의 기본 크기
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+
+async function read(name) {
+  const response = await fetch(`sounds/${name}.wav`);
+  if (!response.ok) throw new Error(`메트로놈 소리를 읽지 못했습니다: ${name}`);
+  // 화면을 누르기 전에도 풀 수 있게 소리를 내지 않는 context를 쓴다.
+  return new OfflineAudioContext(1, 1, 48000).decodeAudioData(await response.arrayBuffer());
+}
+
+const decoded = new Map(); // id → Promise<[강박, 약박?]>
+function load(id) {
+  if (!decoded.has(id)) {
+    const { weak } = CLICKS.find((click) => click.id === id) ?? {};
+    const loading = Promise.all(weak ? [read(id), read(`${id}_weak`)] : [read(id)]);
+    decoded.set(id, loading);
+    loading.catch(() => decoded.delete(id)); // 다음에 다시 시도한다.
+  }
+  return decoded.get(id);
+}
+
+export function createMetronome({ onBeat, onWrap, onStop } = {}) {
+  let sound = CLICKS[0].id;
+  let loadedId;
+  let buffers;
+  let context;
+  let levels = LEVELS;
+  let timer;
+  let running = false;
+  let turn = 0; // 읽는 동안 멈추거나 다시 시작하면 앞의 것을 버린다.
+  let gap = 0.5;
+  let beats = 4;
+  let split = 1; // 한 박을 몇으로 쪼갤지
+  let loop = null;
+  let rest = 0; // 멈춰 있을 때의 자리
+  let next = 0; // 다음에 예약할 소리. 박 = next / split
+  let pieces = []; // 간격이 바뀌거나 처음으로 돌아갈 때마다 하나. n박의 시각 = base + (n + shift) × gap
+  let song = null; // 음악을 따라갈 때 { clicks, anchor }. 이때 next = 바퀴 × 개수 + 순서
+  let queue = []; // 예약했지만 아직 들리지 않은 박
+
+  function timeOf(n, piece = pieces.at(-1)) {
+    if (!song) return piece.base + (n / piece.split + piece.shift) * piece.gap;
+    const { clicks, anchor: { at, a, b, rate, loop: repeats } } = song;
+    if (!clicks.length || (!repeats && n >= clicks.length)) return Infinity;
+    const lap = Math.floor(n / clicks.length);
+    return at + (lap * (b - a) + clicks[n % clicks.length].time - a) / rate;
+  }
+
+  function position() {
+    const now = heardAt();
+    const piece = pieces.findLast(({ at }) => at <= now) ?? pieces[0];
+    return Math.max(piece.first, (now - piece.base) / piece.gap - piece.shift);
+  }
+
+  // 첫 박보다 작은 소리만 여린 소리로 낸다. 크기가 같으면 똑같이 들린다.
+  // 셋 다 1로 400 BPM 16분을 쳐도 합은 실측 0.98 이하(하이햇)라 깨지지 않는다.
+  function play(time, level) {
+    const [hard, soft] = buffers;
+    const gentle = level < levels.first;
+    const source = new AudioBufferSourceNode(context, {
+      buffer: gentle && soft ? soft : hard, playbackRate: gentle && !soft ? 0.85 : 1,
+    });
+    const gain = gentle && soft ? level * 2 : level; // 여린 파일은 이미 절반(-6dB) 크기다.
+    source.connect(new GainNode(context, { gain })).connect(context.destination);
+    source.start(Math.max(0, time));
+    return source;
+  }
+
+  function schedule() {
+    for (;;) {
+      const time = timeOf(next);
+      if (!(time <= context.currentTime + AHEAD)) return; // 잘못된 숫자(NaN)여도 멎지 않게
+      const piece = pieces.at(-1);
+      let n = song ? next % song.clicks.length : next / piece.split;
+      const sub = song ? Boolean(song.clicks[n].sub) : next % piece.split !== 0;
+      let wrap = false;
+      if (!song && !sub) { // 되돌아가기와 새 간격·쪼개기는 박에서만
+        wrap = Boolean(loop && n >= loop.to);
+        const to = wrap ? loop.from : n;
+        if (piece.gap !== gap) pieces.push({ at: time, base: time, first: to, shift: -to, gap, split });
+        else if (wrap || piece.split !== split) pieces.push({ ...piece, at: time, first: to, shift: piece.shift + n - to, split });
+        n = to;
+        next = n * split;
+      }
+      const strong = song ? song.clicks[n].strong : n % beats === 0;
+      const level = sub ? levels.sub : strong ? levels.first : levels.beat;
+      let source;
+      if (level && time >= context.currentTime - LATE) source = play(time, level);
+      queue.push({ n, time, wrap, sub, source });
+      next++;
+    }
+  }
+
+  // 아직 나지 않은 예약을 지우고 다음 박부터 새 값으로 다시 예약한다.
+  function replan() {
+    if (!timer) return;
+    const cut = context.currentTime + KEEP;
+    for (const { time, source } of queue) if (time > cut) source?.stop();
+    queue = queue.filter(({ time }) => time <= cut);
+    if (song) {
+      skipTo(cut);
+    } else {
+      pieces = pieces.filter(({ at }, i) => !i || at <= cut);
+      next = firstIn(pieces.at(-1));
+      while (timeOf(next) <= cut) next++;
+    }
+    schedule();
+  }
+
+  const firstIn = ({ first, split: parts }) => Math.ceil(first * parts - 1e-6) || 0; // -0은 0으로
+
+  function skipTo(cut) {
+    const { clicks, anchor: { at, a, b, rate, loop: repeats } } = song;
+    next = repeats ? Math.max(0, Math.floor((cut - at) * rate / (b - a))) * clicks.length : 0;
+    while (timeOf(next) <= cut) next++;
+  }
+
+  function tick() {
+    const now = heardAt();
+    const mine = turn;
+    while (queue[0]?.time <= now) {
+      const { n, wrap, sub } = queue.shift();
+      if (wrap) onWrap?.();
+      if (mine === turn && !sub) onBeat?.(n);
+      if (mine !== turn) return; // 콜백에서 멈추거나 다시 시작했다.
+    }
+    while (pieces[1]?.at <= now) pieces.shift();
+    schedule();
+  }
+
+  function stop() {
+    turn++;
+    if (pieces.length) rest = position();
+    running = false;
+    clearInterval(timer);
+    timer = undefined;
+    context?.removeEventListener('statechange', interrupted);
+    // 이미 나고 있는 소리는 짧으니 그대로 끝나게 둔다.
+    for (const { time, source } of queue) if (time > context.currentTime) source?.stop();
+    pieces = [];
+    queue = [];
+    song = null;
+  }
+
+  function interrupted() {
+    if (context.state === 'running') return;
+    stop();
+    onStop?.();
+  }
+
+  // 시작하면 true, 읽는 사이 멈췄으면 false, 소리를 못 읽으면 reject.
+  async function begin(place) {
+    stop();
+    const mine = turn;
+    running = true;
+    context = audio(); // 누르는 동작 안이어야 하므로 await보다 먼저
+    // 다 준비됐으면 기다리지 않는다. 음악의 첫 박을 놓치지 않으려는 것이다.
+    if (loadedId !== sound || context.state !== 'running') {
+      try {
+        const id = sound;
+        const [loaded] = await Promise.all([load(id), context.resume()]);
+        if (mine !== turn) return false;
+        if (id === sound) [buffers, loadedId] = [loaded, id];
+        else buffers ??= loaded; // 새로 고른 소리는 setSound가 이어서 바꾼다.
+      } catch (error) {
+        if (mine !== turn) return false;
+        running = false;
+        throw error;
+      }
+    }
+    context.addEventListener('statechange', interrupted);
+    interrupted(); // 읽는 동안 끊겼을 수 있다.
+    if (!running) return false;
+    place();
+    schedule();
+    timer = setInterval(tick, 15);
+    return true;
+  }
+
+  function setTempo({ bpm = 60 / gap, beats: count = beats, split: parts = split }) {
+    gap = 60 / clamp(bpm, 20, 400);
+    beats = clamp(Math.round(count), 1, 12);
+    split = clamp(Math.round(parts), 1, 4);
+  }
+
+  return {
+    // 읽지 못하면 reject. 재생 중이면 다음 박부터 새 소리.
+    async setSound(id) {
+      sound = id;
+      const loaded = await load(id);
+      if (sound !== id) return;
+      [buffers, loadedId] = [loaded, id];
+      replan();
+    },
+    // 각각 0~1, 0이면 내지 않는다. 재생 중이면 다음 소리부터. 멈춰도 남는다.
+    setLevels(values) {
+      levels = { ...levels, ...values };
+      for (const key in levels) levels[key] = clamp(levels[key], 0, 1);
+      replan();
+    },
+    // split: 1=4분음표, 2=8분, 3=셋잇단, 4=16분. from과 beat, onBeat의 단위는 언제나 박이다.
+    start({ bpm, beats: count, split: parts = 1, from = 0 }) {
+      setTempo({ bpm, beats: count, split: parts });
+      const started = begin(() => {
+        const at = context.currentTime + 0.06;
+        pieces = [{ at, base: at, first: from, shift: -from, gap, split }];
+        next = firstIn(pieces[0]);
+      });
+      if (!pieces.length) rest = from;
+      return started;
+    },
+    // 음악(loop.js의 anchor)과 같은 시계로 곡 시각마다 소리를 낸다. clicks: { time, strong, sub }, sub는 쪼갠 박.
+    // onBeat는 구간 안 clicks의 몇 번째인지 주고(sub도 센다), sub에는 부르지 않는다.
+    follow({ clicks, anchor }) {
+      return begin(() => {
+        const { a, b } = anchor;
+        // 소수 오차로 구간 첫 박이 빠지거나 끝 박(다음 바퀴의 첫 박)이 끼지 않게 1ms 당겨 자른다.
+        const inside = clicks.filter(({ time }) => time >= a - 0.001 && time < b - 0.001).sort((x, y) => x.time - y.time);
+        song = { clicks: inside, anchor };
+        skipTo(context.currentTime - LATE);
+      });
+    },
+    // 다음 박부터 새 값
+    change(tempo) {
+      setTempo(tempo);
+      replan();
+    },
+    // [from, to) 박을 반복한다. 이미 to를 지났으면 다음 박에 from으로 간다. 멈춰도 남는다.
+    setLoop(from, to) {
+      loop = to == null ? null : { from: Math.round(from), to: Math.round(to) };
+      if (loop && loop.to <= loop.from) loop = null;
+      replan();
+    },
+    stop,
+    get running() { return running; },
+    get beat() { return pieces.length ? position() : rest; },
+  };
+}

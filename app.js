@@ -1,6 +1,8 @@
 import { pack, rekey, unpack } from './backup.js';
 import { follow } from './beat.js';
 import { openRepo } from './db.js';
+import { createLooper } from './loop.js';
+import { CLICKS, createMetronome } from './metronome.js';
 import { createPlayer } from './player.js';
 import { seekable } from './mp3.js';
 import { editScan } from './scan-ui.js';
@@ -161,6 +163,8 @@ function goHome() {
   abortMusic();
   player?.destroy();
   player = mounted = null;
+  clickMode = 'music';
+  keepAwake();
   const closed = cur;
   cur = step = null;
   syncStart = null;
@@ -235,7 +239,7 @@ function scheduleSync() {
 async function syncNow() {
   const connection = savedConnection();
   // 연주 중에는 소리가 끊기지 않게 기다린다. 멈춘 뒤 다음 차례에 맞춘다.
-  if (!connection || player?.playing || medleyResume) return;
+  if (!connection || player?.playing || medleyResume || clicker?.running) return;
   if (syncing) return scheduleSync();
   syncing = true;
   try {
@@ -369,6 +373,7 @@ async function preparePlayback(media) {
 function mountMedia() {
   if (mounted === cur.media) return;
   player ??= createPlayer(video, {
+    createLooper, createMetronome,
     onTime() {
       if (medleyLoad) return;
       if (cur && !$('#practice').hidden) updateTime();
@@ -400,7 +405,8 @@ function mountMedia() {
     },
   });
   mounted = cur.media;
-  player.load(...playbacks.get(mounted));
+  const [playback, original] = playbacks.get(mounted);
+  player.load(playback, original, mounted.mime.startsWith('video/') ? null : original ?? playback);
 }
 
 function refresh(event) {
@@ -414,7 +420,7 @@ function refresh(event) {
       })) return skipMedleySong();
       const loop = playerLoop();
       player.setLoop(loop);
-      if (!player.playing && (video.currentTime < loop.a || video.currentTime >= loop.b)) player.seek(loop.a);
+      if (!player.playing && (player.time < loop.a || player.time >= loop.b)) player.seek(loop.a);
       resumeMedley();
     }
     updateControls();
@@ -1349,6 +1355,7 @@ function retime(song) {
 
 function enterSync(rate = 1) {
   mountMedia();
+  player.setMetronome(null);
   syncRate = rate;
   player.setLoop({ ...NO_LOOP, rate });
   beats = cur.tempo?.beats ?? 4;
@@ -1463,6 +1470,7 @@ function placeSyncControl(control, container, focused, before = null) {
 }
 
 function renderSync(followStart = false) {
+  keepAwake();
   const focused = document.activeElement;
   const { lines, tempo, first, manual } = cur;
   const ready = durationKnown();
@@ -2081,8 +2089,11 @@ function playerLoop() {
   const loop = { ...cur.loop, prepSec: 0 };
   if (choosing) return { ...loop, a: null, b: null };
   if (!weakView()) return loop;
-  const part = weakParts[weakAt];
-  return { ...loop, a: cur.bars[part.first].start, b: durationKnown() ? endSec(cur.bars, part.last, video.duration) : null };
+  const range = ({ first, last }) => ({ a: cur.bars[first].start, b: durationKnown() ? endSec(cur.bars, last, video.duration) : null });
+  const next = weakParts[weakAt + 1] ?? (medley?.ids.length > 1 ? null : weakParts[0]);
+  // 네 번 뒤 옮겨 갈 때는 첫 박이 한 번 더 나기 전에 넘어간다.
+  const moves = weakParts.length > 1 || medley?.ids.length > 1;
+  return { ...loop, ...range(weakParts[weakAt]), rounds: moves ? 4 : 0, next: moves && next ? range(next) : null };
 }
 
 const weakIndices = ({ bars, pages }, points) => weakBars(bars, pages.map(({ id }) => id), points);
@@ -2161,6 +2172,7 @@ function showPractice() {
   $('#practice-title').textContent = cur.title;
   showScreen('practice');
   layoutPractice();
+  applyClick();
   const loop = playerLoop();
   player.setLoop(loop);
   player.seek(weakView() || hasLoop() ? loop.a : 0);
@@ -2387,7 +2399,7 @@ function markLoop() {
 }
 
 function updateTime() {
-  const time = video.currentTime;
+  const time = player.time;
   const { index, x } = headAt(cur.bars, time);
   const paper = viewOf() === 'page' && player.playing;
   if (shown === 'paper' && !paper) sheetPage = pageAtTime();
@@ -2414,6 +2426,7 @@ function updateTime() {
 }
 
 function updateControls() {
+  keepAwake();
   const ready = durationKnown();
   const { rate } = cur.loop;
   const tip = $('#tip');
@@ -2432,6 +2445,9 @@ function updateControls() {
   loop.disabled = medley ? medley.ids.length < 2 : choosing ? !weakPicked.length : !weakView() && !ready;
   loop.textContent = medley ? '다음 곡' : picking || choosing ? '선택 완료' : weakView() ? '마디 고르기' : hasLoop() ? '반복 끄기' : '마디 반복';
   loop.classList.toggle('unseen', medley?.ids.length === 1);
+  $('#click-toggle').classList.toggle('sel', clickMode !== 'music');
+  $('#click-toggle').ariaPressed = clickMode !== 'music';
+  $('#click-toggle').disabled = !ready;
   loop.classList.toggle('sel', choosing || Boolean(picking) || hasLoop());
   for (const [id, view] of views) $(id).ariaPressed = viewOf() === view;
   if (choosing) {
@@ -2527,7 +2543,7 @@ function toggleWeak(index) {
   void setLoop({ weak });
 }
 
-function pageAtTime(time = video.currentTime) {
+function pageAtTime(time = player.time) {
   const { pageId } = cur.bars[Math.max(0, barAt(time))];
   return cur.pages.findIndex(({ id }) => id === pageId);
 }
@@ -2651,7 +2667,7 @@ on('#loop-toggle', 'click', () => {
 });
 // 도돌이표로 여러 번 치는 마디는 지금(또는 먼저 고른 마디)에서 가장 가까운 차례를 고른다.
 function nearestBar(num) {
-  const from = picking?.first ?? Math.max(0, barAt(video.currentTime));
+  const from = picking?.first ?? Math.max(0, barAt(player.time));
   return barNumbers().reduce((best, other, i) => (other === num && (best < 0 || Math.abs(i - from) < Math.abs(best - from)) ? i : best), -1);
 }
 let press = null; // 한 쪽 보기에서 누르기 시작한 자리
@@ -2702,6 +2718,229 @@ if (globalThis.ResizeObserver) {
     updateTime();
   }).observe(sheet);
 }
+
+/* ---------- 메트로놈 ---------- */
+let clickMode = 'music'; // 연습할 때 듣는 것: music, click, mixed. 곡을 닫으면 음악으로 돌아온다.
+let clicker; // 시작 화면의 메트로놈
+let taster; // 고른 소리를 잠깐 들려주는 메트로놈
+let tasteEnd = 0;
+let awake = null;
+const clickDialog = $('#click-dialog');
+const clickKey = 'drum-practice.click';
+const click = { sound: CLICKS[0].id, bpm: 100, beats: 4, split: 1, levels: { first: 100, beat: 50, sub: 25 } };
+try {
+  Object.assign(click, JSON.parse(localStorage.getItem(clickKey)));
+  if (!CLICKS.some(({ id }) => id === click.sound)) click.sound = CLICKS[0].id;
+} catch { /* 처음이면 기본값을 쓴다. */ }
+
+// 소리가 나는 동안 화면이 꺼지지 않게 한다. 안 되는 기기에서는 그냥 둔다.
+function keepAwake() {
+  const want = Boolean(player?.playing || clicker?.running);
+  if (want === Boolean(awake)) return;
+  if (want) awake = globalThis.navigator?.wakeLock?.request('screen').catch(() => null);
+  else {
+    void awake.then((lock) => lock?.release()).catch(() => {});
+    awake = null;
+  }
+}
+
+function saveClick(changes) {
+  Object.assign(click, changes);
+  try {
+    localStorage.setItem(clickKey, JSON.stringify(click));
+  } catch { /* 이번에만 쓴다. */ }
+}
+
+// BPM을 모르는 곡은 마디 길이의 가운데 값으로 정한다.
+function clickBpm({ tempo, lines, bars }, beats) {
+  const bpm = originalBpm(tempo, lines);
+  if (bpm !== null) return bpm;
+  const lengths = bars.slice(1).map(({ start }, i) => start - bars[i].start).sort((a, b) => a - b);
+  return 60 * beats / (lengths[lengths.length >> 1] ?? endSec(bars, 0, video.duration) - bars[0].start);
+}
+
+const clickLevels = () => Object.fromEntries(Object.entries(click.levels).map(([key, percent]) => [key, percent / 100]));
+
+function applyClick() {
+  const video = cur.media.mime.startsWith('video/');
+  if (clickMode === 'mixed' && video) toast('영상 곡은 음악만 들려줍니다.');
+  if (clickMode === 'music' || (clickMode === 'mixed' && video)) return player.setMetronome(null);
+  const beats = cur.tempo?.beats ?? 4;
+  player.setMetronome({ bars: cur.bars, beats, bpm: clickBpm(cur, beats), split: click.split, mixed: clickMode === 'mixed' });
+  player.setLevels(clickLevels());
+  player.setSound(click.sound).catch(() => {}); // 못 읽으면 재생할 때 알린다.
+}
+
+function renderClick() {
+  for (const button of document.querySelectorAll('#click-mode button')) button.ariaPressed = button.dataset.mode === clickMode;
+  for (const button of document.querySelectorAll('#click-split button')) button.ariaPressed = Number(button.dataset.split) === click.split;
+  for (const input of document.querySelectorAll('#click-levels input')) {
+    input.value = click.levels[input.dataset.level];
+    input.nextElementSibling.textContent = `${input.value}%`;
+    input.disabled = input.dataset.level === 'sub' && click.split === 1;
+  }
+  for (const button of $('#click-sounds').children) button.ariaPressed = button.dataset.sound === click.sound;
+  // 음악만 들을 때는 고를 것이 없다.
+  $('#click-notes').hidden = $('#click-options').hidden = Boolean(cur) && clickMode === 'music';
+  if (document.activeElement !== $('#click-bpm')) setNum($('#click-bpm'), click.bpm);
+  $('#click-slower').disabled = click.bpm <= 20;
+  $('#click-faster').disabled = click.bpm >= 400;
+  $('#click-beats').textContent = `${click.beats}박`;
+  $('#click-beats-less').disabled = click.beats <= 1;
+  $('#click-beats-more').disabled = click.beats >= 12;
+  const dots = $('#click-dots');
+  if (dots.children.length !== click.beats) dots.replaceChildren(...Array.from({ length: click.beats }, () => element('i')));
+  $('#click-start').textContent = clicker?.running ? '멈추기' : '시작';
+}
+
+function lightDot(at) {
+  for (const [i, dot] of [...$('#click-dots').children].entries()) dot.classList.toggle('on', i === at);
+}
+
+function clickStopped() {
+  lightDot(-1);
+  renderClick();
+  keepAwake();
+  scheduleSync();
+}
+
+function stopClick() {
+  if (!clicker?.running) return;
+  clicker.stop();
+  clickStopped();
+}
+
+const clickFailed = () => showStatus($('#click-state'), '소리를 읽지 못했습니다. 다른 소리를 고르거나 다시 눌러 주세요.', 'error');
+
+function openClick() {
+  if (!$('#click-sounds').children.length) {
+    $('#click-sounds').append(...CLICKS.map(({ id, name }) => {
+      const button = element('button', { type: 'button', textContent: name });
+      button.dataset.sound = id;
+      button.addEventListener('click', () => pickSound(id));
+      return button;
+    }));
+  }
+  clicker ??= createMetronome({
+    onBeat: (n) => lightDot(n % click.beats),
+    onStop: clickStopped,
+  });
+  if (!cur) clicker.setSound(click.sound).catch(() => {}); // 못 읽으면 시작할 때 알린다.
+  taster ??= createMetronome({ onBeat: (n) => { if (n >= tasteEnd) taster.stop(); } });
+  clicker.setLevels(clickLevels());
+  $('#click-practice').hidden = !cur;
+  $('#click-home').hidden = $('#click-run').hidden = Boolean(cur);
+  clickDialog.classList.toggle('practice', Boolean(cur));
+  showStatus($('#click-state'));
+  renderClick();
+  clickDialog.showModal();
+  $('#click-body').scrollTop = 0;
+}
+
+// 고른 소리는 한 번, 음표와 크기는 두 박 들려준다. 메트로놈이 켜져 있으면 그 소리로 듣는다.
+function taste(beats = 0) {
+  if (clicker.running) return;
+  tasteEnd = beats;
+  taster.setLevels(clickLevels());
+  taster.setSound(click.sound).catch(() => {});
+  taster.start(beats ? { bpm: 100, beats, split: click.split } : { bpm: 20, beats: 1, split: 1 }).catch(clickFailed);
+}
+
+function pickSound(sound) {
+  saveClick({ sound });
+  showStatus($('#click-state'));
+  renderClick();
+  if (cur) applyClick();
+  else clicker.setSound(sound).catch(() => {});
+  taste();
+}
+
+function setTempo(changes) {
+  saveClick(changes);
+  if (clicker.running) clicker.change({ bpm: click.bpm, beats: click.beats, split: click.split });
+  renderClick();
+}
+
+on('#open-click', 'click', () => {
+  if (opening || medley) return;
+  openClick();
+});
+on('#click-toggle', 'click', () => {
+  if (!medleyResume && !player.playing) scheduleSync();
+  medleyResume = false;
+  player.pause();
+  updateControls();
+  updateTime();
+  openClick();
+  const mixed = $('#click-mode [data-mode="mixed"]');
+  const song = cur;
+  const why = (message) => {
+    mixed.disabled = Boolean(message);
+    showStatus($('#click-why'), message);
+  };
+  if (song.media.mime.startsWith('video/')) return why('영상 곡은 메트로놈과 함께 들을 수 없습니다.');
+  why('');
+  void player.loadMusic().then((ok) => {
+    if (cur !== song || ok || !clickDialog.open) return;
+    why('이 음악은 메트로놈과 함께 들을 수 없습니다.');
+    if (clickMode === 'mixed') setClickMode('music');
+  });
+});
+on('#close-click', 'click', () => clickDialog.close());
+on('#click-dialog', 'close', () => {
+  taster.stop();
+  stopClick();
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopClick(); });
+
+function setClickMode(mode) {
+  clickMode = mode;
+  applyClick();
+  renderClick();
+  updateControls();
+}
+on('#click-mode', 'click', ({ target }) => {
+  if (target.dataset.mode) setClickMode(target.dataset.mode);
+});
+on('#click-split', 'click', ({ target }) => {
+  const button = target.closest('[data-split]');
+  if (!button) return;
+  setTempo({ split: Number(button.dataset.split) });
+  if (cur) applyClick();
+  taste(2);
+});
+on('#click-levels', 'input', ({ target }) => {
+  saveClick({ levels: { ...click.levels, [target.dataset.level]: target.valueAsNumber } });
+  for (const metronome of [clicker, taster, ...cur ? [player] : []]) metronome.setLevels(clickLevels());
+  renderClick();
+});
+on('#click-levels', 'change', () => taste(2));
+for (const [id, by] of [['#click-slower', -1], ['#click-faster', 1]]) {
+  on(id, 'click', () => setTempo({ bpm: Math.min(400, Math.max(20, click.bpm + by)) }));
+}
+for (const [id, by] of [['#click-beats-less', -1], ['#click-beats-more', 1]]) {
+  on(id, 'click', () => setTempo({ beats: Math.min(12, Math.max(1, click.beats + by)) }));
+}
+on('#click-bpm', 'input', () => fitNum($('#click-bpm')));
+on('#click-bpm', 'change', () => {
+  const value = Math.round($('#click-bpm').valueAsNumber);
+  const bpm = Number.isFinite(value) ? Math.min(400, Math.max(20, value)) : click.bpm;
+  showStatus($('#click-state'), bpm !== value ? 'BPM은 20에서 400 사이로 적어 주세요.' : '');
+  setNum($('#click-bpm'), bpm);
+  setTempo({ bpm });
+});
+on('#click-bpm', 'keydown', (event) => { if (event.key === 'Enter') $('#click-bpm').blur(); });
+on('#click-start', 'click', () => {
+  if (clicker.running) return stopClick();
+  showStatus($('#click-state'));
+  taster.stop();
+  clicker.start({ bpm: click.bpm, beats: click.beats, split: click.split }).catch(clickFailed).finally(() => {
+    renderClick();
+    keepAwake();
+  });
+  renderClick();
+  keepAwake();
+});
 
 /* ---------- 백업·복원 ---------- */
 const backupDialog = $('#backup-dialog');

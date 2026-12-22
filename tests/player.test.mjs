@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createPlayer } from '../player.js';
+import { beatMap, clickTimes, createPlayer } from '../player.js';
 
 class FakeVideo extends EventTarget {
   duration = 20;
@@ -31,7 +31,7 @@ class FakeVideo extends EventTarget {
   removeAttribute() { delete this.src; }
 }
 
-function setup(t, onStop) {
+function setup(t, onStop, parts) {
   const document = Object.assign(new EventTarget(), { hidden: false });
   const frames = new Map();
   const timers = new Map();
@@ -63,7 +63,7 @@ function setup(t, onStop) {
     onTime: (sec) => times.push(sec),
     onCount: (count) => counts.push(count),
     onError: (message) => errors.push(message),
-    onStop,
+    onStop, ...parts,
   });
   t.after(() => {
     player.destroy();
@@ -303,4 +303,91 @@ test('변환본을 못 열면 원래 음악으로 한 번만 다시 열고, 그�
   video.dispatchEvent(new Event('error'));
   assert.equal(opened.length, 2);
   assert.equal(errors.length, 1);
+});
+
+const bars = [1, 2, 3.5].map((start) => ({ start, end: null, joinsNext: true }));
+
+test('메트로놈의 박과 곡 시각을 마디로 잇는다', () => {
+  const map = beatMap(bars, 4, 20);
+  assert.equal(map.total, 12);
+  assert.deepEqual([0, 4, 6, 8, 12].map(map.time), [1, 2, 2.75, 3.5, 5]);
+  assert.deepEqual([0, 1, 2, 2.75, 3.5, 5, 9].map(map.beat), [0, 0, 4, 6, 8, 12, 12]);
+  assert.equal(map.beat(1.996), 4, 'Safari가 몇 ms 앞을 알려 줘도 그 박부터');
+  const times = clickTimes(bars, 2, 20);
+  assert.deepEqual(times.map(({ time }) => time), [1, 1.5, 2, 2.75, 3.5, 4.25]);
+  assert.deepEqual(times.map(({ strong }) => strong), [true, false, true, false, true, false]);
+  const split = clickTimes(bars, 2, 20, 2);
+  assert.deepEqual(split.slice(4, 8), [2, 2.375, 2.75, 3.125].map((time, i) => ({ time, strong: i === 0, sub: i % 2 === 1 })));
+});
+
+function loopParts(t, loads = true) {
+  class FakeContext { state = 'running'; currentTime = 0; baseLatency = 0; }
+  globalThis.AudioContext ??= FakeContext;
+  const calls = [];
+  let hooks;
+  let ready;
+  let at = 0;
+  const looper = {
+    load: async () => loads, unload() {},
+    prepare: async (range) => { ready = range; calls.push(['prepare', range.rate]); return true; },
+    ready: (range) => ready?.a === range.a && ready.b === range.b && ready.rate === range.rate,
+    start(from) { at = from; calls.push(['start', from]); },
+    stop() { calls.push(['stop']); },
+    get time() { return at; },
+  };
+  return { calls, wrap: () => hooks.onWrap(), move: (sec) => { at = sec; }, parts: {
+    createLooper: (given) => { hooks = given; return looper; },
+  } };
+}
+
+test('준비가 끝나면 다음 바퀴부터 틈 없는 반복으로 갈아타고 멈춘 자리는 video가 기억한다', async (t) => {
+  const { calls, wrap, move, parts } = loopParts(t);
+  const { player, video, counts, times, frame, media } = setup(t, undefined, parts);
+  player.load(media, null, media);
+  player.setLoop({ ...loop, b: 10 });
+  const playing = player.play();
+  video.finishSeek();
+  await playing;
+  await flushEvents();
+  assert.equal(calls.filter(([name]) => name === 'start').length, 0, '이번 바퀴는 video로 마친다');
+  frame(10);
+  assert.deepEqual(calls.at(-1), ['start', 2]);
+  assert.equal(counts.at(-1), 1);
+  const { plays, seeks: { length } } = video;
+  wrap();
+  wrap();
+  assert.equal(counts.at(-1), 3);
+  assert.deepEqual([video.plays, video.seeks.length], [plays, length], '이음매에서 video를 건드리지 않는다');
+
+  move(5);
+  frame(10);
+  assert.equal(times.at(-1), 5);
+  player.setLoop({ ...loop, b: 10, rate: 0.6 });
+  assert.deepEqual(calls.at(-1), ['start', 2], '새 빠르기가 준비될 때까지 그대로');
+  await flushEvents();
+  assert.deepEqual(calls.at(-1), ['start', 5]);
+  player.pause();
+  assert.equal(video.currentTime, 5);
+  assert.equal(player.time, 5);
+  void player.play();
+  assert.deepEqual(calls.at(-1), ['start', 5]);
+  player.setLoop({ a: null, b: null, rate: 0.6, prepSec: 0 });
+  assert.equal(player.playing, true);
+  assert.equal(video.plays > plays, true, '반복을 끄면 video로 이어진다');
+  assert.equal(video.currentTime, 5);
+});
+
+test('풀기에 실패하면 video로 반복한다', async (t) => {
+  const { calls, parts } = loopParts(t, false);
+  const { player, video, counts, frame, media } = setup(t, undefined, parts);
+  player.load(media, null, media);
+  player.setLoop({ ...loop, b: 10 });
+  const playing = player.play();
+  video.finishSeek();
+  await playing;
+  await flushEvents();
+  frame(10);
+  assert.equal(counts.at(-1), 1);
+  assert.equal(video.seeks.at(-1), 2);
+  assert.equal(calls.some(([name]) => name === 'start'), false);
 });
