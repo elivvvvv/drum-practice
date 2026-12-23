@@ -351,6 +351,12 @@ input.num[type='number'] {
   margin-right: max(-8px, calc(env(safe-area-inset-right) - var(--inset-right)));
   padding: 8px; border-radius: 8px;
 }
+/* 들어가기 전에 세는 박. 드럼 앞에서도 보이게 크게, 치는 줄을 가리지 않게 아래쪽에 둔다. */
+.lead {
+  pointer-events: none; position: fixed; inset: 0 0 calc(var(--inset-bottom) + 96px); z-index: 4; display: grid; place-content: end center;
+  color: var(--blue); font-size: min(26vw, 26vh); font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; opacity: 0.85;
+}
+.lead[hidden] { display: none; }
 .playing-full .ctl { padding-top: 4px; border-radius: 12px; }
 .playing-full #tip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 

@@ -229,11 +229,12 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
       volume = value;
       out?.gain.setTargetAtTime(volume, context.currentTime, 0.01);
     },
+    // at은 from을 낼 context 시각. 없으면 바로 낸다.
     // split: 1=4분음표, 2=8분, 3=셋잇단, 4=16분. from과 beat, onBeat의 단위는 언제나 박이다.
-    start({ bpm, beats: count, split: parts = 1, from = 0 }) {
+    start({ bpm, beats: count, split: parts = 1, from = 0, at: when = 0 }) {
       setTempo({ bpm, beats: count, split: parts });
       const started = begin(() => {
-        const at = context.currentTime + 0.06;
+        const at = Math.max(when, context.currentTime + 0.06);
         pieces = [{ at, base: at, first: from, shift: -from, gap, split }];
         next = firstIn(pieces[0]);
       });

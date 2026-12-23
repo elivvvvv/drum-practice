@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { barsForRange, buildBars, endOf, endSec, fillStarts, lateBy, linesOf, measuredBpm, medianBpm, originalBpm, rateForSpeed, shiftLines, stepTen, timeLines, validFirst, weakBars, weakSections } from '../timing.js';
+import { countIn, barsForRange, buildBars, endOf, endSec, fillStarts, lateBy, linesOf, measuredBpm, medianBpm, originalBpm, rateForSpeed, shiftLines, stepTen, timeLines, validFirst, weakBars, weakSections } from '../timing.js';
 
 test('입력한 BPM은 반올림 전 원본을 기준으로 빠르기를 계산한다', () => {
   assert.equal(rateForSpeed(105, 120.4), 105 / 120.4);
@@ -270,4 +270,14 @@ test('연습 빠르기에 쓸 원본 BPM은 저장된 BPM이나 줄 시각에서
   assert.equal(originalBpm(null, [{ ...lines[0], start: undefined }, lines[1]]), null);
   assert.equal(originalBpm(null, [lines[0], lines[0]]), null);
   for (const bpm of [NaN, Infinity, 0, -120]) assert.equal(originalBpm({ bpm }, lines), null);
+});
+
+test('들어가기 전 한 마디: 마디 가운데는 그 마디 처음부터, 전주는 다음 박에 이어지게 센다', () => {
+  const bars = [{ start: 3, end: null, joinsNext: true }, { start: 5, end: null, joinsNext: true }, { start: 8, end: null, joinsNext: true }];
+  assert.deepEqual(countIn(bars, 4, 3, 20), { from: 3, length: 2, times: [0, 0.5, 1, 1.5] });
+  assert.deepEqual(countIn(bars, 3, 6.7, 20), { from: 5, length: 3, times: [0, 1, 2] });
+  const near = countIn(bars, 4, 0.2, 20);
+  assert.equal(near.from, 0.2);
+  assert.ok(Math.abs(near.length - 1.7) < 1e-9); // 다음 박은 0.5초
+  assert.deepEqual(countIn(bars, 4, 0, 20), { from: 0, length: 2, times: [0, 0.5, 1, 1.5] });
 });

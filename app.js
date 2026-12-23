@@ -9,7 +9,7 @@ import { editScan } from './scan-ui.js';
 import { cellsOf, expand, hasMarks, orderText, problemOf } from './repeats.js';
 import { boxFrom, insertLine, lineAt, MIN_LINE_HEIGHT, MIN_LINE_WIDTH, overlaps, paperLayout, paperScroll, pointAt, resizeBox, resizeLines } from './score.js';
 import { syncSongs, SyncError } from './sync.js';
-import { barsForRange, buildBars, endSec, fillBefore, fillStarts, lateBy, linesOf, measuredBpm, medianBpm, nextUntimedLine, originalBpm, rateForSpeed, shiftLines, stepTen, timeLines, validFirst, weakBars, weakSections } from './timing.js';
+import { barsForRange, buildBars, countIn, endSec, fillBefore, fillStarts, lateBy, linesOf, measuredBpm, medianBpm, nextUntimedLine, originalBpm, rateForSpeed, shiftLines, stepTen, timeLines, validFirst, weakBars, weakSections } from './timing.js';
 import { ANALYSIS_FPS, analyzeAudio, createWaveform } from './waveform.js';
 import { downloadBackingTrack, isYouTubeLink, parseConnectionCode } from './youtube.js';
 
@@ -625,6 +625,10 @@ function mountMedia() {
       if (count === 4 && medley?.ids.length > 1 && weakAt === weakParts.length - 1) void nextMedley();
       else if (count === 4 && weakParts.length > 1) moveWeak((weakAt + 1) % weakParts.length);
       else updateControls();
+    },
+    onLead(beat) {
+      $('#lead').textContent = beat || '';
+      $('#lead').hidden = !beat;
     },
     onError(message) {
       if (medleyLoad) return;
@@ -2383,7 +2387,6 @@ let shown = null;
 let currentBar = -1;
 let paperView;
 let paperSeek = false;
-const scoreMotion = { duration: 700, easing: 'cubic-bezier(0.4, 0, 0.2, 1)' };
 const reducedMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
 const practice = $('#practice');
 const practiceHeader = $('#practice > .bar');
@@ -2643,7 +2646,18 @@ function sizePaper() {
   return true;
 }
 
-function scrollPaper(top, animate) {
+// 다음 줄로 넘어가기 한 박 앞에서 떠나 한 박 뒤에 멈춘다. lead는 그 한 박(초)이고, 아주 빠르거나 느린 곡은 누른다.
+function paperAhead(index, time) {
+  const beat = (endSec(cur.bars, index, video.duration) - cur.bars[index].start) / (cur.tempo?.beats ?? 4) / cur.loop.rate;
+  const lead = Math.min(1.2, Math.max(0.35, beat)) || 0.35;
+  const range = loopRange();
+  const next = range && index === range.last ? range.first : index + 1;
+  const left = (endSec(cur.bars, index, video.duration) - time) / cur.loop.rate;
+  return { index: !paperSeek && cur.bars[next] && time >= cur.bars[index].start && left <= lead ? next : index, lead };
+}
+
+function scrollPaper(top, lead) {
+  const animate = lead > 0;
   if (animate && Math.abs(top - sheet.scrollTop) < 0.5) return;
   const before = paperView.stack.getBoundingClientRect().top;
   paperView.motion?.cancel();
@@ -2651,11 +2665,13 @@ function scrollPaper(top, animate) {
   paperView.scrollTop = sheet.scrollTop;
   const by = before - paperView.stack.getBoundingClientRect().top;
   if (animate && Math.abs(by) >= 0.5 && !reducedMotion?.matches) {
-    paperView.motion = paperView.stack.animate([{ transform: `translateY(${by}px)` }, { transform: 'none' }], scoreMotion);
+    paperView.motion = paperView.stack.animate([{ transform: `translateY(${by}px)` }, { transform: 'none' }],
+      { duration: 2000 * lead, easing: 'cubic-bezier(0.45, 0.05, 0.55, 0.95)' });
   }
 }
 
-function followPaper(index) {
+function followPaper(now, time) {
+  const { index, lead } = paperAhead(now, time);
   const resized = sizePaper();
   const row = paperView.order.get(cur.lines[lineOfBar(index)].id);
   const changed = row !== paperView.row;
@@ -2674,7 +2690,7 @@ function followPaper(index) {
   const target = paperScroll(paperView.rows, row, {
     top, height: paperView.height, max: paperView.max, loop,
   });
-  scrollPaper(target, !resized && !paperSeek);
+  scrollPaper(target, resized || paperSeek ? 0 : lead);
 }
 
 function drawSheet(first) {
@@ -2728,7 +2744,7 @@ function updateTime() {
   const top = weakView() ? -1 : paper ? 'paper' : sheetPage;
   const redraw = top !== shown;
   if (redraw) drawSheet(top);
-  if (paperView) followPaper(index);
+  if (paperView) followPaper(index, time);
   scrub.value = time;
   const active = x === null ? -1 : index;
   if (!redraw && active === currentBar) return;
@@ -2903,6 +2919,9 @@ function finishChoosing() {
 }
 
 on('#back-to-songs', 'click', () => closeLoadedSong(goHome()));
+// 누를 때마다 한 마디를 치고 들어간다. 반복과 다음 곡으로 이어질 때는 치지 않는다.
+const leadBar = (time) => click.lead === false ? null // 브라우저 시험에서만 끈다.
+  : countIn(cur.bars, cur.tempo?.beats ?? 4, time, video.duration);
 on('#play-toggle', 'click', () => {
   if (medleyResume || player.playing) {
     medleyResume = false;
@@ -2912,7 +2931,7 @@ on('#play-toggle', 'click', () => {
   else {
     if (picking) finishPicking();
     if (choosing) finishChoosing();
-    void player.play();
+    void player.play(leadBar);
   }
   updateControls();
   updateTime();
@@ -3092,12 +3111,13 @@ const clickLevel = (beat, part) => (part ? 0.25 : beat || !click.accent ? 0.5 : 
 function applyClick() {
   const video = cur.media.mime.startsWith('video/');
   if (clickMode === 'mixed' && video) toast('영상 곡은 음악만 들려줍니다.');
+  player.setLevels(clickLevel); // 음악만 들을 때도 들어가기 전 한 마디에 쓴다.
+  player.setVolumes(click);
+  player.setSound(click.sound).catch(() => {}); // 못 읽으면 재생할 때 알린다.
   if (clickMode === 'music' || (clickMode === 'mixed' && video)) return player.setMetronome(null);
   const beats = cur.tempo?.beats ?? 4;
   player.setMetronome({ bars: cur.bars, beats, bpm: clickBpm(cur, beats), split: click.split, mixed: clickMode === 'mixed' });
-  player.setLevels(clickLevel);
   player.setVolumes(click);
-  player.setSound(click.sound).catch(() => {}); // 못 읽으면 재생할 때 알린다.
 }
 
 function renderClick() {

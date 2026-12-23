@@ -36,6 +36,19 @@ export function endSec(bars, index, duration) {
   return endOf(bars, index, duration)?.sec ?? bars[index + 1]?.start ?? duration;
 }
 
+// 들어가기 전에 칠 한 마디. from에서 재생을 누르면 어디서(from), 얼마 동안(length), 언제(times) 치는지 곡 시각으로 준다.
+// 마디 가운데면 그 마디 처음부터 들어간다. 전주에서는 박이 이어지게 다음 박까지 남은 만큼 짧게 센다.
+export function countIn(bars, beats, from, duration) {
+  const at = bars.findLastIndex(({ start }) => start <= from + 0.02);
+  const { start } = bars[Math.max(0, at)];
+  const step = (endSec(bars, Math.max(0, at), duration) - start) / beats;
+  if (!(step > 0)) return null;
+  let left = at < 0 ? (start - from) % step : 0;
+  if (step - left < 0.02) left = 0;
+  return { from: at >= 0 && from < start + step * beats ? start : from, length: step * beats - left,
+    times: Array.from({ length: beats }, (_, i) => i * step) };
+}
+
 export function barsForRange(bars, a, b, duration) {
   const same = (x, y) => Math.abs(x - y) < 1e-6;
   const first = bars.findIndex(({ start }) => same(start, a));

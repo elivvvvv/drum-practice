@@ -183,7 +183,8 @@ export function createLooper({ onWrap, onStop, onEnd }) {
     }
   }
 
-  function start(from) {
+  // when은 from을 낼 context 시각. 없으면 바로 낸다.
+  function start(from, when = 0) {
     if (!want?.done) return;
     stop();
     const { a, rate, loop, buffer } = want;
@@ -200,7 +201,7 @@ export function createLooper({ onWrap, onStop, onEnd }) {
     const stream = !loop && rate !== 1;
     // 늘이며 시작할 때는 첫 조각이 나올 틈을 둔다.
     const lead = stream ? 0.3 : 0.03;
-    const when = Math.ceil((context.currentTime + lead) * context.sampleRate) / context.sampleRate;
+    when = Math.ceil(Math.max(when, context.currentTime + lead) * context.sampleRate) / context.sampleRate;
     const at = when - (from - a) / rate;
     now = { a, b, end: want.b, rate, loop, at, from, context, gain, out, sources: new Set(), laps: 0, live: context.state === 'running' };
     if (from > a) {
