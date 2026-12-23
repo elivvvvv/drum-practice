@@ -247,10 +247,12 @@
     </div>
     <div id="click-home">
       <div class="count" id="click-tempo" role="group" aria-label="BPM">
-        <button type="button" id="click-slower" aria-label="느리게">−</button>
+        <button type="button" id="click-slower" aria-label="10 느리게">−10</button>
         <label class="num-unit"><input class="num" id="click-bpm" type="number" inputmode="numeric" min="20" max="400" step="1" autocomplete="off" aria-label="BPM"><span aria-hidden="true">BPM</span></label>
-        <button type="button" id="click-faster" aria-label="빠르게">+</button>
+        <button type="button" id="click-faster" aria-label="10 빠르게">+10</button>
       </div>
+      <p id="click-tempo-help">숫자를 좌우로 끌면 1씩 바뀝니다</p>
+      <div id="click-dots" aria-hidden="true"></div>
       <div class="click-row">
         <span id="click-beats-label">한 마디</span>
         <div class="count" role="group" aria-labelledby="click-beats-label">
@@ -269,13 +271,11 @@
         <button type="button" data-split="4"><svg viewBox="0 0 40 24" aria-hidden="true"><ellipse cx="4" cy="19" rx="3.6" ry="2.8"/><ellipse cx="14" cy="19" rx="3.6" ry="2.8"/><ellipse cx="24" cy="19" rx="3.6" ry="2.8"/><ellipse cx="34" cy="19" rx="3.6" ry="2.8"/><path d="M7 19V4M17 19V4M27 19V4M37 19V4M7 5H37M7 9H37"/></svg>16분</button>
       </div>
     </div>
+    <label class="click-row" id="click-accent-row"><span>첫 박 강조</span><input type="checkbox" role="switch" id="click-accent"></label>
     <div id="click-run">
       <button type="button" class="go" id="click-start">시작</button>
     </div>
     <div id="click-options">
-      <h3 id="click-cells-label">세기</h3>
-      <p id="click-cells-help">칸을 누를 때마다 강 → 중 → 약 → 끔</p>
-      <div id="click-cells" role="group" aria-labelledby="click-cells-label" aria-describedby="click-cells-help"></div>
       <h3 id="click-sounds-label">소리 종류</h3>
       <div id="click-sounds" role="group" aria-labelledby="click-sounds-label"></div>
     </div>

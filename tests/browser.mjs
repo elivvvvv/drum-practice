@@ -1677,20 +1677,8 @@ const watchBars = `(() => {
   barWatch.observe(document.querySelector('#sheet'), { subtree: true, childList: true, attributes: true });
 })()`;
 
-const powers = () => run(`[...document.querySelectorAll('#click-cells button')].map((n) => +n.dataset.power)`);
-const turnCell = async (index, times = 1) => {
-  await run(`document.querySelectorAll('#click-cells button')[${index}].scrollIntoView({ block: 'center' })`);
-  await run(`document.querySelectorAll('#click-cells button')[${index}].id = 'cell-now'`);
-  for (let i = 0; i < times; i++) await tap('#cell-now');
-  await run(`document.querySelector('#cell-now').removeAttribute('id')`);
-};
-// 칸은 손가락으로 누를 만큼 크고 창 밖으로 나가지 않는다.
-const checkCells = async () => assert.ok(await run(`(() => {
-  const box = document.querySelector('#click-cells').getBoundingClientRect();
-  return [...document.querySelectorAll('#click-cells button')].map((n) => n.getBoundingClientRect())
-    .every(({ width, height, left, right }) => width >= 43.5 && height >= 44 && left >= box.left - 1 && right <= box.right + 1);
-})()`), '칸 크기');
-
+const bpmNow = () => run(`+document.querySelector('#click-bpm').value`);
+const accented = () => run(`document.querySelector('#click-accent').checked`);
 async function homeMetronome() {
   await open();
   await run(spySounds);
@@ -1702,22 +1690,68 @@ async function homeMetronome() {
   assert.equal(await run(`document.querySelectorAll('#click-sounds button').length`), 10);
   assert.equal(await run(`document.querySelector('#click-practice').checkVisibility()`), false);
   await check('메트로놈');
+  assert.deepEqual(await run(`(() => {
+    const { left, right } = document.querySelector('#click-start').getBoundingClientRect();
+    return [...document.querySelectorAll('#click-home :is(button, .num-unit)')].filter((n) => {
+      const box = n.getBoundingClientRect();
+      return box.left < left - 1 || box.right > right + 1 || (n.matches('button') && Math.min(box.width, box.height) < 44) || n.scrollWidth > n.clientWidth + 1;
+    }).map((n) => n.id || n.className);
+  })()`), [], '버튼이 창 줄을 벗어나지 않는다');
   await checkNum('#click-bpm');
   await run(`document.querySelector('#click-sounds button:nth-child(2)').scrollIntoView({ block: 'center' })`);
   await tap('#click-sounds button:nth-child(2)');
   await run(`document.querySelector('#click-body').scrollTop = 0`);
   await until(`sounds.filter((s) => s.short).length === 1`, '고른 소리를 한 번 들려준다');
-  await typeCount('#click-bpm', 240);
+  // 한 번 누르면 10, 꾹 누르면 계속, 끌면 1씩, 짧게 누르면 적기
   await tap('#click-faster');
+  assert.equal(await bpmNow(), 110);
+  await tap('#click-slower');
+  assert.equal(await bpmNow(), 100);
+  const faster = await center('#click-faster');
+  await mouse('mousePressed', faster);
+  await wait(900);
+  await mouse('mouseReleased', faster);
+  const held = await bpmNow();
+  assert.ok(held >= 120 && held <= 160 && held % 10 === 0, `꾹 누르기 ${held}`);
+  await wait(400);
+  assert.equal(await bpmNow(), held, '떼면 멈춘다');
+  const number = await center('#click-bpm');
+  for (const [touch, dx, by] of [[false, 41, 5], [false, -57, -7], [true, 25, 3], [true, -81, -10]]) {
+    const from = await bpmNow();
+    const send1 = (type, x) => send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: number[1] }] });
+    if (touch) await send1('touchStart', number[0]); else await mouse('mousePressed', number);
+    for (const part of [0.5, 1]) {
+      const x = number[0] + dx * part;
+      if (touch) await send1('touchMove', x); else await mouse('mouseMoved', [x, number[1]]);
+    }
+    if (touch) await send1('touchEnd'); else await mouse('mouseReleased', [number[0] + dx, number[1]]);
+    await wait(60);
+    assert.equal(await bpmNow(), from + by, `끌기 ${touch} ${dx}`);
+    assert.notEqual(await run('document.activeElement.id'), 'click-bpm', '끌면 글자판이 뜨지 않는다');
+  }
+  await tap('#click-bpm');
+  assert.equal(await run('document.activeElement.id'), 'click-bpm');
+  await typeCount('#click-bpm', 395);
+  await tap('#click-faster');
+  assert.equal(await bpmNow(), 400);
+  // Safari처럼 버튼이 초점을 가져가지 않아도 적던 숫자부터 더한다.
+  await tap('#click-bpm');
+  await run(`document.querySelector('#click-bpm').select()`);
+  await send('Input.insertText', { text: '150' });
+  await run(`document.querySelector('#click-faster').dispatchEvent(new PointerEvent('pointerdown', { button: 0 }))`);
+  await run(`(() => { const n = document.querySelector('#click-faster'); n.dispatchEvent(new PointerEvent('pointerup')); n.dispatchEvent(new MouseEvent('click', { detail: 1 })); })()`);
+  assert.equal(await bpmNow(), 160);
+  await typeCount('#click-bpm', 241);
   await tap('#click-beats-less');
-  assert.equal(await run(`document.querySelectorAll('#click-cells > div').length`), 3);
+  assert.equal(await run(`document.querySelectorAll('#click-dots i').length`), 3);
   await run(`(() => {
     window.lit = []; sounds.length = 0;
     new MutationObserver(() => {
-      const at = [...document.querySelectorAll('#click-cells > div')].findIndex((group) => group.matches('.on'));
+      const at = [...document.querySelectorAll('#click-dots i')].findIndex((dot) => dot.matches('.on'));
       if (at >= 0 && lit.at(-1) !== at) lit.push(at);
-    }).observe(document.querySelector('#click-cells'), { subtree: true, attributes: true });
+    }).observe(document.querySelector('#click-dots'), { subtree: true, attributes: true });
   })()`);
+  await run(`document.querySelector('#click-start').scrollIntoView({ block: 'center' })`);
   await tap('#click-start');
   assert.equal(await text('#click-start'), '멈추기');
   await until('lit.length >= 7');
@@ -1734,15 +1768,14 @@ async function homeMetronome() {
   const third = await run(`sounds.filter(({ on }) => on).map(({ when }) => when).map((when, i, all) => all[i + 1] - when).slice(0, -1)`);
   assert.ok(third.length >= 8 && third.every((gap) => Math.abs(gap - 20 / 241) < 1e-6), third.join());
   assert.ok(await run('lit.length') <= 6);
-  assert.deepEqual(await powers(), [3, 1, 1, 2, 1, 1, 2, 1, 1]);
-  await turnCell(3, 3); // 중 → 약 → 끔 → 강
-  await turnCell(1);
-  assert.deepEqual(await powers(), [3, 0, 1, 3, 1, 1, 2, 1, 1]);
-  await checkCells();
+  assert.equal(await accented(), true);
+  await run(`document.querySelector('#click-accent').scrollIntoView({ block: 'center' })`);
+  await tap('#click-accent');
+  assert.equal(await accented(), false);
   assert.equal(await text('#click-start'), '멈추기');
   await check('메트로놈 음표와 크기');
   await closeBackdrop('#click-dialog');
-  await until(`!document.querySelector('#click-cells .on')`);
+  await until(`!document.querySelector('#click-dots .on')`);
   const heard = await run('sounds.length');
   await wait(500);
   assert.equal(await run('sounds.length'), heard, '닫으면 멈춘다');
@@ -1751,19 +1784,9 @@ async function homeMetronome() {
   assert.deepEqual(await run(`[document.querySelector('#click-bpm').value, document.querySelector('#click-beats').textContent,
     document.querySelector('#click-sounds [aria-pressed="true"]').dataset.sound,
     document.querySelector('#click-split [aria-pressed="true"]').textContent]`), ['241', '3박', 'woodblock', '3셋잇단']);
-  assert.deepEqual(await powers(), [3, 0, 1, 3, 1, 1, 2, 1, 1], '세기를 기억한다');
-  await run(`document.querySelector('#click-split').scrollIntoView({ block: 'center' })`);
-  // 가장 많은 12박 16분도 칸이 작아지지 않는다.
-  for (let i = 0; i < 9; i++) await run(`document.querySelector('#click-beats-more').click()`);
-  await tap('#click-split [data-split="4"]');
-  assert.equal((await powers()).length, 48);
-  await checkCells();
-  await check('메트로놈 12박 16분');
-  for (let i = 0; i < 8; i++) await run(`document.querySelector('#click-beats-less').click()`);
-  await check('메트로놈 4박 16분');
+  assert.equal(await accented(), false, '강조 설정을 기억한다');
   await run(`document.querySelector('#click-split').scrollIntoView({ block: 'center' })`);
   await tap('#click-split [data-split="1"]');
-  assert.deepEqual(await powers(), [3, 3, 2, 2], '박의 세기는 음표를 바꿔도 그대로');
   await tap('#close-click');
 }
 
@@ -1806,10 +1829,9 @@ async function metronomePractice() {
   await tap('#click-toggle');
   await run(`document.querySelector('#click-split').scrollIntoView({ block: 'center' })`);
   await tap('#click-split [data-split="2"]');
-  assert.deepEqual(await powers(), [3, 1, 3, 1, 2, 1, 2, 1], '시작 화면과 같은 세기');
-  await checkCells();
-  await turnCell(5);
-  await turnCell(5, 3);
+  assert.equal(await accented(), false, '시작 화면과 같은 설정');
+  await tap('#click-accent-row');
+  assert.equal(await accented(), true);
   await check('연습 음표 고르기');
   await tap('#close-click');
   await check('메트로놈 켠 연습');

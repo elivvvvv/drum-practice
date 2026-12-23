@@ -2727,7 +2727,7 @@ let tasteEnd = 0;
 let awake = null;
 const clickDialog = $('#click-dialog');
 const clickKey = 'drum-practice.click';
-const click = { sound: CLICKS[0].id, bpm: 100, beats: 4, split: 1, powers: {} }; // powers: 기본과 다르게 고른 칸의 세기
+const click = { sound: CLICKS[0].id, bpm: 100, beats: 4, split: 1, accent: true };
 try {
   Object.assign(click, JSON.parse(localStorage.getItem(clickKey)));
   if (!CLICKS.some(({ id }) => id === click.sound)) click.sound = CLICKS[0].id;
@@ -2759,12 +2759,8 @@ function clickBpm({ tempo, lines, bars }, beats) {
   return 60 * beats / (lengths[lengths.length >> 1] ?? endSec(bars, 0, video.duration) - bars[0].start);
 }
 
-// 칸의 세기: 3 강, 2 중, 1 약, 0 끔. 박의 세기는 음표를 바꿔도 그대로 간다.
-const powerNames = ['끔', '약', '중', '강'];
-const powerKey = (beat, part, split) => (part ? `${beat}+${part}/${split}` : `${beat}`);
-const powerOf = (beat, part, split) => click.powers[powerKey(beat, part, split)] ?? (part ? 1 : beat ? 2 : 3);
-const loudness = (power) => [0, 0.25, 0.5, 1][power];
-const clickLevel = (...at) => loudness(powerOf(...at));
+// 강조를 끄면 첫 박도 다른 박과 똑같이 난다.
+const clickLevel = (beat, part) => (part ? 0.25 : beat || !click.accent ? 0.5 : 1);
 
 function applyClick() {
   const video = cur.media.mime.startsWith('video/');
@@ -2781,66 +2777,26 @@ function renderClick() {
   for (const button of document.querySelectorAll('#click-split button')) button.ariaPressed = Number(button.dataset.split) === click.split;
   for (const button of $('#click-sounds').children) button.ariaPressed = button.dataset.sound === click.sound;
   // 음악만 들을 때는 고를 것이 없다.
-  $('#click-notes').hidden = $('#click-options').hidden = Boolean(cur) && clickMode === 'music';
+  $('#click-notes').hidden = $('#click-accent-row').hidden = $('#click-options').hidden = Boolean(cur) && clickMode === 'music';
   if (document.activeElement !== $('#click-bpm')) setNum($('#click-bpm'), click.bpm);
   $('#click-slower').disabled = click.bpm <= 20;
   $('#click-faster').disabled = click.bpm >= 400;
   $('#click-beats').textContent = `${click.beats}박`;
   $('#click-beats-less').disabled = click.beats <= 1;
   $('#click-beats-more').disabled = click.beats >= 12;
-  renderCells();
+  const dots = $('#click-dots');
+  if (dots.children.length !== click.beats) dots.replaceChildren(...Array.from({ length: click.beats }, () => element('i')));
+  dots.classList.toggle('accent', click.accent);
+  $('#click-accent').checked = click.accent;
   $('#click-start').textContent = clicker?.running ? '멈추기' : '시작';
 }
 
-function renderCells() {
-  const cells = $('#click-cells');
-  const { split } = click;
-  const beats = cur ? cur.tempo?.beats ?? 4 : click.beats;
-  if (cells.children.length !== beats || cells.dataset.split !== `${split}`) {
-    cells.dataset.split = split;
-    cells.replaceChildren(...Array.from({ length: beats }, (_, beat) => {
-      const group = element('div');
-      group.append(element('b', { textContent: beat + 1, ariaHidden: 'true' }), ...Array.from({ length: split }, (_, part) => {
-        const button = element('button', { type: 'button' });
-        button.addEventListener('click', () => turnPower(beat, part, split));
-        return button;
-      }));
-      return group;
-    }));
-    fitCells();
-  }
-  for (const [beat, group] of [...cells.children].entries()) {
-    for (const [part, button] of [...group.querySelectorAll('button')].entries()) {
-      const power = powerOf(beat, part, split);
-      button.dataset.power = power;
-      button.ariaLabel = `${beat + 1}박${part ? ` 쪼갠 ${part + 1}번째` : ''}, ${powerNames[power]}`;
-    }
-  }
-}
-
-// 칸이 44px보다 작아지지 않는 만큼만 한 줄에 놓고, 줄마다 박 수를 고르게 나눈다.
-function fitCells() {
-  const cells = $('#click-cells');
-  const beats = cells.children.length;
-  const most = Math.max(1, Math.floor((cells.clientWidth + 16) / (click.split * 52 + 8)));
-  cells.style.setProperty('--cols', Math.ceil(beats / Math.ceil(beats / most)));
-}
-
-function turnPower(beat, part, split) {
-  const power = (powerOf(beat, part, split) + 3) % 4;
-  saveClick({ powers: { ...click.powers, [powerKey(beat, part, split)]: power } });
-  (cur ? player : clicker).setLevels(clickLevel);
-  renderCells();
-  if (power) taste(0, loudness(power));
-  else taster.stop();
-}
-
-function lightBeat(at) {
-  for (const [i, group] of [...$('#click-cells').children].entries()) group.classList.toggle('on', i === at);
+function lightDot(at) {
+  for (const [i, dot] of [...$('#click-dots').children].entries()) dot.classList.toggle('on', i === at);
 }
 
 function clickStopped() {
-  lightBeat(-1);
+  lightDot(-1);
   renderClick();
   keepAwake();
   scheduleSync();
@@ -2862,10 +2818,9 @@ function openClick() {
       button.addEventListener('click', () => pickSound(id));
       return button;
     }));
-    new ResizeObserver(fitCells).observe($('#click-cells'));
   }
   clicker ??= createMetronome({
-    onBeat: (n) => lightBeat(n % click.beats),
+    onBeat: (n) => lightDot(n % click.beats),
     onStop: clickStopped,
   });
   if (!cur) clicker.setSound(click.sound).catch(() => {}); // 못 읽으면 시작할 때 알린다.
@@ -2880,11 +2835,11 @@ function openClick() {
   $('#click-body').scrollTop = 0;
 }
 
-// 고른 소리와 세기는 한 번, 음표는 두 박 들려준다. 메트로놈이 켜져 있으면 그 소리로 듣는다.
-function taste(beats = 0, level = 1) {
+// 고른 소리는 한 번, 음표와 첫 박 강조는 두 박 들려준다. 메트로놈이 켜져 있으면 그 소리로 듣는다.
+function taste(beats = 0) {
   if (clicker.running) return;
   tasteEnd = beats;
-  taster.setLevels(beats ? clickLevel : () => level);
+  taster.setLevels(beats ? clickLevel : () => 1);
   taster.setSound(click.sound).catch(() => {});
   taster.start(beats ? { bpm: 100, beats, split: click.split } : { bpm: 20, beats: 1, split: 1 }).catch(clickFailed);
 }
@@ -2931,6 +2886,7 @@ on('#click-toggle', 'click', () => {
 });
 on('#close-click', 'click', () => clickDialog.close());
 on('#click-dialog', 'close', () => {
+  endBpmHold();
   taster.stop();
   stopClick();
 });
@@ -2952,9 +2908,60 @@ on('#click-split', 'click', ({ target }) => {
   if (cur) applyClick();
   taste(2);
 });
-for (const [id, by] of [['#click-slower', -1], ['#click-faster', 1]]) {
-  on(id, 'click', () => setTempo({ bpm: Math.min(400, Math.max(20, click.bpm + by)) }));
+on('#click-accent', 'change', () => {
+  saveClick({ accent: $('#click-accent').checked });
+  (cur ? player : clicker).setLevels(clickLevel);
+  renderClick();
+  taste(2);
+});
+// 한 번 누르면 10, 꾹 누르면 뗄 때까지 10씩
+const moveBpm = (bpm) => setTempo({ bpm: Math.min(400, Math.max(20, bpm)) });
+let bpmHold;
+let bpmHeld = false;
+const endBpmHold = () => clearTimeout(bpmHold);
+for (const [id, by] of [['#click-slower', -10], ['#click-faster', 10]]) {
+  on(id, 'pointerdown', ({ button }) => {
+    endBpmHold();
+    bpmHeld = false;
+    if (button) return;
+    $('#click-bpm').blur(); // Safari는 버튼을 눌러도 적던 숫자를 끝내지 않는다.
+    const repeat = () => {
+      bpmHeld = true;
+      moveBpm(click.bpm + by);
+      if (!$(id).disabled) bpmHold = setTimeout(repeat, 150);
+    };
+    bpmHold = setTimeout(repeat, 400);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) on(id, type, endBpmHold);
+  on(id, 'contextmenu', (event) => event.preventDefault());
+  on(id, 'click', ({ detail }) => {
+    if (detail && bpmHeld) return; // 꾹 누른 뒤 뗀 것
+    moveBpm(click.bpm + by);
+  });
 }
+// 숫자를 좌우로 끌면 1씩. 짧게 누르면 직접 적는다.
+const bpmPad = $('#click-tempo .num-unit');
+let bpmDrag = null;
+bpmPad.addEventListener('pointerdown', ({ button, isPrimary, clientX, pointerId }) => {
+  if (!isPrimary) return;
+  bpmDrag = button || document.activeElement === $('#click-bpm') ? null : { x: clientX, bpm: click.bpm, id: pointerId, moved: false };
+});
+bpmPad.addEventListener('pointermove', ({ clientX, pointerId }) => {
+  if (bpmDrag?.id !== pointerId) return;
+  const steps = Math.trunc((clientX - bpmDrag.x) / 8);
+  if (!bpmDrag.moved) {
+    if (!steps) return;
+    bpmDrag.moved = true;
+    bpmPad.setPointerCapture(pointerId);
+    $('#click-bpm').blur();
+  }
+  const bpm = Math.min(400, Math.max(20, bpmDrag.bpm + steps));
+  if (bpm !== click.bpm) moveBpm(bpm);
+});
+for (const type of ['pointerup', 'pointercancel']) {
+  bpmPad.addEventListener(type, () => { if (bpmDrag) bpmDrag.id = null; });
+}
+bpmPad.addEventListener('click', (event) => { if (bpmDrag?.moved) event.preventDefault(); });
 for (const [id, by] of [['#click-beats-less', -1], ['#click-beats-more', 1]]) {
   on(id, 'click', () => setTempo({ beats: Math.min(12, Math.max(1, click.beats + by)) }));
 }

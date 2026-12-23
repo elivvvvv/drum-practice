@@ -361,6 +361,7 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
 #click-dialog > button { flex: none; margin-top: 8px; }
 #click-body { flex: 0 1 auto; grid-template-columns: minmax(0, 1fr); place-items: stretch; gap: 16px; margin-inline: -8px; padding-inline: 8px; }
 #click-practice, #click-home { display: grid; gap: 16px; }
+#click-home { grid-template-columns: minmax(0, 1fr); }
 #click-practice { gap: 8px; }
 #click-body > [hidden] { display: none; }
 /* 고르는 동안 창이 위아래로 움직이지 않게 위를 붙인다. */
@@ -377,29 +378,30 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
 #click-split text { font-size: 8px; text-anchor: middle; }
 .click-row > span { white-space: nowrap; }
 .click-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-#click-cells-help { margin: -4px 0 8px; color: var(--sub); font-size: 15px; }
-#click-cells { display: grid; grid-template-columns: repeat(var(--cols, 1), minmax(0, 1fr)); gap: 16px; }
-#click-cells > div { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); grid-template-rows: 28px 56px; gap: 4px 8px; }
-#click-cells b { grid-column: 1; place-self: center; width: 28px; border-radius: 14px; color: var(--sub); font-size: 15px; line-height: 28px; text-align: center; }
-#click-cells .on b { background: var(--blue); color: #fff; }
-#click-cells .on:first-child b { background: var(--red); }
-/* 세기는 채운 높이와 진하기로 보인다. */
-#click-cells button {
-  grid-row: 2; min-width: 0; min-height: 0; padding: 0; border-radius: 8px;
-  background: linear-gradient(var(--fill), var(--fill)) bottom / 100% var(--h) no-repeat border-box #fff;
+#click-accent-row { min-height: 44px; font-size: 16px; font-weight: 650; cursor: pointer; }
+#click-accent {
+  -webkit-appearance: none; appearance: none; flex: none; width: 52px; height: 32px; margin: 0; padding: 2px;
+  border-radius: 16px; background: var(--control); cursor: pointer; transition: background 0.15s;
 }
-#click-cells [data-power='3'] { --h: 100%; --fill: #123f85; }
-#click-cells [data-power='2'] { --h: 62%; --fill: var(--blue); }
-#click-cells [data-power='1'] { --h: 28%; --fill: #6596dc; }
-#click-cells [data-power='0'] { --h: 0%; --fill: #fff; }
+#click-accent::before { content: ''; display: block; width: 28px; height: 28px; border-radius: 50%; background: #fff; transition: transform 0.15s; }
+#click-accent:checked { background: var(--blue); }
+#click-accent:checked::before { transform: translateX(20px); }
 #click-tempo { justify-content: space-between; }
 #click-tempo .num-unit { gap: 4px; align-items: baseline; }
 #click-tempo input.num { min-height: 72px; font-size: 56px; }
+#click-tempo button { padding-inline: 12px; }
+#click-tempo .num-unit { flex: 1; min-width: 0; min-height: 72px; touch-action: pan-y; cursor: ew-resize; }
+#click-tempo-help { margin: -12px 0 0; color: var(--sub); font-size: 15px; text-align: center; }
+#click-dots { display: flex; justify-content: center; gap: 8px; }
+#click-dots i { flex: 0 1 24px; aspect-ratio: 1; border: 2px solid var(--control); border-radius: 50%; }
+#click-dots .on { border-color: var(--blue); background: var(--blue); }
+#click-dots.accent i:first-child { border-color: var(--red); }
+#click-dots.accent .on:first-child { background: var(--red); }
 #click-sounds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 #click-sounds button { min-width: 0; padding-inline: 4px; font-size: 15px; }
 @media (min-width: 620px) {
   #click-dialog { width: 560px; }
-  #click-dialog { --top: max(20px, 50dvh - 360px); }
+  #click-dialog { --top: max(20px, 50dvh - 330px); }
   #click-sounds { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
 #click-sounds [aria-pressed='true'] { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); color: var(--blue); }
@@ -477,8 +479,8 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
   body:has(> video:not([hidden])) { flex-direction: row; }
   #video { width: 24vw; height: auto; align-self: center; aspect-ratio: 4 / 3; }
   #scan-dialog { width: min(68rem, 100% - 40px); }
-  #click-dialog:not(.practice) { width: min(920px, 100% - 40px); }
-  #click-dialog:not(.practice) #click-body { grid-template: auto auto 1fr / minmax(0, 1fr) minmax(0, 1fr); gap: 16px 32px; }
+  #click-dialog:not(.practice) { width: min(800px, 100% - 40px); }
+  #click-dialog:not(.practice) #click-body { grid-template: auto auto auto 1fr / minmax(0, 1fr) minmax(0, 1fr); gap: 16px 32px; }
   #click-dialog:not(.practice) #click-options { grid-area: 1 / 2 / -1; }
   #click-dialog:not(.practice) #click-sounds { grid-template-columns: 1fr 1fr; }
   .scan-body { grid-template-columns: minmax(0, 1fr) minmax(0, 28%); }
@@ -543,9 +545,7 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
   .top:has(#open-click) h1 { font-size: 22px; }
   .top:has(#open-click) button { padding-inline: 12px; font-size: 15px; }
   #click-tempo input.num { font-size: 44px; }
-  #click-tempo .num-unit { min-width: 0; }
   .click-row { gap: 4px; }
-  #click-home { grid-template-columns: minmax(0, 1fr); }
   #click-home button { min-width: 44px; padding-inline: 0; }
   .click-row output { min-width: 44px; }
   .ctl .r { grid-template-columns: 142px minmax(0, 1fr); gap: 4px; }
