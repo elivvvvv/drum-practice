@@ -47,6 +47,7 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
   let context;
   let levelOf = usual;
   let volume = 1;
+  let out; // 모든 소리가 지나는 전체 크기. 예약해 둔 소리도 바로 바뀐다.
   let timer;
   let running = false;
   let turn = 0; // 읽는 동안 멈추거나 다시 시작하면 앞의 것을 버린다.
@@ -82,8 +83,8 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
     const source = new AudioBufferSourceNode(context, {
       buffer: gentle && soft ? soft : hard, playbackRate: gentle && !soft ? 0.85 : 1,
     });
-    const gain = volume * (gentle && soft ? level * 2 : level); // 여린 파일은 이미 절반(-6dB) 크기다.
-    source.connect(new GainNode(context, { gain })).connect(context.destination);
+    const gain = gentle && soft ? level * 2 : level; // 여린 파일은 이미 절반(-6dB) 크기다.
+    source.connect(new GainNode(context, { gain })).connect(out);
     source.start(Math.max(0, time));
     return source;
   }
@@ -176,6 +177,10 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
     const mine = turn;
     running = true;
     context = audio(); // 누르는 동작 안이어야 하므로 await보다 먼저
+    if (!out) {
+      out = new GainNode(context, { gain: volume });
+      out.connect(context.destination);
+    }
     // 다 준비됐으면 기다리지 않는다. 음악의 첫 박을 놓치지 않으려는 것이다.
     if (loadedId !== sound || context.state !== 'running') {
       try {
@@ -215,10 +220,14 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
       replan();
     },
     // level(beat, part, split)은 0~1, 0이면 내지 않는다. 재생 중이면 다음 소리부터. 멈춰도 남는다.
-    setLevels(level, all = 1) {
+    setLevels(level) {
       levelOf = level;
-      volume = all;
       replan();
+    },
+    // 전체 크기 0~1. 멈춰도 남는다.
+    setVolume(value) {
+      volume = value;
+      out?.gain.setTargetAtTime(volume, context.currentTime, 0.01);
     },
     // split: 1=4분음표, 2=8분, 3=셋잇단, 4=16분. from과 beat, onBeat의 단위는 언제나 박이다.
     start({ bpm, beats: count, split: parts = 1, from = 0 }) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { beatMap, clickTimes, createPlayer } from '../player.js';
+import { beatMap, clickTimes, createPlayer, mixVolumes } from '../player.js';
 
 class FakeVideo extends EventTarget {
   duration = 20;
@@ -375,6 +375,29 @@ test('준비가 끝나면 다음 바퀴부터 틈 없는 반복으로 갈아타�
   assert.equal(player.playing, true);
   assert.equal(video.plays > plays, true, '반복을 끄면 video로 이어진다');
   assert.equal(video.currentTime, 5);
+});
+
+test('함께 들을 때만 크기를 따로 바꾸고 더해도 1을 넘지 않는다', (t) => {
+  assert.deepEqual(mixVolumes({ music: 1, click: 1 }), { music: 0.5, click: 0.5 });
+  assert.deepEqual(mixVolumes({ music: 0.25, click: 0.5 }), { music: 0.25, click: 0.5 });
+  assert.deepEqual(mixVolumes({ music: 0, click: 0 }), { music: 0, click: 0 });
+  for (let music = 0; music <= 1; music += 0.05) for (let click = 0; click <= 1; click += 0.05) {
+    const mix = mixVolumes({ music, click });
+    assert.ok(mix.music + mix.click <= 1 + 1e-12);
+  }
+  const { parts } = loopParts(t);
+  const heard = {};
+  const { player, media } = setup(t, undefined, {
+    createLooper: (hooks) => Object.assign(parts.createLooper(hooks), { setVolume: (value) => { heard.music = value; } }),
+    createMetronome: () => ({ stop() {}, setVolume: (value) => { heard.click = value; } }),
+  });
+  player.load(media, null, media);
+  const bars = [{ start: 1, end: null, joinsNext: true }, { start: 3, end: null, joinsNext: true }];
+  for (const [mixed, expected] of [[true, { music: 0.2, click: 0.8 }], [false, { music: 1, click: 1 }]]) {
+    player.setMetronome({ bars, beats: 4, bpm: 120, split: 1, mixed });
+    player.setVolumes({ music: 0.25, click: 1 });
+    assert.deepEqual(heard, expected);
+  }
 });
 
 test('풀기에 실패하면 video로 반복한다', async (t) => {

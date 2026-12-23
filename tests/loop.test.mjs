@@ -69,9 +69,13 @@ class FakeContext extends EventTarget {
   baseLatency = 0;
   destination = {};
   started = [];
+  gains = [];
   resume() { return Promise.resolve(); }
   createGain() {
-    return { connect() {}, disconnect() {}, gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, cancelScheduledValues() {}, setTargetAtTime() {} } };
+    const node = { connect() {}, disconnect() {}, gain: { set: [], setValueAtTime(...args) { this.set.push(args); }, linearRampToValueAtTime(...args) { this.set.push(args); },
+      cancelScheduledValues() {}, setTargetAtTime(...args) { this.set.push(args); } } };
+    this.gains.push(node);
+    return node;
   }
   createBufferSource() {
     const source = { connect() {}, disconnect() {}, start: (...args) => { source.args = args; this.started.push(source); }, stop() { source.stopped = true; } };
@@ -151,6 +155,29 @@ test('반복: 바퀴 알림, 시각, 준비 재사용, 멈춤', async t => {
   assert.equal(looper.anchor, null);
   near(looper.time, 2.5);
   assert.ok(source.stopped);
+});
+
+test('소리 크기: 나는 중에 바꿔도 시작 램프는 그대로고, 다음 시작에도 남는다', async () => {
+  context.state = 'running';
+  const looper = createLooper({});
+  const range = { a: 2, b: 4, rate: 1 };
+  looper.setVolume(0.5);
+  await looper.load(media);
+  await looper.prepare(range);
+  looper.start(3);
+  const [ramp, out] = context.gains.slice(-2).map(({ gain }) => gain);
+  assert.equal(out.value, 0.5);
+  assert.deepEqual(ramp.set.map(([value]) => value), [0, 1]);
+  const started = context.started.length;
+  looper.setVolume(0.2);
+  assert.deepEqual(out.set, [[0.2, context.currentTime, 0.01]]);
+  assert.equal(ramp.set.length, 2);
+  assert.equal(context.started.length, started, '다시 시작하지 않는다');
+  looper.stop();
+  looper.setVolume(0.7);
+  looper.start(2);
+  assert.equal(context.gains.at(-1).gain.value, 0.7);
+  looper.stop();
 });
 
 test('늦은 준비와 늦은 풀기는 버린다', async () => {

@@ -168,16 +168,17 @@
         </div>
         <div class="count speed" data-step="sync" role="group" aria-label="빠르기" id="sync-rate">
           <span>빠르기</span>
-          <button type="button" id="sync-slower" aria-label="느리게">−</button>
+          <button type="button" id="sync-slower" aria-label="10 느리게">−10</button>
           <output id="sync-speed"></output>
-          <button type="button" id="sync-faster" aria-label="빠르게">+</button>
+          <button type="button" id="sync-faster" aria-label="10 빠르게">+10</button>
           <small aria-hidden="true" hidden></small>
         </div>
         <button type="button" data-step="sync" id="sync-mode"><span id="sync-mode-label">두 번 쳐서 맞추기</span><small id="sync-mode-hint" hidden>지금 맞춘 것을 지우고 두 줄만 칩니다</small></button>
         <button type="button" data-step="sync" id="sync-undo">방금 친 것 취소</button>
         <button type="button" data-step="sync" id="sync-stop">멈추기</button>
         <button type="button" data-step="sync" class="go" id="sync-fill">나머지는 자동으로</button>
-        <button type="button" class="go" id="step-next"></button>
+        <p id="step-why" hidden></p>
+        <button type="button" class="go" id="step-next" aria-describedby="step-why"></button>
       </footer>
     </main>
 
@@ -205,9 +206,9 @@
         <div class="r">
           <div class="count speed" role="group" aria-label="빠르기">
             <span>빠르기</span>
-            <button type="button" id="slower" aria-label="느리게">−</button>
+            <button type="button" id="slower" aria-label="10 느리게">−10</button>
             <label class="num-unit"><input class="num" id="speed" type="number" inputmode="numeric" step="1" autocomplete="off"><span aria-hidden="true">%</span></label>
-            <button type="button" id="faster" aria-label="빠르게">+</button>
+            <button type="button" id="faster" aria-label="10 빠르게">+10</button>
             <small aria-hidden="true" hidden></small>
           </div>
           <button type="button" class="go" id="play-toggle" disabled>재생</button>
@@ -225,16 +226,21 @@
   <div id="toast" role="status" hidden><span></span><button type="button" hidden>되돌리기</button></div>
 
   <dialog class="ask" id="fix-dialog" aria-labelledby="fix-heading">
-    <h2 id="fix-heading">무엇을 고칠까요?</h2>
+    <header class="ask-head">
+      <button type="button" class="ask-close" id="close-fix" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+      <h2 id="fix-heading" tabindex="-1" autofocus>무엇을 고칠까요?</h2>
+    </header>
     <div class="stack">
       <button type="button" id="fix-lines">줄 표시 고치기·지우기</button>
       <button type="button" id="fix-marks">반복 기호 넣기<small>도돌이표·달세뇨·코다</small></button>
       <button type="button" id="fix-sync">첫 박·BPM 고치기</button>
-      <button type="button" class="plain" id="close-fix">닫기</button>
     </div>
   </dialog>
   <dialog class="ask" id="click-dialog" aria-labelledby="click-heading">
-    <h2 id="click-heading">메트로놈</h2>
+    <header class="ask-head">
+      <button type="button" class="ask-close" id="close-click" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+      <h2 id="click-heading" tabindex="-1" autofocus>메트로놈</h2>
+    </header>
     <div class="body" id="click-body">
     <div id="click-practice">
       <h3 id="click-mode-label">듣기</h3>
@@ -242,6 +248,10 @@
         <button type="button" data-mode="music">음악</button>
         <button type="button" data-mode="click">메트로놈</button>
         <button type="button" data-mode="mixed" aria-describedby="click-why">함께</button>
+      </div>
+      <div id="click-mix">
+        <label><span>음악 소리</span><input type="range" id="mix-music" min="0" max="1" step="0.05"></label>
+        <label><span>메트로놈 소리</span><input type="range" id="mix-click" min="0" max="1" step="0.05"></label>
       </div>
       <p id="click-why" role="status"></p>
     </div>
@@ -251,7 +261,7 @@
         <label class="num-unit"><input class="num" id="click-bpm" type="number" inputmode="numeric" min="20" max="400" step="1" autocomplete="off" aria-label="BPM"><span aria-hidden="true">BPM</span></label>
         <button type="button" id="click-faster" aria-label="10 빠르게">+10</button>
       </div>
-      <p id="click-tempo-help">숫자를 좌우로 끌면 1씩 바뀝니다</p>
+      <p id="click-tempo-help">숫자를 좌우로 끌면 1씩, 두 번 누르면 원래 값</p>
       <div id="click-dots" aria-hidden="true"></div>
       <div class="click-row">
         <span id="click-beats-label">한 마디</span>
@@ -281,37 +291,41 @@
     </div>
     </div>
     <p id="click-state" role="status"></p>
-    <button type="button" class="plain" id="close-click">닫기</button>
   </dialog>
   <dialog class="ask" id="mark-dialog" aria-labelledby="mark-heading">
-    <h2 id="mark-heading"></h2>
+    <header class="ask-head">
+      <button type="button" class="ask-close" id="close-mark" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+      <h2 id="mark-heading" tabindex="-1" autofocus></h2>
+    </header>
     <h3 id="front-heading">마디 앞쪽에 있는 기호</h3>
     <div class="mark-list" id="marks-front" role="group" aria-labelledby="front-heading"></div>
     <h3 id="back-heading">마디 끝에 있는 기호</h3>
     <div class="mark-list" id="marks-back" role="group" aria-labelledby="back-heading"></div>
-    <div class="mark-foot">
     <div class="count" id="mark-times" role="group" aria-label="반복 횟수">
       <span>반복 횟수</span>
       <button type="button" id="times-less" aria-label="반복 줄이기">−</button>
       <output id="times"></output>
       <button type="button" id="times-more" aria-label="반복 늘리기">+</button>
     </div>
-    <button type="button" class="go" id="close-mark">확인</button>
-    </div>
   </dialog>
   <dialog class="ask" id="connect-dialog" aria-labelledby="connect-heading">
-    <h2 id="connect-heading">기기 연결</h2>
+    <header class="ask-head">
+      <button type="button" class="ask-close" id="close-connect" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+      <h2 id="connect-heading">기기 연결</h2>
+    </header>
     <p>맥과 아이패드에 같은 연결 코드를 한 번씩 넣으면 곡, 악보, 마디가 모두 똑같이 보입니다. 코드는 iCloud Drive의 ‘드럼반주’ 폴더 안 ‘연결코드’ 파일에 있습니다.</p>
     <div class="stack">
       <label for="connection-code">연결 코드</label>
-      <input id="connection-code" type="password" placeholder="여기를 눌러 붙여 넣기" aria-describedby="connection-state" autocomplete="off" autocapitalize="none" spellcheck="false">
+      <input id="connection-code" type="password" autofocus placeholder="여기를 눌러 붙여 넣기" aria-describedby="connection-state" autocomplete="off" autocapitalize="none" spellcheck="false">
       <p id="connection-state" role="status"></p>
       <button type="button" class="go" id="save-connection">연결하기</button>
-      <button type="button" class="plain" id="close-connect">닫기</button>
     </div>
   </dialog>
   <dialog class="ask" id="backup-dialog" aria-labelledby="backup-heading">
-    <h2 id="backup-heading">백업·복원</h2>
+    <header class="ask-head">
+      <button type="button" class="ask-close" id="close-backup" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+      <h2 id="backup-heading" tabindex="-1" autofocus>백업·복원</h2>
+    </header>
     <fieldset id="backup-fields" class="stack" aria-label="백업과 복원">
       <button type="button" id="prepare-backup">모든 곡 백업 만들기</button>
       <button type="button" class="go" id="share-backup" hidden>백업 파일 저장하기</button>
@@ -319,7 +333,6 @@
       <input type="file" id="restore-file" hidden>
     </fieldset>
     <p id="backup-state" role="status"></p>
-    <div class="stack"><button type="button" class="plain" id="close-backup">닫기</button></div>
   </dialog>
   <dialog id="scan-dialog" aria-labelledby="scan-heading">
     <header class="screen-header">

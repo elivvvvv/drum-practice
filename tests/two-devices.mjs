@@ -162,16 +162,16 @@ try {
   await a.click('#slower');
   await a.sync();
   await b.sync();
-  assert.equal((await b.find('아이패드 곡')).song.loop.rate, 0.9);
+  assert.equal((await b.find('아이패드 곡')).song.loop.rate, 70 / 80);
   await b.press('아이패드 곡');
   await b.until(`document.querySelector('#play-toggle').disabled === false`);
   await b.click('#slower');
   await b.sync();
   await a.sync();
-  assert.equal((await a.find('아이패드 곡')).song.loop.rate, 0.9);
+  assert.equal((await a.find('아이패드 곡')).song.loop.rate, 70 / 80);
   await a.click('#back-to-songs');
   await a.sync();
-  assert.equal((await a.find('아이패드 곡')).song.loop.rate, 0.8);
+  assert.equal((await a.find('아이패드 곡')).song.loop.rate, 60 / 80);
   await b.click('#back-to-songs');
   console.log('빠르기와 열어 둔 곡 통과');
 

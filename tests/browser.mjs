@@ -62,21 +62,88 @@ const until = async (expression, label = expression) => {
   }
   throw new Error(`기다렸지만 안 됨: ${label}`);
 };
-const mouse = async (type, [x, y]) => send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: 1, clickCount: 1 });
-const center = (selector) => run(`(() => {
+const mouse = async (type, [x, y], timestamp) => send('Input.dispatchMouseEvent', { type, x, y, timestamp, button: 'left', buttons: 1, clickCount: 1 });
+// 열린 창의 모션이 끝난 자리를 누른다.
+const settled = () => run(`Promise.all((document.querySelector('dialog[open]')?.getAnimations() ?? []).map(({ finished }) => finished.catch(() => {}))).then(() => {})`);
+const center = (selector) => settled().then(() => run(`(() => {
   const node = document.querySelector('${selector}');
   const r = node.getBoundingClientRect();
   const point = [r.x + r.width / 2, r.y + r.height / 2];
   if (!r.width || !node.contains(document.elementFromPoint(...point))) throw new Error('누를 수 없음: ${selector}');
   return point;
-})()`);
+})()`));
 // 실제 손가락처럼 그 자리에 보이는 것을 누른다.
 const tap = async (selector) => {
   const point = await center(selector);
   await mouse('mousePressed', point);
   await mouse('mouseReleased', point);
   await wait(60);
+  if (selector.startsWith('#close-')) await until(`!document.querySelector('dialog[open]')`);
 };
+// 숫자와 버튼을 마우스나 손가락으로 끌고, 꾹 누르고, 두 번 누른다. during은 떼기 전에 부른다.
+const put = (touch, type, [x, y], timestamp) => touch
+  ? send('Input.dispatchTouchEvent', { type: { Pressed: 'touchStart', Moved: 'touchMove', Released: 'touchEnd' }[type], timestamp, touchPoints: type === 'Released' ? [] : [{ x, y }] })
+  : mouse(`mouse${type}`, [x, y], timestamp);
+const typing = () => run(`document.activeElement.matches('input:not([type=range])')`);
+async function dragNumber(selector, moves, { touch = false, during } = {}) {
+  const [x, y] = await center(selector);
+  await put(touch, 'Pressed', [x, y]);
+  for (const dx of moves) await put(touch, 'Moved', [x + dx, y]);
+  await during?.();
+  await put(touch, 'Released', [x + moves.at(-1), y]);
+  await wait(60);
+  assert.equal(await typing(), false, '끌면 글자판이 뜨지 않는다');
+}
+async function holdButton(selector, { touch = false, during } = {}) {
+  const point = await center(selector);
+  await put(touch, 'Pressed', point);
+  await wait(900);
+  await during?.();
+  await put(touch, 'Released', point);
+  await wait(60);
+}
+async function tapTwice(selector, touch = false) {
+  await run(`document.querySelector('${selector}').scrollIntoView({ block: 'nearest' })`);
+  const point = await center(selector);
+  for (let i = 0; i < 2; i++) {
+    await put(touch, 'Pressed', point);
+    await put(touch, 'Released', point);
+  }
+  await wait(60);
+  assert.equal(await typing(), false, `두 번 누르면 글자판이 남지 않는다: ${selector}`);
+}
+// 손가락으로 한 번 누르면 두 번째 누름을 기다린 뒤 글자판을 띄우고, 두 번 누르면 띄우지 않는다.
+async function checkKeys(selector, input) {
+  const watch = () => run(`(() => {
+    window.keysSeen = [];
+    window.keysWatch?.disconnect();
+    window.keysWatch = new MutationObserver(() => keysSeen.push([document.querySelector('${input}').inputMode, document.activeElement.matches('${input}')]));
+    keysWatch.observe(document.querySelector('${input}'), { attributes: true, attributeFilter: ['inputmode'] });
+  })()`);
+  const keys = await run(`document.querySelector('${input}').inputMode`);
+  await wait(400);
+  await watch();
+  const point = await center(selector);
+  await put(true, 'Pressed', point);
+  await put(true, 'Released', point);
+  await until(`document.activeElement.matches('${input}') && document.querySelector('${input}').inputMode === '${keys}'`, '한 번 누르면 글자판');
+  assert.deepEqual(await run('keysSeen'), [['none', false], [keys, true]]);
+  await run(`document.querySelector('${input}').blur()`);
+  await wait(400);
+  await watch();
+  await tapTwice(selector, true);
+  await wait(400);
+  assert.ok((await run('keysSeen')).every(([mode, focused]) => mode === 'none' || !focused), '두 번 누르면 글자판을 띄우지 않는다');
+  assert.equal(await run(`document.querySelector('${input}').inputMode`), keys);
+}
+const toastClear = async () => assert.deepEqual(await run(`(() => {
+  const toast = document.querySelector('#toast').getBoundingClientRect();
+  return [...document.querySelectorAll('#pad, #step button')].filter((node) => {
+    const r = node.getBoundingClientRect();
+    return node.checkVisibility() && r.left < toast.right && r.right > toast.left && r.top < toast.bottom && r.bottom > toast.top;
+  }).map((node) => node.id);
+})()`), [], '알림이 치는 판과 버튼을 덮지 않는다');
+const hideToast = () => run(`document.querySelector('#toast').hidden = true`);
 // 전화에서는 새로 맞추기 카드까지 내려야 보인다.
 const tapMode = async () => {
   await run(`document.querySelector('#sync-mode').scrollIntoView({ block: 'nearest' })`);
@@ -124,7 +191,8 @@ async function assertSpeed(prefix, value, original = null) {
   })()`);
   assert.deepEqual(state, original === null
     ? { shown: String(value), group: '빠르기', value, note: '', visible: false, fits: true }
-    : { shown: String(value), group: 'BPM', value: `${value} BPM, 원본 ${original} BPM`, note: `원본 ${original}`, visible: true, fits: true });
+    : { shown: String(value), group: 'BPM', value: `${value} BPM, 원본 ${original} BPM`,
+      note: prefix && value === original ? '원본이 최고' : `원본 ${original}`, visible: true, fits: true });
 }
 
 async function lineBar() {
@@ -214,6 +282,7 @@ async function assertEarlierFirst() {
 
 async function check(name) {
   await wait(120);
+  await settled();
   const found = await run(`(() => {
     const light = (c) => { const v = c.match(/[\\d.]+/g).slice(0, 3).map((x) => { x /= 255; return x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; }); return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
     const back = (e) => { for (; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; const a = c.match(/[\\d.]+/g); if (a.length < 4 || +a[3] === 1) return c; } return 'rgb(255,255,255)'; };
@@ -228,6 +297,8 @@ async function check(name) {
       const width = e.closest('.num-unit')?.getBoundingClientRect().width ?? r.width;
       if (width < 44 || r.height < 43.9) out.push('작음 ' + label(e) + ' ' + Math.round(width) + 'x' + Math.round(r.height));
       if (!e.closest('.songs, .thumbs, .body, .mark-list') || e.closest('.paper-body, .sync')) if (r.right > innerWidth + 1 || r.bottom > innerHeight + 1 || r.left < -1 || r.top < -1) out.push('화면 밖 ' + label(e));
+      const pane = e.closest('.step .body, dialog');
+      if (pane && !e.closest('.wave, .paper-body') && (r.right > pane.getBoundingClientRect().right + 1 || r.left < pane.getBoundingClientRect().left - 1)) out.push('옆으로 잘림 ' + label(e));
       if (e.tagName === 'BUTTON' && e.scrollWidth > e.clientWidth + 1 && !e.matches('.song')) out.push('글자 넘침 ' + label(e));
     }
     const visibleControls = controls.filter((e) => !e.closest('#toast, .thumbs, .mark-list')).map((e) => {
@@ -371,6 +442,27 @@ async function closeBackdrop(id, from) {
   await until(`!document.querySelector('${id}').open`);
   assert.equal(await run('backdropTarget'), id.slice(1));
 }
+// 창의 머리줄을 끌어내린다. 떼기 전에 쉬지 않으면(rest 0) 튕긴 것이 된다.
+async function pullDown(id, dy, { touch = false, rest = 150, from = 'h2', during } = {}) {
+  const [x, y] = await center(`${id} ${from}`);
+  // 튕길 때는 기기가 바빠도 같은 빠르기가 되게 16ms마다 움직인 것으로 적는다.
+  const began = Date.now() / 1000;
+  const at = (step) => (rest ? undefined : began + step * 0.016);
+  await put(touch, 'Pressed', [x, y], at(0));
+  for (let i = 1; i <= 4; i++) {
+    await put(touch, 'Moved', [x, y + dy * i / 4], at(i));
+    await wait(10);
+  }
+  await wait(rest);
+  await during?.();
+  await put(touch, 'Released', [x, y + dy], at(5));
+}
+const sheetNow = (id) => run(`(() => {
+  const dialog = document.querySelector('${id}');
+  return { open: dialog.open, y: Math.round(new DOMMatrix(getComputedStyle(dialog).transform).m42),
+    dim: +getComputedStyle(dialog, '::backdrop').opacity, inline: dialog.style.transform, state: dialog.className.replace(/ask|practice/g, '').trim() };
+})()`);
+const still = { open: true, y: 0, dim: 1, inline: '', state: '' };
 const touchPaper = async (x, y) => {
   await pressAt(await paperAt(x, y));
   await wait(60);
@@ -536,29 +628,150 @@ async function directPracticeBpm() {
   await until(`!document.querySelector('#play-toggle').disabled`);
   await assertSpeed('', 210, 240);
   await tap('#slower');
-  await assertSpeed('', 192, 240);
+  await assertSpeed('', 200, 240);
   await typeSpeed('209');
   await enter();
   await tap('#faster');
-  await assertSpeed('', 216, 240);
+  await assertSpeed('', 210, 240);
   for (const value of ['', '숫자']) {
     await typeSpeed(value);
     await tap('#practice-title');
-    await assertSpeed('', 216, 240);
+    await assertSpeed('', 210, 240);
   }
+  // 적던 숫자를 끝내지 않고 버튼을 눌러도 적던 값부터 센다.
+  await typeSpeed('183');
+  await run(`(() => {
+    const button = document.querySelector('#faster');
+    for (const type of ['pointerdown', 'pointerup']) button.dispatchEvent(new PointerEvent(type, { isPrimary: true, bubbles: true }));
+    button.dispatchEvent(new MouseEvent('click', { detail: 1 }));
+  })()`);
+  await assertSpeed('', 190, 240);
   await typeSpeed('500');
   await enter();
   assert.equal(await text('#toast span'), '60~360 BPM 사이로 맞춥니다.');
   await assertSpeed('', 360, 240);
+  assert.equal(await run(`document.querySelector('#faster').disabled`), true, '가장 빠르면 +10은 꺼진다');
   await tap('#slower');
-  await assertSpeed('', 336, 240);
+  await assertSpeed('', 350, 240);
+  // 끝값을 적다가 꺼지는 버튼을 눌러도 화면과 실제 빠르기가 같다. Safari는 이때 손을 뗀 것을 알리지 않는다.
+  await typeSpeed('120');
+  await enter();
+  await typeSpeed('360');
+  await run(`document.querySelector('#faster').dispatchEvent(new PointerEvent('pointerdown', { isPrimary: true, bubbles: true }))`);
+  await wait(500);
+  await assertSpeed('', 360, 240);
+  await tap('#slower');
+  await dragNumber('#speed', [60, 120]);
+  await assertSpeed('', 360, 240);
+  await dragNumber('#speed', [20, 12]);
+  await assertSpeed('', 360, 240);
   await typeSpeed('1');
   await enter();
   await assertSpeed('', 60, 240);
   assert.deepEqual(await run(`['#slower', '#faster'].map((id) => document.querySelector(id).disabled)`), [true, false]);
+  await typeSpeed('72');
+  await enter();
+  await holdButton('#slower');
+  await assertSpeed('', 60, 240);
+  assert.equal(await run(`document.querySelector('#slower').disabled`), true);
   await typeSpeed('240');
   await enter();
   assert.equal(await rate(), 1);
+  await checkDial('', 240);
+  // 적다가 두 번 누르면 적던 것은 버리고 원본으로 간다.
+  await typeSpeed('150');
+  await tapTwice('#speed');
+  await assertSpeed('', 240, 240);
+  assert.equal((await stored('<b>시험</b> 곡')).song.loop.rate, 1);
+  await checkKeys('#speed', '#speed');
+  // 끌던 중에 곡을 닫으면 끌던 값은 버린다. 다시 연 곡에도 넘어가지 않는다.
+  await dragNumber('#speed', [-40], { during: async () => {
+    assert.equal(await speedValue(), '235');
+    await run(`document.querySelector('#back-to-songs').click()`);
+    await until(`!document.querySelector('#home').hidden`);
+    await openSong('<b>시험</b> 곡');
+    await until(`!document.querySelector('#play-toggle').disabled`);
+  } });
+  await wait(150);
+  await assertSpeed('', 240, 240);
+  assert.equal((await stored('<b>시험</b> 곡')).song.loop.rate, 1);
+}
+
+// 연습·맞추기 화면의 −10, 숫자, +10. 원본에서 시작해 원본으로 끝난다.
+async function checkDial(prefix, original) {
+  const [slower, number, faster] = ['slower', 'speed', 'faster'].map((name) => `#${prefix}${name}`);
+  const speed = (value) => assertSpeed(prefix, value, original);
+  const below = Math.ceil(original / 10) * 10 - 10;
+  await wait(200); // 앞에서 바꾼 빠르기의 저장이 끝난 뒤부터 센다.
+  await run(`(() => {
+    window.applied = [];
+    window.puts = 0;
+    const video = document.querySelector('#video');
+    const { get, set } = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'playbackRate');
+    Object.defineProperty(video, 'playbackRate', { configurable: true, get, set(rate) { applied.push(rate); set.call(this, rate); } });
+    window.realPut ??= IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) { puts++; return realPut.apply(this, args); };
+  })()`);
+  // 손을 뗀 뒤 한 번만 적용하고, 연습 화면은 저장도 한 번만 한다.
+  const once = async (work, count = 1) => {
+    await run('applied.length = puts = 0');
+    await work();
+    await wait(100);
+    const [rates, saves] = await run('[applied, puts]');
+    assert.deepEqual([rates.length, saves], [count, prefix ? 0 : count]);
+    return rates[0];
+  };
+  const waiting = (value) => async () => {
+    if (value) assert.equal(await run(`(({ value, textContent }) => +(value ?? textContent))(document.querySelector('${number}'))`), value);
+    // 그 사이 화면을 다시 그려도 숫자가 돌아가지 않는다.
+    const shown = await run(`(() => {
+      const node = document.querySelector('${number}');
+      const before = node.value ?? node.textContent;
+      document.querySelector('#video').dispatchEvent(new Event('durationchange'));
+      return [before, node.value ?? node.textContent];
+    })()`);
+    assert.equal(shown[0], shown[1]);
+    assert.deepEqual(await run('[applied.length, puts]'), [0, 0], '떼기 전에는 적용하지 않는다');
+  };
+  await speed(original);
+  assert.equal(await once(() => tap(slower)), below / original);
+  await speed(below);
+  assert.equal(await once(() => tap(faster)), 1, '원본에서 멈춘다');
+  const last = () => run(`document.querySelector('${faster}').disabled`);
+  assert.equal(await last(), Boolean(prefix), '맞추기는 원본이 최고다');
+  if (!prefix) {
+    // 원본에서 다시 누르면 더 빨라지고, 150%에서만 꺼진다.
+    const next = Math.floor(original / 10) * 10 + 10;
+    assert.equal(await once(() => tap(faster)), next / original);
+    await speed(next);
+    await holdButton(faster);
+    const fast = +await run(`document.querySelector('${number}').value`);
+    assert.ok(fast >= next + 20 && fast <= original * 1.5, `원본 넘어 꾹 누르기 ${fast}`);
+    while (!await last()) await tap(faster);
+    await speed(original * 1.5);
+    await tapTwice(number);
+    await speed(original);
+  }
+  for (const touch of [false, true]) {
+    assert.equal(await once(() => dragNumber(number, [-12, -26], { touch, during: waiting(original - 3) })), (original - 3) / original);
+    await speed(original - 3);
+    await once(() => dragNumber(number, [-30, 0], { touch }), 0);
+    await speed(original - 3);
+    assert.equal(await once(() => tapTwice(number, touch)), 1);
+    await speed(original);
+    await once(() => tapTwice(number, touch), 0);
+    await speed(original);
+    await once(() => holdButton(slower, { touch, during: waiting() }));
+    const held = await run(`(({ value, textContent }) => +(value ?? textContent))(document.querySelector('${number}'))`);
+    assert.ok(held % 10 === 0 && held <= below - 10 && held >= below - 50, `꾹 누르기 ${held}`);
+    await once(() => tapTwice(number, touch));
+    // 꾹 누르다 원본에 닿은 뒤에 떼도 적용된다.
+    await dragNumber(number, [-30, -60], { touch });
+    await speed(original - 7);
+    assert.equal(await once(() => holdButton(faster, { touch, during: waiting(original) })), 1);
+    await speed(original);
+  }
+  await run(`delete document.querySelector('#video').playbackRate; IDBObjectStore.prototype.put = realPut`);
 }
 const row = (r) => (r + 1) / 6 + 0.012;
 
@@ -675,7 +888,7 @@ async function newSong() {
   await tap('#get-youtube');
   assert.match(await text('#connection-state'), /연결해 주세요/);
   await check('연결 코드');
-  await run(`document.querySelector('#connect-dialog').requestClose = undefined`);
+  assert.equal(await run('document.activeElement.id'), 'connection-code', '바로 붙여 넣을 수 있다');
   await closeBackdrop('#connect-dialog');
   await tap('#get-youtube');
   await run(`document.querySelector('#connection-code').value = 'https://server.example/drum#test'`);
@@ -713,12 +926,31 @@ async function newSong() {
     await typeCount('#count', value);
     assert.equal(await run(`document.querySelector('#count').value`), '7');
   }
-  await typeCount('#count', 4);
+  // 두 번 누르면 고치기 전 마디 수로, 잘못 눌렀으면 되돌리기로 돌아온다.
+  for (const touch of [false, true]) {
+    await tapTwice('#count', touch);
+    assert.equal(await run(`document.querySelector('#count').value`), '4');
+    await tap('#toast button');
+    assert.equal(await run(`document.querySelector('#count').value`), '7');
+  }
+  await tapTwice('#count');
+  await hideToast();
+  await tapTwice('#count');
+  assert.equal(await run(`document.querySelector('#toast').hidden`), true, '이미 원래 값이면 아무 일도 없다');
   await tap('#count-less');
   await tap('#count-less');
   await touchPaper(0.5, row(1));
   assert.equal(await text('#count-label'), '한 줄에');
   assert.equal(await run(`document.querySelector('#count').value`), '4');
+  // 줄을 고르지 않았으면 기본값 4로 간다. 되돌리면 함께 바뀐 줄과 한 줄에 몇 마디인지도 돌아온다.
+  const counts = () => run(`[...document.querySelectorAll('.box')].map((box) => box.querySelectorAll('u').length + 1)`);
+  await typeCount('#count', 6);
+  assert.deepEqual(await counts(), [6, 2, 6]);
+  await tapTwice('#count');
+  assert.deepEqual(await counts(), [4, 2, 4]);
+  await tap('#toast button');
+  assert.deepEqual([await counts(), await run(`document.querySelector('#count').value`)], [[6, 2, 6], '6']);
+  await tapTwice('#count');
   await touchPaper(0.5, row(3));
   await run(`document.querySelectorAll('.box button')[3].click()`);
   assert.equal(await run(`document.querySelectorAll('.box').length`), 3);
@@ -740,7 +972,24 @@ async function newSong() {
   assert.equal(await run(`document.querySelector('#bpm').placeholder`), '눌러서 적기');
   await typeBpm(20);
   assert.match(await text('#step-state'), /30에서 300/);
+  // 새 곡은 두 번 누르면 BPM은 적기 전, 박 수는 4로 간다.
+  const bpmText = () => run(`document.querySelector('#bpm').value`);
+  await tapTwice('#bpm');
+  assert.deepEqual([await bpmText(), await text('#step-state')], ['', '']);
   await typeBpm(240);
+  for (const touch of [false, true]) {
+    await tapTwice('#bpm', touch);
+    assert.equal(await bpmText(), '');
+    assert.equal((await stored('<b>시험</b> 곡')).song.tempo, undefined);
+    await tap('#toast button');
+    assert.equal(await bpmText(), '240');
+  }
+  await tap('#beats-more');
+  await tap('#beats-more');
+  assert.equal(await text('#beats'), '6박');
+  await tapTwice('#beats');
+  assert.equal(await text('#beats'), '4박');
+  assert.deepEqual((await stored('<b>시험</b> 곡')).song.tempo, { bpm: 240, beats: 4 });
   await assertSpeed('sync-', 240, 240);
   assert.deepEqual(await positions('#sync-slower', '#sync-faster'), unknownSpeedButtons);
   assert.equal(await text('#step-state'), '');
@@ -754,10 +1003,9 @@ async function newSong() {
   await tap('#sync-play');
   // 치는 중에도 느리게 할 수 있고, 친 시각은 원래 음악 기준이다.
   const playback = () => run(`(({ playbackRate, paused }) => [playbackRate, paused])(document.querySelector('#video'))`);
-  for (let i = 0; i < 5; i++) await tap('#sync-slower');
+  for (let i = 0; i < 12; i++) await tap('#sync-slower');
   assert.deepEqual(await playback(), [0.5, false]);
   await assertSpeed('sync-', 120, 240);
-  assert.equal(await run(`document.querySelector('#sync-slower').disabled`), true);
   await at(3);
   assert.equal(await run(`document.querySelector('#toast').hidden`), true);
   await check('첫 박 치기');
@@ -766,7 +1014,7 @@ async function newSong() {
   assert.equal(await run(`document.activeElement.id`), 'sync-faster', '빠르기 버튼을 옮겨도 초점을 유지한다');
   near([await firstValue()], [3], 0.3);
   assert.deepEqual(await playback(), [0.5, false], '확인할 때도 느린 채로 듣는다');
-  for (let i = 0; i < 5; i++) await tap('#sync-faster');
+  await tapTwice('#sync-speed');
   assert.deepEqual(await playback(), [1, false]);
   assert.equal(await run(`document.querySelector('#first-row').checkVisibility()`), true, '한 번만 치면 끝난다');
   assert.equal(await run(`document.querySelector('#video').paused`), false, '치고 나면 이어서 들으며 확인한다');
@@ -803,6 +1051,13 @@ async function newSong() {
   await openSong('시험');
   await ready();
   assert.equal(await run(`document.querySelector('#bpm').value`), '240');
+  // 만들던 곡은 다시 열었을 때의 값이 원래 값이다.
+  for (const selector of ['#bpm', '#beats', '#first', '#tuned-count']) await tapTwice(selector);
+  assert.equal(await run(`document.querySelector('#toast').hidden`), true);
+  assert.deepEqual((await stored('<b>시험</b> 곡')).song, drafted);
+  await typeBpm(200);
+  await tapTwice('#bpm');
+  assert.deepEqual((await stored('<b>시험</b> 곡')).song, drafted);
   // 악보가 음악보다 길면 알려 주고 막는다.
   await typeBpm(60);
   assert.match(await text('#step-state'), /음악보다 깁니다/);
@@ -821,6 +1076,13 @@ async function newSong() {
   await check('첫 박 초 적용');
   near((await stored('<b>시험</b> 곡')).song.draft.lines.map(({ start }) => start), [3.5, 7.5, 9.5, 13.5, 17.5]);
   await assertEarlierFirst();
+  // 고친 첫 박은 두 번 누르면 친 때의 값으로 간다.
+  for (const touch of [false, true]) {
+    await tapTwice('#first', touch);
+    near((await stored('<b>시험</b> 곡')).song.draft.lines.map(({ start }) => start), [0, 4, 6, 10, 14].map((start) => first + start), 1e-6);
+    await tap('#toast button');
+    assert.equal(await firstValue(), 3.5);
+  }
   const bpmControlPositions = await positions('#sync-play', '#sync-rate', '#sync-mode');
   await run(`document.querySelector('#sync-redo').scrollIntoView({ block: 'nearest' })`);
   await tap('#sync-redo');
@@ -1129,9 +1391,16 @@ async function manualSync() {
   const [skipped, early] = await draft();
   assert.equal(skipped, null);
   assert.ok(early > 0 && early < 0.5);
+  await tapTwice('#fill-from-value');
+  assert.equal(await text('#fill-from-value'), '2번째 줄부터', '친 줄이 있으면 치기 시작을 바꾸지 않는다');
   await tap('#sync-undo');
   assert.deepEqual(await draft(), [null, null, null, null, null]);
   assert.deepEqual(await pickerButtons(), [false, false]);
+  for (const touch of [false, true]) {
+    await tapTwice('#fill-from-value', touch);
+    assert.equal(await text('#fill-from-value'), '1번째 줄부터');
+    await tap('#fill-from-more');
+  }
   await hit(18.842);
   const secondHit = await draft();
   assert.deepEqual([secondHit[0], ...secondHit.slice(2)], [null, null, null, null]);
@@ -1144,6 +1413,7 @@ async function manualSync() {
   assert.equal(await fillHidden(), true);
   assert.deepEqual(await tappingLayout(), layout);
   await check('2번째 줄 친 뒤');
+  await toastClear();
   await hit(26.842);
   assert.ok(Math.abs(await padTop() - top) <= 2);
   assert.equal(await fillHidden(), false);
@@ -1160,6 +1430,7 @@ async function manualSync() {
   assert.equal(await text('#sync-play'), '이어서 재생');
   assert.deepEqual(await draft(), before, '음악이 끝나도 친 줄만 남는다');
   await check('직접 치기 멈춤');
+  await toastClear();
   await open();
   await openSong(title);
   await ready();
@@ -1199,6 +1470,18 @@ async function manualSync() {
   near(filledStarts, [first, second, third, third + 4 * step, third + 8 * step]);
   const filled = await stored(title);
   assert.equal(await bpm(), displayedBpm(4));
+  // 2번째 줄부터 쳐서 채운 첫 박이 원래 값이다. 치던 줄의 시각으로 가지 않는다.
+  await hideToast();
+  await tapTwice('#first');
+  assert.equal(await run(`document.querySelector('#toast').hidden`), true);
+  assert.deepEqual(await stored(title), filled);
+  for (const touch of [false, true]) {
+    await tap('#first-more');
+    assert.notDeepEqual(await draft(), filledStarts);
+    await tapTwice('#first', touch);
+    near(await draft(), filledStarts, 1e-6);
+    await hideToast();
+  }
   await tap('#bpm');
   await run(`document.querySelector('#bpm').blur()`);
   assert.equal(await bpm(), displayedBpm(4));
@@ -1212,6 +1495,28 @@ async function manualSync() {
   assert.ok(await bpm() < 30);
   assert.equal(await text('#step-state'), '');
   assert.deepEqual(await stored(title), filled, '보이는 BPM과 박 수만 바뀌어도 저장된 시각은 그대로다');
+  // 적은 BPM으로 다시 맞춘 줄은 BPM을 두 번 누르면 손으로 맞춘 시각으로 돌아온다.
+  await tapTwice('#beats');
+  assert.equal(await bpm(), displayedBpm(4));
+  await tap('#toast button');
+  assert.deepEqual([await text('#beats'), await bpm()], ['1박', displayedBpm(1)]);
+  await tapTwice('#beats');
+  assert.equal(await bpm(), displayedBpm(4));
+  await hideToast();
+  await tapTwice('#bpm');
+  assert.deepEqual(await stored(title), filled);
+  for (const touch of [false, true]) {
+    await typeBpm(100);
+    near(await draft(), [0, 8, 12, 16, 20].map((bar) => first + bar * 2.4));
+    await tapTwice('#bpm', touch);
+    assert.deepEqual(await stored(title), filled);
+    assert.equal(await bpm(), displayedBpm(4));
+    await tap('#toast button');
+    assert.equal(await bpm(), 100);
+    assert.equal((await stored(title)).song.tempo.bpm, 100);
+    await tapTwice('#bpm', touch);
+    assert.deepEqual(await stored(title), filled);
+  }
   await tap('#step-next');
   await until(`!document.querySelector('#practice').hidden`);
   const saved = await stored(title);
@@ -1368,6 +1673,19 @@ async function beatAndWaveform() {
   await tap('#toast button');
   assert.deepEqual(await draft(), filled);
 
+  // 1번 표만 옮긴 뒤 첫 박을 두 번 눌러도 다른 줄은 밀리지 않는다.
+  await at(filled[0] + 0.02);
+  await waveDrag(await center(wavePoint(1)), 0.5);
+  const firstMoved = await draft();
+  near([firstMoved[0]], [filled[0] + 0.5], 0.05);
+  await tapTwice('#first');
+  assert.deepEqual(await draft(), firstMoved);
+  assert.deepEqual(firstMoved.slice(1), filled.slice(1));
+  await tap('#toast button');
+  assert.deepEqual(await draft(), filled);
+  await run(`document.querySelectorAll('#step, #step *').forEach((node) => { if (node.scrollTop) node.scrollTop = 0; })`);
+  await at(filled[2] + 0.02);
+
   await run(`document.querySelector('${wavePoint(3)}').focus()`);
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
@@ -1399,6 +1717,8 @@ async function beatAndWaveform() {
   assert.deepEqual(await draft(), [...filled.slice(0, 2), ...Array(6).fill(null)]);
   near([await waveTime()], [filled[1]], 0.6);
   await check('이 줄부터 다시 치기');
+  // 치는 동안 알림이 톡! 판을 덮지 않는다.
+  await toastClear();
   await tap('#toast button');
   assert.deepEqual(await syncControlParents(), reviewControlParents);
   assert.deepEqual(await positions('#sync-play', '#sync-rate', '#sync-mode', '#sync-redo-line'), manualControlPositions);
@@ -1587,7 +1907,7 @@ async function weakParts() {
   await tap('#slower');
   assert.equal(await activeCard(), '2번 마디');
   assert.equal(await text('#tip'), '2번 마디 · 2/4번째 · 다음 4–5번 마디');
-  await assertSpeed('', 216, 240);
+  await assertSpeed('', 230, 240);
   await check('첫 약한 조각 반복');
   await turn(1, 4);
   await turn(2, 1);
@@ -1650,8 +1970,15 @@ async function weakParts() {
 const spySounds = `(() => {
   window.sounds = [];
   const { start, stop } = AudioBufferSourceNode.prototype;
+  const { connect } = AudioNode.prototype;
+  AudioNode.prototype.connect = function (to, ...rest) {
+    this.to = to;
+    return connect.call(this, to, ...rest);
+  };
   AudioBufferSourceNode.prototype.start = function (when = 0, ...rest) {
-    this.record = { when, short: this.buffer.duration < 0.3, on: true };
+    let out = this;
+    while (out.to instanceof GainNode) out = out.to; // 전체 크기를 정하는 마지막 gain
+    this.record = { when, short: this.buffer.duration < 0.3, on: true, out };
     sounds.push(this.record);
     return start.call(this, when, ...rest);
   };
@@ -1702,33 +2029,55 @@ async function homeMetronome() {
   await tap('#click-sounds button:nth-child(2)');
   await run(`document.querySelector('#click-body').scrollTop = 0`);
   await until(`sounds.filter((s) => s.short).length === 1`, '고른 소리를 한 번 들려준다');
-  // 한 번 누르면 10, 꾹 누르면 계속, 끌면 1씩, 짧게 누르면 적기
+  // 한 번 누르면 10단위, 꾹 누르면 계속, 끌면 1씩, 두 번 누르면 100, 짧게 누르면 적기
   await tap('#click-faster');
   assert.equal(await bpmNow(), 110);
   await tap('#click-slower');
   assert.equal(await bpmNow(), 100);
-  const faster = await center('#click-faster');
-  await mouse('mousePressed', faster);
-  await wait(900);
-  await mouse('mouseReleased', faster);
+  await holdButton('#click-faster');
   const held = await bpmNow();
   assert.ok(held >= 120 && held <= 160 && held % 10 === 0, `꾹 누르기 ${held}`);
   await wait(400);
   assert.equal(await bpmNow(), held, '떼면 멈춘다');
-  const number = await center('#click-bpm');
   for (const [touch, dx, by] of [[false, 41, 5], [false, -57, -7], [true, 25, 3], [true, -81, -10]]) {
     const from = await bpmNow();
-    const send1 = (type, x) => send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: number[1] }] });
-    if (touch) await send1('touchStart', number[0]); else await mouse('mousePressed', number);
-    for (const part of [0.5, 1]) {
-      const x = number[0] + dx * part;
-      if (touch) await send1('touchMove', x); else await mouse('mouseMoved', [x, number[1]]);
-    }
-    if (touch) await send1('touchEnd'); else await mouse('mouseReleased', [number[0] + dx, number[1]]);
-    await wait(60);
+    await dragNumber('#click-bpm', [dx / 2, dx], { touch });
     assert.equal(await bpmNow(), from + by, `끌기 ${touch} ${dx}`);
-    assert.notEqual(await run('document.activeElement.id'), 'click-bpm', '끌면 글자판이 뜨지 않는다');
   }
+  for (const touch of [false, true]) {
+    await typeCount('#click-bpm', 103);
+    await tap('#click-faster');
+    assert.equal(await bpmNow(), 110);
+    await typeCount('#click-bpm', 103);
+    await tap('#click-slower');
+    assert.equal(await bpmNow(), 100);
+    await typeCount('#click-bpm', 137);
+    // 숫자 옆 글자를 눌러도, 적는 중이어도 같다.
+    await tapTwice('#click-tempo .num-unit span', touch);
+    assert.equal(await bpmNow(), 100);
+    await typeCount('#click-bpm', 137);
+    await tap('#click-bpm');
+    assert.equal(await run('document.activeElement.id'), 'click-bpm');
+    await wait(400);
+    await tapTwice('#click-bpm', touch);
+    assert.equal(await bpmNow(), 100);
+    await tap('#click-beats-more');
+    await tap('#click-beats-more');
+    assert.equal(await text('#click-beats'), '6박');
+    await tapTwice('#click-beats', touch);
+    assert.equal(await text('#click-beats'), '4박');
+  }
+  await checkKeys('#click-bpm', '#click-bpm');
+  // 천천히 두 번 누르거나, 눌렀다 끌면 되돌리지 않는다.
+  await typeCount('#click-bpm', 137);
+  for (let i = 0; i < 2; i++) {
+    await tap('#click-bpm');
+    await wait(400);
+  }
+  assert.deepEqual([await bpmNow(), await run('document.activeElement.id')], [137, 'click-bpm']);
+  await run('document.activeElement.blur()');
+  for (let i = 0; i < 2; i++) await dragNumber('#click-bpm', [16, 0]);
+  assert.equal(await bpmNow(), 137);
   await tap('#click-bpm');
   assert.equal(await run('document.activeElement.id'), 'click-bpm');
   await typeCount('#click-bpm', 395);
@@ -1738,7 +2087,7 @@ async function homeMetronome() {
   await tap('#click-bpm');
   await run(`document.querySelector('#click-bpm').select()`);
   await send('Input.insertText', { text: '150' });
-  await run(`document.querySelector('#click-faster').dispatchEvent(new PointerEvent('pointerdown', { button: 0 }))`);
+  await run(`document.querySelector('#click-faster').dispatchEvent(new PointerEvent('pointerdown', { button: 0, isPrimary: true }))`);
   await run(`(() => { const n = document.querySelector('#click-faster'); n.dispatchEvent(new PointerEvent('pointerup')); n.dispatchEvent(new MouseEvent('click', { detail: 1 })); })()`);
   assert.equal(await bpmNow(), 160);
   await typeCount('#click-bpm', 241);
@@ -1790,6 +2139,123 @@ async function homeMetronome() {
   await tap('#close-click');
 }
 
+// 창을 끌어내려 닫기. 시작 화면 메트로놈과 연결 창에서 본다.
+async function sheets() {
+  const id = '#click-dialog';
+  await open();
+  await run(spySounds);
+  const closed = () => until(`!document.querySelector('dialog[open]')`, '창이 닫힘');
+  for (const touch of [false, true]) {
+    await tap('#open-click');
+    assert.equal(await run(`document.activeElement.matches('.ask-close')`), false, '✕에 초점 테두리가 저절로 보이지 않는다');
+    await run(`document.querySelector('#click-start').scrollIntoView({ block: 'center' })`);
+    await tap('#click-start');
+    // 손가락을 그대로 따라 내려가고 바탕이 옅어지며, 짧으면 되돌아온다.
+    await pullDown(id, 70, { touch, during: async () => {
+      const { y, dim, state } = await sheetNow(id);
+      assert.deepEqual([y, state], [70, 'held']);
+      assert.ok(dim > 0.7 && dim < 1, String(dim));
+      if (touch && shots) await writeFile(path.join(shots, `${view}-창 끄는 중.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+    } });
+    await settled();
+    assert.deepEqual(await sheetNow(id), still);
+    // 위로는 조금만 버틴다.
+    await pullDown(id, -60, { touch, during: async () => assert.equal((await sheetNow(id)).y, -10) });
+    await settled();
+    assert.deepEqual(await sheetNow(id), still);
+    // 본문과 ✕에서 시작한 끌기는 창을 움직이지 않는다.
+    for (const from of ['#click-tempo', '#close-click']) {
+      if (from === '#click-tempo') await run(`document.querySelector('#click-body').scrollTop = 0`);
+      await pullDown(id, 220, { touch, from: from === '#click-tempo' ? '#click-dots' : from, during: async () => assert.deepEqual(await sheetNow(id), still) });
+      await wait(60);
+      assert.deepEqual(await sheetNow(id), still);
+    }
+    assert.equal(await text('#click-start'), '멈추기');
+    // 길게 끌면 닫히고 소리도 멈춘다.
+    await pullDown(id, 240, { touch });
+    await closed();
+    await until(`document.querySelector('#click-start').textContent === '시작'`); // close 이벤트는 다음 프레임에 온다.
+    const heard = await run('sounds.length');
+    await wait(400);
+    assert.equal(await run('sounds.length'), heard, '끌어 닫으면 소리가 멈춘다');
+    // 짧아도 빠르게 튕기면 닫힌다. 다시 열면 제자리다.
+    await tap('#open-click');
+    await settled();
+    assert.deepEqual(await sheetNow(id), still);
+    await pullDown(id, 90, { touch, rest: 0 });
+    await closed();
+  }
+  // 손가락을 빼앗기면 되돌아오고, 끄는 중에 창이 닫혀도 다음에 제자리로 열린다.
+  await tap('#open-click');
+  const [x, y] = await center(`${id} h2`);
+  await put(true, 'Pressed', [x, y]);
+  await put(true, 'Moved', [x, y + 250]);
+  await wait(150);
+  await send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+  await settled();
+  assert.deepEqual(await sheetNow(id), still);
+  await pullDown(id, 200, { during: () => run(`document.querySelector('${id}').close()`) });
+  await tap('#open-click');
+  await settled();
+  assert.deepEqual(await sheetNow(id), still);
+  // Esc도 내려가며 닫힌다. 내려가는 동안 다시 눌러도 한 번만 닫힌다.
+  await run(`(() => { window.closes = 0; document.querySelector('${id}').addEventListener('close', () => closes++); })()`);
+  const esc = async () => {
+    for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  };
+  await esc();
+  assert.equal((await sheetNow(id)).state, 'leaving');
+  await esc();
+  await closed();
+  await wait(300);
+  assert.equal(await run('closes'), 1);
+  // 올라오는 중에도 누를 수 있다.
+  const point = await run(`(async () => {
+    document.querySelector('#open-click').click();
+    await new Promise(requestAnimationFrame);
+    for (const motion of document.querySelector('${id}').getAnimations()) { motion.pause(); motion.currentTime = 40; }
+    const { left, top, width, height } = document.querySelector('#click-faster').getBoundingClientRect();
+    return [left + width / 2, top + height / 2];
+  })()`);
+  assert.ok((await sheetNow(id)).y > 5);
+  const from = await bpmNow();
+  await pressAt(point);
+  assert.equal(await bpmNow(), Math.floor(from / 10) * 10 + 10);
+  await run(`for (const motion of document.querySelector('${id}').getAnimations()) motion.finish()`);
+  await tapTwice('#click-bpm');
+  await tap('#close-click');
+  // 닫히는 중에 다시 열면 열린 채로 남는다.
+  await tap('#open-connect');
+  // 기기가 바쁘면 close 이벤트(다음 프레임)보다 닫기 타이머가 먼저 온다.
+  await run(`(() => {
+    const { setTimeout } = window;
+    window.setTimeout = (work) => setTimeout(work);
+    document.querySelector('#close-connect').click();
+    document.querySelector('#open-connect').click();
+    window.setTimeout = setTimeout;
+  })()`);
+  await wait(300);
+  await settled();
+  assert.deepEqual(await sheetNow('#connect-dialog'), still);
+  await tap('#close-connect');
+  // 모션을 줄이면 바로 열리고 닫힌다. 손가락은 그대로 따라간다.
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  assert.deepEqual(await run(`(() => {
+    const dialog = document.querySelector('${id}');
+    document.querySelector('#open-click').click();
+    const moving = dialog.getAnimations().length;
+    document.querySelector('#close-click').click();
+    return [moving, dialog.open];
+  })()`), [0, false]);
+  await tap('#open-click');
+  await pullDown(id, 70, { touch: true, during: async () => assert.equal((await sheetNow(id)).y, 70) });
+  await wait(30);
+  assert.deepEqual(await sheetNow(id), still);
+  await pullDown(id, 240, { touch: true });
+  await closed();
+  await send('Emulation.setEmulatedMedia', { features: [] });
+}
+
 async function metronomePractice() {
   await run(`(async () => {
     const repo = await (await import('./db.js')).openRepo();
@@ -1809,6 +2275,8 @@ async function metronomePractice() {
   await practiceReady();
   await tap('#click-toggle');
   assert.equal(await run(`document.querySelector('#click-notes').hidden && document.querySelector('#click-options').hidden`), true, '음악만 들을 때는 고를 것이 없다');
+  assert.equal(await run(`document.querySelector('#click-mix').checkVisibility()`), false);
+  assert.match(await text('#click-why'), /^\[함께\]를 고르면/);
   await check('연습 음악 고르기');
   await tap('#close-click');
   await chooseClick('click');
@@ -1860,7 +2328,7 @@ async function metronomePractice() {
   await wait(1500);
   await tap('#play-toggle');
   const slow = await run(`sounds.filter(({ on }) => on).map(({ when }) => when)`);
-  assert.ok(Math.abs(slow.at(-1) - slow.at(-2) - 30 / 144) < 1e-6);
+  assert.ok(Math.abs(slow.at(-1) - slow.at(-2) - 30 / 200) < 1e-6);
   const stopped = await heardTime();
   await wait(300);
   assert.equal(await heardTime(), stopped);
@@ -1907,12 +2375,29 @@ async function seamlessLoop() {
   assert.equal(await text('#play-toggle'), '멈추기');
   await wait(1500);
   assert.deepEqual(await run('videoEvents'), []);
+  // 꾹 눌러도 음악은 손을 뗐을 때 한 번만 다시 늘인다.
+  await run(`(() => {
+    window.stretches = 0;
+    window.RealWorker = Worker;
+    window.Worker = class extends RealWorker {
+      constructor(url, ...rest) {
+        super(url, ...rest);
+        if (String(url).includes('stretch')) stretches++;
+      }
+    };
+  })()`);
+  await holdButton('#slower', { during: async () => assert.equal(await run('stretches'), 0) });
+  await wait(1500);
+  assert.equal(await run('stretches'), 1);
+  assert.deepEqual(await run('videoEvents'), []);
+  assert.equal(await text('#play-toggle'), '멈추기');
+  await run('window.Worker = RealWorker');
   const before = await heardTime();
   await tap('#loop-toggle');
   await until(`!document.querySelector('#video').paused`);
   assert.ok(Math.abs(await heardTime() - before) < 0.6);
   await tap('#play-toggle');
-  await tap('#faster');
+  await tapTwice('#speed');
 
   await chooseClick('mixed');
   await check('함께 고르기');
@@ -1923,7 +2408,7 @@ async function seamlessLoop() {
   await until(`barsSeen.length >= 3`);
   assert.equal(await run(`document.querySelector('#video').paused`), true);
   await check('함께 재생');
-  await tap('#play-toggle');
+  await mixing();
   await tap('#back-to-songs');
 
   const report = await run(`(async () => {
@@ -1973,6 +2458,136 @@ async function seamlessLoop() {
   for (const { name, count, worst } of report.result) assert.ok(count >= 4 && worst < 0.001, name);
 }
 
+// 함께 듣는 중에 음악과 메트로놈 크기를 따로 바꾼다. 재생은 끊기지 않는다.
+async function mixing() {
+  const volumes = async () => {
+    await wait(120);
+    return run(`[false, true].map((short) => sounds.findLast((sound) => sound.short === short).out.gain.value)`);
+  };
+  const values = () => run(`['#mix-music', '#mix-click'].map((id) => document.querySelector(id).valueAsNumber)`);
+  const playing = async () => assert.deepEqual(await run(`[document.querySelector('#play-toggle').textContent, document.querySelector('#video').paused]`), ['멈추기', true]);
+  // 막대를 잡아 left(0~1) 자리로 끈다.
+  const slide = async (id, from, to, touch) => {
+    await settled();
+    const { left, top, width, height } = await run(`document.querySelector('${id}').getBoundingClientRect().toJSON()`);
+    const spot = (value) => [left + 8 + (width - 16) * value, top + height / 2];
+    await put(touch, 'Pressed', spot(from));
+    for (const step of [0.5, 1]) await put(touch, 'Moved', spot(from + (to - from) * step));
+    await put(touch, 'Released', spot(to));
+  };
+  near(await volumes(), [0.5, 0.5], 0.01);
+  await tap('#loop-toggle'); // 끝까지 가서 멈추지 않게 되풀이해 듣는다.
+  await tap('#sheet [data-bar="1"]');
+  await tap('#sheet [data-bar="2"]');
+  await tap('#play-toggle');
+  await until(`document.querySelector('#play-toggle').textContent === '멈추기' && document.querySelector('#video').paused`);
+  await wait(300);
+  await tap('#click-toggle');
+  await playing();
+  await run(watchBars);
+  await run(`(() => {
+    window.starts = sounds.filter(({ short }) => !short).length;
+    window.cut = () => sounds.filter(({ short, on }) => short && !on).length;
+    window.cuts = cut();
+  })()`);
+  for (const [touch, to] of [[false, 0.3], [true, 0.6]]) {
+    await slide('#mix-music', (await values())[0], to, touch);
+    const [music, clicks] = await values();
+    assert.ok(Math.abs(music - to) < 0.08 && clicks === 1, `${music} ${clicks}`);
+    near(await volumes(), [music / (1 + music), 1 / (1 + music)], 0.01);
+    await playing();
+  }
+  await slide('#mix-click', 1, 0, false);
+  const quiet = (await values())[0];
+  near(await volumes(), [quiet, 0], 0.01);
+  assert.equal(await run(`document.querySelector('#mix-click').ariaValueText`), '소리 없음');
+  await check('함께 크기 바꿈');
+  for (const touch of [false, true]) {
+    await slide('#mix-click', (await values())[1], 0.4, touch);
+    await wait(400);
+    await tapTwice('#mix-click', touch);
+    assert.deepEqual(await values(), [quiet, 1], '두 번 누르면 원래 크기');
+  }
+  // iPad Safari는 막대의 빈 곳을 누르면 손을 뗀 뒤에야 값을 옮긴다.
+  await wait(400);
+  await run(`(() => {
+    const bar = document.querySelector('#mix-click');
+    const r = bar.getBoundingClientRect();
+    const at = { bubbles: true, cancelable: true, clientX: r.x + r.width * 0.4, clientY: r.y + r.height / 2 }; // 좌표가 없으면 창 바깥을 누른 것이 된다.
+    for (let i = 0; i < 2; i++) {
+      for (const type of ['pointerdown', 'pointerup']) bar.dispatchEvent(new PointerEvent(type, { ...at, isPrimary: true, pointerType: 'touch' }));
+      if (bar.dispatchEvent(new MouseEvent('mousedown', at))) {
+        bar.value = 0.4;
+        for (const type of ['input', 'change']) bar.dispatchEvent(new Event(type, { bubbles: true }));
+      }
+      bar.dispatchEvent(new MouseEvent('click', { ...at, detail: i + 1 }));
+    }
+  })()`);
+  assert.deepEqual(await values(), [quiet, 1], '값이 늦게 바뀌어도 두 번 누르면 원래 크기');
+  assert.deepEqual(await run(`[sounds.filter(({ short }) => !short).length - starts, cut() - cuts]`), [0, 0], '소리를 다시 예약하지 않는다');
+  // 첫 박 강조와 고른 소리는 재생하던 메트로놈이 이어서 낸다. 음악은 그대로고 맛보기가 겹치지 않는다.
+  await run('sounds.length = 0');
+  await run(`document.querySelector('#click-accent').scrollIntoView({ block: 'center' })`);
+  for (const on of [false, true]) {
+    await tap('#click-accent-row');
+    assert.equal(await accented(), on);
+    await wait(200);
+    await playing();
+  }
+  await run(`document.querySelector('[data-sound="claves"]').scrollIntoView({ block: 'center' })`);
+  await tap('[data-sound="claves"]');
+  await wait(900);
+  await playing();
+  assert.deepEqual(await run(`[new Set(sounds.filter(({ short }) => short).map(({ out }) => out)).size, sounds.filter(({ short }) => !short).length]`), [1, 0]);
+  assert.ok(await run('barsSeen.length') >= 2, '창을 열어 둔 채 계속 넘어간다');
+  await run(`document.querySelector('[data-sound="woodblock"]').scrollIntoView({ block: 'center' })`);
+  await tap('[data-sound="woodblock"]');
+  // 듣는 방식을 바꾸면 멈춘다.
+  await run(`document.querySelector('#click-body').scrollTop = 0`);
+  await tap('#click-mode [data-mode="music"]');
+  assert.equal(await text('#play-toggle'), '재생');
+  assert.equal(await run(`document.querySelector('#click-mix').checkVisibility()`), false);
+  await tap('#click-mode [data-mode="mixed"]');
+  // 멈춰 있을 때 메트로놈 막대를 놓으면 그 크기로 한 번 들려준다.
+  await run('sounds.length = 0');
+  await slide('#mix-click', 1, 0.5, true);
+  const [music, clicks] = await values();
+  await until('sounds.some(({ on }) => on)', '크기를 들려준다');
+  await wait(600);
+  near(await run('sounds.filter(({ on }) => on).map(({ out }) => out.gain.value)'), [clicks / Math.max(1, music + clicks)], 0.01);
+  await tap('#close-click');
+  // 다시 열어도 기억하고, 망가진 값이면 원래 크기로 듣는다.
+  const reopen = async (change) => {
+    await run(`localStorage.setItem('drum-practice.click', JSON.stringify({ ...JSON.parse(localStorage.getItem('drum-practice.click')), ...${JSON.stringify(change)} }))`);
+    await open();
+    await run(spySounds);
+    await openSong(clickSong);
+    await practiceReady();
+    await chooseClick('mixed');
+    return values();
+  };
+  assert.deepEqual(await reopen({}), [music, clicks]);
+  for (const broken of [{ music: 5, click: null }, { music: '0.5', click: -1 }]) assert.deepEqual(await reopen(broken), [1, 1]);
+  // 음악만 듣던 중(video)에 [함께]를 고르면 멈추고, 다시 재생하면 둘 다 난다.
+  await tap('#click-mode [data-mode="music"]');
+  await tap('#close-click');
+  await tap('#loop-toggle');
+  await scrubTo(0.5);
+  await tap('#play-toggle');
+  await until(`!document.querySelector('#video').paused`);
+  await tap('#click-toggle');
+  assert.deepEqual(await run(`[document.querySelector('#play-toggle').textContent, document.querySelector('#video').paused]`), ['멈추기', false], '창을 열어도 음악이 이어진다');
+  await tap('#click-mode [data-mode="mixed"]');
+  assert.deepEqual(await run(`[document.querySelector('#play-toggle').textContent, document.querySelector('#video').paused]`), ['재생', true]);
+  await tap('#close-click');
+  await run('sounds.length = 0');
+  await tap('#play-toggle');
+  await until(`[false, true].every((kind) => sounds.some(({ short, on }) => on && short === kind))`, '음악과 메트로놈이 함께 남');
+  await playing();
+  near(await volumes(), [0.5, 0.5], 0.01);
+  await tap('#play-toggle');
+}
+
 // 음악을 풀지 못하면 예전처럼 video로 반복하고, 함께 듣기는 고를 수 없다.
 async function loopFallback() {
   await open();
@@ -1990,8 +2605,10 @@ async function loopFallback() {
   await tap('#click-toggle');
   await until(`document.querySelector('#click-mode [data-mode="mixed"]').disabled`);
   assert.equal(await text('#click-why'), '이 음악은 메트로놈과 함께 들을 수 없습니다.');
+  assert.equal(await text('#play-toggle'), '멈추기', '창을 열어도 재생은 이어진다');
   await check('함께 못 고름');
   await tap('#close-click');
+  await tap('#play-toggle');
   await tap('#loop-toggle');
   await tap('#back-to-songs');
 }
@@ -2039,6 +2656,19 @@ async function weakMedley() {
   await send('Input.insertText', { text: '87' });
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter' });
   await assertSpeed('', '87%');
+  // BPM을 모르는 곡은 10%씩, 끌면 1%씩
+  await tap('#slower');
+  await assertSpeed('', '80%');
+  await dragNumber('#speed', [8, 24]);
+  await assertSpeed('', '83%');
+  await tap('#faster');
+  await assertSpeed('', '90%');
+  await tapTwice('#speed', true);
+  await assertSpeed('', '100%');
+  await tap('#speed');
+  await send('Input.insertText', { text: '87' });
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter' });
+  await assertSpeed('', '87%');
   await tap('#speed');
   await send('Input.insertText', { text: '100' });
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter' });
@@ -2056,6 +2686,13 @@ async function weakMedley() {
   await assertSpeed('', 192, 240);
   assert.deepEqual(await cards(), ['4번 마디']);
   await check('둘째 곡의 음원과 빠르기로 이어 재생');
+  await current(first, 3, 1, true);
+  // 메트로놈 창을 열어 두어도 다음 곡으로 이어진다.
+  await tap('#click-toggle');
+  await current(second, 4, .8, true);
+  assert.equal(await dialogOpen('#click-dialog'), true);
+  await check('이어 연습 중 메트로놈 창');
+  await tap('#close-click');
   await current(first, 3, 1, true);
   await tap('#loop-toggle');
   await current(second, 4, .8, true);
@@ -2394,7 +3031,7 @@ async function practice() {
   await check('BPM 원래');
   await tap('#slower');
   await tap('#slower');
-  await assertSpeed('', 192, 240);
+  await assertSpeed('', 220, 240);
   assert.deepEqual(await positions('#play-toggle'), playAt);
   await check('BPM 느리게');
   await tap('#faster');
@@ -2472,14 +3109,14 @@ async function practice() {
   await tap('#play-toggle');
   assert.match(await text('#tip'), /6–8번 마디 반복 중/);
   assert.equal(await run(`!document.querySelector('#tip').checkVisibility() && !document.querySelector('#sheet').matches('.pick')`), true);
-  await assertSpeed('', 168, 240);
+  await assertSpeed('', 210, 240);
   await check('반복 재생');
   const { song } = await stored('<b>시험</b> 곡');
   await scrubTo(song.loop.b - 0.3);
   const loopScroll = await run(`document.querySelector('#sheet').scrollTop`);
   await until(`document.querySelector('#scrub').valueAsNumber < ${song.loop.a + 0.5}`, '반복 처음으로');
   assert.equal(await run(`document.querySelector('#sheet').scrollTop`), loopScroll);
-  assert.equal(await run(`document.querySelector('#video').playbackRate`), 0.7);
+  assert.equal(await run(`document.querySelector('#video').playbackRate`), 210 / 240);
   await tap('#play-toggle');
 
   await open();
@@ -2537,11 +3174,48 @@ async function practice() {
   await ready();
   await tap('#sync-slower');
   await tap('#sync-slower');
-  await assertSpeed('sync-', 192, 240);
+  await assertSpeed('sync-', 220, 240);
   const syncButtons = await positions('#sync-slower', '#sync-faster');
   await typeBpm(200);
-  await assertSpeed('sync-', 160, 200);
+  await assertSpeed('sync-', 183, 200);
   assert.deepEqual(await positions('#sync-slower', '#sync-faster'), syncButtons);
+  await tapTwice('#sync-speed');
+  await assertSpeed('sync-', 200, 200);
+  await typeBpm(125);
+  await checkDial('sync-', 125);
+  // 고치기에서는 두 번 누르면 고치기를 열었을 때의 값으로 간다.
+  await tap('#beats-less');
+  await tap('#first-more');
+  const [openFirst, openCount] = [3, await run(`document.querySelector('#tuned-count').value`)];
+  await tapTwice('#bpm', true);
+  assert.equal(await run(`document.querySelector('#bpm').value`), '240');
+  // 알림이 떠 있어도 고치는 버튼을 덮지 않는다.
+  assert.deepEqual(await run(`(() => {
+    const toast = document.querySelector('#toast').getBoundingClientRect();
+    const body = document.querySelector('.body[data-step="sync"]').getBoundingClientRect();
+    return [...document.querySelectorAll('#step button, #step input')].filter((node) => {
+      const box = node.getBoundingClientRect();
+      const inside = node.closest('.body') ? body : { top: 0, bottom: innerHeight };
+      return node.checkVisibility() && Math.max(box.top, inside.top) < Math.min(box.bottom, inside.bottom, toast.bottom) &&
+        Math.min(box.bottom, inside.bottom) > toast.top && box.left < toast.right && box.right > toast.left;
+    }).map((node) => node.id);
+  })()`), []);
+  await check('맞추기 확인의 알림');
+  await tapTwice('#beats', true);
+  assert.equal(await text('#beats'), '4박');
+  await hideToast();
+  await tapTwice('#first', true);
+  assert.equal(await firstValue(), openFirst);
+  await typeCount('#tuned-count', 7);
+  await tapTwice('#tuned-count', true);
+  assert.equal(await run(`document.querySelector('#tuned-count').value`), openCount);
+  await tap('#toast button');
+  assert.equal(await run(`document.querySelector('#tuned-count').value`), '7');
+  await tapTwice('#tuned-count');
+  await hideToast();
+  for (const selector of ['#bpm', '#beats', '#first', '#tuned-count']) await tapTwice(selector);
+  assert.equal(await run(`document.querySelector('#toast').hidden`), true, '이미 원래 값이면 아무 일도 없다');
+  await typeBpm(200);
   await tap('#first-more');
   await run(`document.querySelector('#sync-redo').scrollIntoView({ block: 'nearest' })`);
   await tap('#sync-redo');
@@ -2760,6 +3434,9 @@ async function libraryAndBackup() {
   assert.equal(await run(`document.querySelector('#close-backup').disabled`), true);
   await pressAt(await backdrop());
   assert.equal(await dialogOpen('#backup-dialog'), true);
+  await pullDown('#backup-dialog', 320);
+  await settled();
+  assert.deepEqual(await sheetNow('#backup-dialog'), still, '백업 중에는 되돌아온다');
   await run(`finishShare()`);
   await until(`!document.querySelector('#close-backup').disabled`);
   await closeBackdrop('#backup-dialog');
@@ -2812,12 +3489,22 @@ async function repeatSigns() {
   await check('기호 넣기 전');
   await mark('0-0', 'segno', 'start');
   await check('기호 고르기');
+  const [marks] = await positions('#mark-dialog');
+  assert.ok(marks.top >= 0 && marks.bottom <= height, '창이 화면 안에 있다');
   await closeBackdrop('#mark-dialog');
   assert.match(await text('#step-state'), /D\.S\./);
   assert.equal(await run(`document.querySelector('#step-next').disabled`), true);
   await mark('0-3', 'end1', 'repeat');
   await tap('#times-more');
   assert.equal(await text('#times'), '3번');
+  await tapTwice('#times');
+  assert.equal(await text('#times'), '2번');
+  await tap('#times-more');
+  await close();
+  await mark('0-3');
+  await tap('#times-more');
+  await tapTwice('#times', true);
+  assert.equal(await text('#times'), '3번', '창을 열었을 때의 값');
   await tap('#times-less');
   await close();
   await mark('1-0', 'end2'); await close();
@@ -2835,6 +3522,19 @@ async function repeatSigns() {
   await tap('#step-next');
   await check('기호가 있는 줄 표시');
   assert.equal(await text('#open-marks'), '반복 기호 고치기');
+  // 마디 수를 줄였다가 되돌리면 당겨진 기호도 제자리로 간다.
+  const marksOf = async () => (await stored('기호 곡')).song.score.lines.map(({ count, marks }) => ({ count, marks }));
+  const before = await marksOf();
+  await touchPaper(0.5, 0.25);
+  for (const again of [() => tapTwice('#count'), () => tap('#count-more')]) {
+    await tap('#count-less');
+    assert.deepEqual((await marksOf())[0].count, 3);
+    assert.notDeepEqual((await marksOf())[0].marks, before[0].marks);
+    await again();
+    assert.deepEqual(await marksOf(), before);
+  }
+  await hideToast();
+  await touchPaper(0.5, 0.25);
   await tap('#step-next');
   await ready();
   await tapMode();
@@ -3022,7 +3722,7 @@ try {
   await resize(width, height);
   await open();
   await touchSettings();
-  for (const part of [newSong, practice, continuousPaper, oldSongs, repeatSigns, videoSong, syncPlaces, playbackCopy, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, metronomePractice, seamlessLoop, loopFallback, libraryAndBackup].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+  for (const part of [newSong, practice, continuousPaper, oldSongs, repeatSigns, videoSong, syncPlaces, playbackCopy, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, sheets, metronomePractice, seamlessLoop, loopFallback, libraryAndBackup].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }

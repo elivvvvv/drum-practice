@@ -190,8 +190,10 @@ export function createLooper({ onWrap, onStop, onEnd }) {
     const context = audio();
     context.addEventListener('statechange', changed);
     const gain = context.createGain();
-    gain.gain.value = volume;
-    gain.connect(context.destination);
+    const out = context.createGain(); // 듣는 중에 바꾸는 크기. gain은 시작과 끝에만 쓴다.
+    out.gain.value = volume;
+    gain.connect(out);
+    out.connect(context.destination);
     // 표본 단위로 맞춘 길이가 곧 한 바퀴다. b를 거기에 맞추면 몇 바퀴를 돌아도 시각이 밀리지 않는다.
     const b = loop ? a + buffer.duration * rate : want.b;
     from = Math.max(a, Math.min(from, b - 0.001));
@@ -200,10 +202,10 @@ export function createLooper({ onWrap, onStop, onEnd }) {
     const lead = stream ? 0.3 : 0.03;
     const when = Math.ceil((context.currentTime + lead) * context.sampleRate) / context.sampleRate;
     const at = when - (from - a) / rate;
-    now = { a, b, end: want.b, rate, loop, at, from, context, gain, sources: new Set(), laps: 0, live: context.state === 'running' };
+    now = { a, b, end: want.b, rate, loop, at, from, context, gain, out, sources: new Set(), laps: 0, live: context.state === 'running' };
     if (from > a) {
       gain.gain.setValueAtTime(0, when);
-      gain.gain.linearRampToValueAtTime(volume, when + 0.003);
+      gain.gain.linearRampToValueAtTime(1, when + 0.003);
     }
     if (loop) play(buffer, when, (from - a) / rate);
     else if (!stream) play(song, when, from, b - from);
@@ -254,8 +256,11 @@ export function createLooper({ onWrap, onStop, onEnd }) {
     unload: drop,
     prepare,
     ready: range => Boolean(want?.done && want.key === keyOf(range)),
-    // 다음 start부터 쓴다.
-    setVolume(value) { volume = value; },
+    // 지금 나는 소리도 끊지 않고 바꾼다.
+    setVolume(value) {
+      volume = value;
+      now?.out.gain.setTargetAtTime(volume, now.context.currentTime, 0.01);
+    },
     start,
     stop,
     get running() { return Boolean(now); },

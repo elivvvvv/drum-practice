@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { barsForRange, buildBars, endOf, endSec, fillStarts, lateBy, linesOf, measuredBpm, medianBpm, originalBpm, rateForSpeed, shiftLines, stepRate, timeLines, validFirst, weakBars, weakSections } from '../timing.js';
+import { barsForRange, buildBars, endOf, endSec, fillStarts, lateBy, linesOf, measuredBpm, medianBpm, originalBpm, rateForSpeed, shiftLines, stepTen, timeLines, validFirst, weakBars, weakSections } from '../timing.js';
 
 test('입력한 BPM은 반올림 전 원본을 기준으로 빠르기를 계산한다', () => {
   assert.equal(rateForSpeed(105, 120.4), 105 / 120.4);
@@ -10,14 +10,20 @@ test('입력한 BPM은 반올림 전 원본을 기준으로 빠르기를 계산�
   assert.equal(rateForSpeed(181, 120.4), 1.5);
 });
 
-test('빠르기 버튼은 현재 값 바로 옆의 10% 칸으로 간다', () => {
-  assert.equal(stepRate(0.87, -1), 0.8);
-  assert.equal(stepRate(0.87, 1), 0.9);
-  assert.equal(stepRate(1.5, -1), 1.4);
-  assert.equal(stepRate(0.25, 1), 0.3);
-  assert.equal(stepRate(1.4, -1), 1.3);
-  assert.equal(stepRate(0.53, -1), 0.5);
-  assert.equal(stepRate(0.99, 1), 1);
+test('±10은 10단위로 올리거나 내리고 양 끝에서 멈춘다', () => {
+  assert.equal(stepTen(103, 1, 20, 400), 110);
+  assert.equal(stepTen(103, -1, 20, 400), 100);
+  assert.equal(stepTen(110, 1, 20, 400), 120);
+  assert.equal(stepTen(110, -1, 20, 400), 100);
+  assert.equal(stepTen(395, 1, 20, 400), 400);
+  assert.equal(stepTen(23, -1, 20, 400), 20);
+  // 원본 125: 버튼은 원본에서 멈추고 거기서 내리면 120이다.
+  assert.equal(stepTen(110, 1, 31, 125), 120);
+  assert.equal(stepTen(120, 1, 31, 125), 125);
+  assert.equal(stepTen(125, -1, 31, 125), 120);
+  assert.equal(stepTen(40, -1, 31, 125), 31);
+  assert.equal(stepTen(31, 1, 31, 125), 40);
+  assert.equal(stepTen(150, -1, 25, 100), 140);
 });
 
 function bar(id, start, { end = null, joinsNext = true } = {}) {

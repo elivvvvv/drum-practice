@@ -3,13 +3,13 @@ import { follow } from './beat.js';
 import { openRepo } from './db.js';
 import { createLooper } from './loop.js';
 import { CLICKS, createMetronome } from './metronome.js';
-import { createPlayer } from './player.js';
+import { createPlayer, mixVolumes } from './player.js';
 import { seekable } from './mp3.js';
 import { editScan } from './scan-ui.js';
 import { cellsOf, expand, hasMarks, orderText, problemOf } from './repeats.js';
 import { boxFrom, insertLine, lineAt, MIN_LINE_HEIGHT, MIN_LINE_WIDTH, overlaps, paperLayout, paperScroll, pointAt, resizeBox, resizeLines } from './score.js';
 import { syncSongs, SyncError } from './sync.js';
-import { barsForRange, buildBars, endSec, fillBefore, fillStarts, lateBy, linesOf, measuredBpm, medianBpm, nextUntimedLine, originalBpm, rateForSpeed, shiftLines, stepRate, timeLines, validFirst, weakBars, weakSections } from './timing.js';
+import { barsForRange, buildBars, endSec, fillBefore, fillStarts, lateBy, linesOf, measuredBpm, medianBpm, nextUntimedLine, originalBpm, rateForSpeed, shiftLines, stepTen, timeLines, validFirst, weakBars, weakSections } from './timing.js';
 import { ANALYSIS_FPS, analyzeAudio, createWaveform } from './waveform.js';
 import { downloadBackingTrack, isYouTubeLink, parseConnectionCode } from './youtube.js';
 
@@ -23,7 +23,80 @@ const NO_LOOP = { a: null, b: null, rate: 1, prepSec: 0 };
 
 document.addEventListener('gesturestart', (event) => event.preventDefault(), { passive: false });
 
+// 닫아도 되는지 창에 묻는다. 백업 중에는 막힌다.
+const mayClose = (dialog) => dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+
+/* 아래에서 올라오는 창: 머리줄을 끌어내리거나 ✕, 바깥, Esc로 닫는다. */
+const LEAVE = 200; // style.css의 .ask.leaving과 같은 시간(ms)
+function bindAsk(dialog) {
+  const head = dialog.querySelector('.ask-head');
+  let pull = null; // 끌고 있는 손가락
+  let leaving = null; // 내려가는 중이면 닫을 타이머
+  const offset = () => new DOMMatrix(getComputedStyle(dialog).transform).m42;
+  const move = (y, dim = 1) => {
+    dialog.style.transform = y ? `translateY(${y}px)` : '';
+    dialog.style.setProperty('--dim', dim);
+  };
+  const release = () => {
+    pull = null;
+    dialog.classList.remove('held');
+  };
+  const back = () => {
+    release();
+    move(0);
+  };
+  const dismiss = () => {
+    if (leaving) return;
+    if (!mayClose(dialog)) return back();
+    if (reducedMotion?.matches) return dialog.close();
+    release();
+    dialog.classList.add('leaving');
+    move(offset() + innerHeight - dialog.getBoundingClientRect().top, 0);
+    leaving = setTimeout(() => dialog.close(), LEAVE);
+  };
+  dialog.addEventListener('close', () => {
+    clearTimeout(leaving);
+    leaving = null;
+    dialog.classList.remove('leaving');
+    back();
+  });
+  // Esc. 파일 고르기를 취소한 cancel도 여기까지 올라오므로 창의 것만 받는다.
+  dialog.addEventListener('cancel', (event) => {
+    if (!event.isTrusted || event.target !== dialog) return;
+    event.preventDefault();
+    dismiss();
+  });
+  head.querySelector('button').addEventListener('click', dismiss);
+  head.addEventListener('pointerdown', (event) => {
+    if (!event.isPrimary || event.button || leaving || event.target.closest('button')) return;
+    const y = offset(); // 움직이는 중에 잡으면 그 자리에서 잇는다.
+    const room = innerHeight - dialog.getBoundingClientRect().top + y;
+    pull = { id: event.pointerId, from: event.clientY - y, y, room, seen: [event] };
+    dialog.classList.add('held');
+    move(y);
+    head.setPointerCapture(event.pointerId);
+  });
+  head.addEventListener('pointermove', (event) => {
+    if (event.pointerId !== pull?.id) return;
+    const y = event.clientY - pull.from;
+    pull.y = y > 0 ? y : Math.max(-12, y / 6);
+    pull.seen = [...pull.seen.filter(({ timeStamp }) => event.timeStamp - timeStamp < 100), event];
+    move(pull.y, 1 - Math.max(0, y) / pull.room);
+  });
+  head.addEventListener('pointerup', (event) => {
+    if (event.pointerId !== pull?.id) return;
+    // 떼기 앞 0.1초의 빠르기로 0.2초 더 갔을 자리를 본다. 멈췄다 떼면 지금 자리다.
+    const { clientY, timeStamp } = pull.seen.find(({ timeStamp }) => event.timeStamp - timeStamp < 100) ?? event;
+    const speed = (event.clientY - clientY) / Math.max(1, event.timeStamp - timeStamp);
+    if (pull.y > 8 && pull.y + speed * 200 > Math.min(160, dialog.offsetHeight / 3)) dismiss();
+    else back();
+  });
+  head.addEventListener('pointercancel', (event) => { if (event.pointerId === pull?.id) back(); });
+  return dismiss;
+}
+
 for (const dialog of document.querySelectorAll('dialog')) {
+  const dismiss = dialog.matches('.ask') ? bindAsk(dialog) : () => { if (mayClose(dialog)) dialog.close(); };
   const outside = ({ clientX, clientY }) => {
     const { left, right, top, bottom } = dialog.getBoundingClientRect();
     return clientX < left || clientX >= right || clientY < top || clientY >= bottom;
@@ -41,8 +114,7 @@ for (const dialog of document.querySelectorAll('dialog')) {
     if (!close || !dialog.open) return;
     event.preventDefault();
     event.stopPropagation();
-    if (dialog.requestClose) dialog.requestClose();
-    else if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
+    dismiss();
   });
 }
 
@@ -96,7 +168,7 @@ function toast(message, undo, commit) {
 /* ---------- 곡 목록 ---------- */
 function showScreen(id) {
   fillJob = null;
-  speedEdit = null;
+  speedEdit = grip = null;
   waveform?.hide();
   for (const name of ['home', 'step', 'practice']) $(`#${name}`).hidden = name !== id;
   if (id !== 'practice') $('#practice').classList.remove('playing-full');
@@ -158,6 +230,7 @@ function removeSong(item) {
 }
 
 function goHome() {
+  clickDialog.close();
   medley = medleyLoad = null;
   medleyResume = false;
   abortMusic();
@@ -278,12 +351,175 @@ function setNum(input, value) {
   fitNum(input);
 }
 
+/* 숫자 만지기: 두 번 누르면 원래 값, 끌면 1씩, 버튼은 10단위 */
+let grip = null; // 끌거나 꾹 누르는 손. 화면이나 곡이 바뀌면 버린다.
+let tapped = null; // 방금 짧게 누른 숫자 { pad, at }
+const resetMessage = '처음 값으로 바꿨습니다.';
+document.addEventListener('pointerdown', ({ target }) => { if (!tapped?.pad.contains(target)) tapped = null; }, true);
+// iPad는 막대의 빈 곳을 누르면 손을 뗀 뒤에 input을 낸다.
+document.addEventListener('input', ({ target }) => { if (target.type !== 'range') tapped = null; }, true);
+
+function endTyping(pad) {
+  if (!pad.contains(document.activeElement)) return;
+  document.activeElement.blur();
+  getSelection().removeAllRanges(); // 골라진 글자가 남으면 Chrome이 입력칸에 초점을 되돌린다.
+}
+
+// iPad는 첫 누름에 글자판이 떠서 dblclick이나 click 수로는 두 번 누른 것을 알 수 없다.
+const againMs = 350;
+function bindReset(pad, reset, pick = () => {}) {
+  const slider = pad.type === 'range';
+  const input = slider ? null : pad.tagName === 'INPUT' ? pad : pad.querySelector('input');
+  const keys = input?.inputMode;
+  let waiting;
+  // 글자판이 아래쪽 숫자를 덮어 두 번째 누름을 가로채지 않게, 한 번만 누른 것이 확실해지면 띄운다.
+  const showKeys = () => {
+    clearTimeout(waiting);
+    if (input) input.inputMode = keys;
+  };
+  let down = null;
+  let again = false;
+  pad.addEventListener('pointerdown', (event) => {
+    if (!event.isPrimary) return;
+    again = Boolean(tapped) && !event.button && event.timeStamp - tapped.at < againMs;
+    tapped = null;
+    down = again || event.button ? null : event;
+    if (!again) return;
+    event.stopImmediatePropagation(); // 끌기로 이어지지 않게 한다.
+    const picked = pick(); // 적던 것을 끝내면 고르던 줄이 바뀔 수 있다.
+    endTyping(pad);
+    showKeys();
+    reset(picked);
+  });
+  pad.addEventListener('pointermove', ({ clientX, clientY }) => {
+    if (down && Math.hypot(clientX - down.clientX, clientY - down.clientY) >= 8) down = null;
+  });
+  pad.addEventListener('pointerup', ({ timeStamp, pointerType }) => {
+    if (down) tapped = { pad, at: timeStamp };
+    // 다른 숫자를 적던 중이면 글자판을 그대로 둔다.
+    if (down && input && pointerType === 'touch' && !document.activeElement.matches('input')) {
+      input.inputMode = 'none';
+      clearTimeout(waiting);
+      waiting = setTimeout(showKeys, againMs);
+    }
+    down = null;
+  });
+  // 되돌린 손가락이 글자판을 다시 띄우지 않게 한다.
+  // 막대는 손을 대자마자 그 자리로 가므로 touchstart부터 막는다.
+  for (const type of [...slider ? ['touchstart'] : [], 'touchend', 'mousedown', 'click']) {
+    pad.addEventListener(type, (event) => { if (again) event.preventDefault(); }, { passive: false });
+  }
+}
+
+function letGo(done) {
+  const { rate } = grip;
+  grip = null;
+  done(rate);
+}
+
+// 숫자를 좌우로 끌면 8px에 1씩. 짧게 누르면 직접 적는다.
+function bindDrag(pad, { get, set, done }) {
+  let drag = null;
+  pad.addEventListener('pointerdown', ({ button, isPrimary, clientX, pointerId }) => {
+    if (!isPrimary) return;
+    drag = grip = button || pad.contains(document.activeElement) ? null : { x: clientX, from: get(), id: pointerId, moved: false };
+    if (drag) pad.setPointerCapture(pointerId); // 마우스를 빨리 끌면 첫 움직임부터 칸 밖이다.
+  });
+  pad.addEventListener('pointermove', ({ clientX, pointerId }) => {
+    if (!drag || grip !== drag || pointerId !== drag.id) return;
+    const steps = Math.trunc((clientX - drag.x) / 8);
+    if (!drag.moved) {
+      if (!steps) return;
+      drag.moved = true;
+      endTyping(pad);
+    }
+    set(drag.from + steps);
+  });
+  for (const type of ['pointerup', 'pointercancel']) {
+    pad.addEventListener(type, () => { if (drag && grip === drag) letGo(done); });
+  }
+  // 끌고 나서 글자판이 뜨지 않게 한다. iPad는 click보다 먼저 오는 mousedown에서 초점을 준다.
+  for (const type of ['touchend', 'mousedown', 'click']) {
+    pad.addEventListener(type, (event) => { if (drag?.moved) event.preventDefault(); }, { passive: false });
+  }
+}
+
+// 꾹 누르면 뗄 때까지 되풀이한다. step은 더 바뀔 것이 없으면 false를 준다.
+function bindHold(button, pad, step, done) {
+  let hold = null;
+  let held = false;
+  button.addEventListener('pointerdown', (event) => {
+    held = false;
+    if (event.button || !event.isPrimary) return;
+    endTyping(pad); // Safari는 버튼을 눌러도 적던 숫자를 끝내지 않는다.
+    if (button.disabled) return; // 적던 값이 끝값이면 버튼이 꺼지고, 손을 뗀 것도 오지 않는다.
+    const mine = hold = grip = {};
+    const repeat = () => {
+      if (grip !== mine) return;
+      held = true;
+      if (step()) setTimeout(repeat, 150);
+    };
+    setTimeout(repeat, 400);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) {
+    button.addEventListener(type, () => { if (hold && grip === hold) letGo(done); });
+  }
+  button.addEventListener('contextmenu', (event) => event.preventDefault());
+  button.addEventListener('click', ({ detail }) => {
+    if (detail && held) return; // 꾹 누른 뒤 뗀 것
+    grip = {};
+    step();
+    letGo(done);
+  });
+}
+
+// −10, 숫자, +10 한 벌. limits는 [가장 느리게, 버튼이 한 번 멈춰 서는 곳, 가장 빠르게]
+function bindDial(prefix, pad, { get, limits, show, done = () => {}, reset }) {
+  const move = (value) => {
+    if (value === get()) return false;
+    show(value);
+    return true;
+  };
+  bindReset(pad, reset);
+  bindDrag(pad, {
+    get, done,
+    set(value) {
+      const [min, , max] = limits();
+      move(Math.min(max, Math.max(min, value)));
+    },
+  });
+  for (const [name, by] of [['slower', -1], ['faster', 1]]) {
+    bindHold($(`#${prefix}${name}`), pad, () => {
+      const [min, stop, max] = limits();
+      grip.top ??= get() < stop ? stop : max; // 꾹 누르는 동안에는 처음 정한 곳을 넘지 않는다.
+      return move(stepTen(get(), by, min, grip.top));
+    }, done);
+  }
+}
+
+// 배속은 바꿀 때마다 저장하고 음악을 다시 늘이므로, 누르는 동안에는 숫자만 바꾸고 손을 떼면 한 번 적용한다.
+function bindRate(prefix, pad, { rate, bpm, max, apply }) {
+  const shown = (value = rate()) => Math.round(value * (bpm() ?? 100));
+  bindDial(prefix, pad, {
+    get: () => shown(grip?.rate),
+    limits: () => [shown(0.25), shown(1), shown(max)],
+    show(value) {
+      grip.rate = rateForSpeed(value, bpm());
+      renderRate(prefix, rate(), bpm());
+    },
+    done(next) { if (next !== undefined && shown(next) !== shown()) apply(next); },
+    reset() { if (rate() !== 1) apply(1); },
+  });
+}
+
 function openConnect(message = '', tone = '') {
   showStatus($('#connection-state'), message || (savedConnection() ? '이 기기는 연결되어 있습니다.' : ''), tone);
-  connectDialog.showModal();
+  if (!connectDialog.open) return connectDialog.showModal();
+  // 닫히는 중이면 다 닫힌 뒤에 다시 연다.
+  connectDialog.addEventListener('close', () => connectDialog.showModal(), { once: true });
+  connectDialog.close();
 }
 on('#open-connect', 'click', () => openConnect());
-on('#close-connect', 'click', () => connectDialog.close());
 
 async function readPage({ id, mime, blob }) {
   const image = new Image();
@@ -341,6 +577,7 @@ async function openSong(item, button) {
       cur.first = starts[0]?.start ?? null;
       cur.manual = !cur.tempo && cur.lines.some(({ start }) => start !== null);
       retime(cur);
+      cur.origin = { first: cur.first, tempo: cur.tempo };
     }
     showStatus($('#library-state'));
     mountMedia();
@@ -462,8 +699,11 @@ function describe(title, help) {
   $('#step-help').textContent = help;
 }
 
-function nextButton(label, enabled = true) {
+// why는 화면에 다른 설명이 없을 때 버튼이 꺼진 까닭이다.
+function nextButton(label, enabled = true, why = '') {
   const button = $('#step-next');
+  $('#step-why').hidden = !why;
+  $('#step-why').textContent = why;
   button.hidden = !label;
   button.textContent = label;
   button.disabled = !enabled;
@@ -650,7 +890,7 @@ function setMusicBusy(busy) {
   for (const id of ['#get-youtube', '#youtube-link', '#pick-media']) $(id).disabled = busy;
   $('#cancel-youtube').hidden = !busy;
   $('#get-youtube').hidden = busy;
-  nextButton('곡 저장하고 다음', !busy && Boolean(cur?.media));
+  nextButton('곡 저장하고 다음', !busy && Boolean(cur?.media), busy || cur?.media ? '' : '음악을 고르면 저장할 수 있습니다');
 }
 
 function abortMusic() {
@@ -663,7 +903,7 @@ async function takeMusic(load) {
   const request = new AbortController();
   musicRequest = request;
   setMusicBusy(true);
-  showStatus(youtubeState, '음악을 가져오는 중입니다…');
+  showStatus(youtubeState, '음악을 가져오는 중입니다…', 'busy');
   try {
     const { file, title } = await load(request.signal);
     const media = makeAsset(file, fileType(file, mediaTypes));
@@ -683,7 +923,7 @@ async function takeMusic(load) {
 function setMedia(media, title) {
   cur.media = media;
   cur.lines = cur.lines.map((line) => ({ ...line, start: null }));
-  cur.first = null;
+  cur.first = cur.hand = null;
   cur.title ||= title;
   cur.dirty = true;
   renderMusic();
@@ -760,7 +1000,7 @@ const asWritten = (lines) => lines.map(({ pageId, x, y, w, h, count, cells, mark
   pageId, x, y, w, h, count, ...cells && { cells }, ...marks && { marks }, id: ++lastLineId,
 }));
 const perform = (song) => expand(song.written, song.again).map((row) => ({ ...row, start: null }));
-const linesState = ({ written, lines, again, tempo, first, manual }) => ({ written, lines, again, tempo, first, manual });
+const linesState = ({ written, lines, again, tempo, first, manual, origin }) => ({ written, lines, again, tempo, first, manual, origin });
 
 function scoreOf({ written, again }) {
   if (!hasMarks(written)) return null;
@@ -769,7 +1009,10 @@ function scoreOf({ written, again }) {
 
 // 줄을 고치면 이미 맞춘 시작은 그 줄을 따라간다. 연주 순서가 바뀌면 달라진 곳부터 다시 맞춘다.
 function setWritten(song, written, options) {
+  const top = song.lines[0]?.id;
   moveStarts(song, written, options);
+  // 손으로 맞춘 곡은 첫 줄이 바뀌면 첫 박도 다른 줄의 것이다.
+  if (!song.tempo && top !== undefined && song.lines[0]?.id !== top) song.origin = { ...song.origin, first: null };
   if (!song.tempo) song.first = song.lines[0]?.start ?? null;
   retime(song);
 }
@@ -958,7 +1201,8 @@ function renderLines() {
   $('#count-more').disabled = count >= 64;
   if (marking) return nextButton('완료', !problem);
   nextButton(!last && !cur.edit ? '다음 쪽으로' : cur.edit ? '완료' : lines.length ? `${lines.length}줄 표시 완료` : '다음',
-    lines.length > 0 && (!problem || (!last && !cur.edit)));
+    lines.length > 0 && (!problem || (!last && !cur.edit)),
+    lines.length ? '' : `줄을 하나 이상 표시하면 ${cur.edit ? '마칠' : '넘어갈'} 수 있습니다`);
 }
 
 function changeLines(lines, options) {
@@ -969,10 +1213,11 @@ function changeLines(lines, options) {
   void saveDraft();
 }
 
-function undoLines(message, song, old) {
+function undoLines(message, song, old, each = perLine) {
   toast(message, () => {
     if (cur !== song || step !== 'lines' || $('#step').hidden) return;
     Object.assign(cur, old);
+    perLine = each;
     renderLines();
     void saveDraft();
   });
@@ -987,16 +1232,33 @@ function removeLine(index) {
 }
 
 const countAt = (index) => cur.written[index]?.count ?? perLine;
+// 줄 id → 고치기 전의 줄과, 마디 수를 바꾸며 생긴 기호들. 고치기를 열 때마다 id가 새로 생긴다.
+const countWas = new Map();
+const marksKey = ({ marks = [] }) => JSON.stringify(marks);
+const firstCount = (index) => index === null ? 4 : countWas.get(cur.written[index].id)?.line.count ?? countAt(index);
 
 function changeCount(count, selected) {
   const before = countAt(selected);
   if (step === 'lines' && cur.edit && selected === null) return before;
   if (!Number.isInteger(count) || count < 1 || count > 64 || count === before) return before;
+  const picked = selected === null ? null : cur.written[selected];
+  if (picked && !countWas.has(picked.id)) countWas.set(picked.id, { line: picked, seen: new Set([marksKey(picked)]) });
+  const was = picked && countWas.get(picked.id);
+  // 그 사이 기호를 고쳤으면 고친 기호가 맞다.
+  if (was && !was.seen.has(marksKey(picked))) was.line = { ...was.line, marks: undefined };
   // 줄을 고르지 않았으면 같은 마디 수로 표시한 줄을 함께 바꾼다.
   const lines = cur.written.map((line, index) => {
     if (selected === null ? line.count !== perLine : index !== selected) return line;
     const { cells, ...rest } = line;
-    return { ...rest, count, ...rest.marks && { marks: rest.marks.map((mark) => ({ ...mark, bar: Math.min(mark.bar, count - 1) })) } };
+    const next = { ...rest, count, ...rest.marks && { marks: rest.marks.map((mark) => ({ ...mark, bar: Math.min(mark.bar, count - 1) })) } };
+    // 원래 마디 수로 돌아오면 당겨진 기호와 마디 칸도 제자리로 간다.
+    if (was && count === was.line.count) {
+      const { marks, cells: old, x, y, w, h } = was.line;
+      if (marks) next.marks = marks;
+      if (old && [x, y, w, h].join() === [line.x, line.y, line.w, line.h].join()) next.cells = old;
+    }
+    was?.seen.add(marksKey(next));
+    return next;
   });
   if (selected === null) perLine = count;
   if (step === 'lines') changeLines(lines);
@@ -1036,6 +1298,14 @@ function addLine(box) {
 }
 
 bindCount($('#count'), 'lines', () => pickedLine);
+bindReset($('.num-unit:has(#count)'), () => {
+  const old = linesState(cur);
+  const each = perLine;
+  const count = firstCount(pickedLine);
+  if (count === countAt(pickedLine)) return;
+  changeCount(count, pickedLine);
+  undoLines(resetMessage, cur, old, each);
+});
 on('#count-less', 'click', () => changeCount(countAt(pickedLine) - 1, pickedLine));
 on('#count-more', 'click', () => changeCount(countAt(pickedLine) + 1, pickedLine));
 for (const [id, by] of [['#page-prev', -1], ['#page-next', 1]]) {
@@ -1193,6 +1463,7 @@ const FRONT = ['start', 'end1', 'end2', 'end3', 'segno', 'coda'];
 const RIVALS = [['end1', 'end2', 'end3'], ['ds', 'dc']];
 const markIcon = (kind) => element('span', { className: 'mark-icon', innerHTML: MARKS[kind][2] });
 const marksAt = (line, bar) => (line.marks ?? []).filter((mark) => mark.bar === bar);
+const timesAt = () => marksAt(cur.written[markAt.line], markAt.bar).find(({ kind }) => kind === 'repeat')?.times ?? 2;
 
 function markNodes(line, index, cell, bar) {
   const marks = marksAt(line, bar);
@@ -1218,9 +1489,11 @@ function markNodes(line, index, cell, bar) {
 
 function openMark(line, bar) {
   markAt = { line, bar };
+  markAt.times = timesAt();
   $('#mark-heading').textContent = `${line + 1}번째 줄 ${bar + 1}번째 마디의 기호`;
   renderMark();
   $('#mark-dialog').showModal();
+  $('#mark-dialog').scrollTop = 0;
 }
 
 function renderMark() {
@@ -1236,11 +1509,11 @@ function renderMark() {
     }));
     if (focused) $(`${id} [data-kind="${focused}"]`)?.focus();
   }
-  const repeat = marks.find(({ kind }) => kind === 'repeat');
-  $('#mark-times').hidden = !repeat;
-  $('#times').textContent = `${repeat?.times ?? 2}번`;
-  $('#times-less').disabled = (repeat?.times ?? 2) <= 2;
-  $('#times-more').disabled = (repeat?.times ?? 2) >= 8;
+  $('#mark-times').hidden = !marks.some(({ kind }) => kind === 'repeat');
+  const times = timesAt();
+  $('#times').textContent = `${times}번`;
+  $('#times-less').disabled = times <= 2;
+  $('#times-more').disabled = times >= 8;
 }
 
 function changeMarks(change) {
@@ -1260,11 +1533,10 @@ function toggleMark(kind) {
   });
 }
 
-for (const [id, by] of [['#times-less', -1], ['#times-more', 1]]) {
-  on(id, 'click', () => changeMarks((marks) => marks.map((mark) => (
-    mark.bar === markAt.bar && mark.kind === 'repeat' ? { ...mark, times: (mark.times ?? 2) + by } : mark))));
-}
-on('#close-mark', 'click', () => $('#mark-dialog').close());
+const setTimes = (times) => changeMarks((marks) => marks.map((mark) => (
+  mark.bar === markAt.bar && mark.kind === 'repeat' ? { ...mark, times } : mark)));
+for (const [id, by] of [['#times-less', -1], ['#times-more', 1]]) on(id, 'click', () => setTimes(timesAt() + by));
+bindReset($('#times'), () => { if (timesAt() !== markAt.times) setTimes(markAt.times); });
 on('#open-marks', 'click', () => {
   marking = true;
   beforeMarks = linesState(cur);
@@ -1435,13 +1707,15 @@ function renderRate(prefix, rate, bpm) {
   const output = $(`#${prefix}speed`);
   const group = output.closest('.speed');
   const label = bpm === null ? '빠르기' : 'BPM';
-  const value = Math.round(rate * (bpm ?? 100));
+  const value = Math.round((grip?.rate ?? rate) * (bpm ?? 100));
   const original = Math.round(bpm);
   group.ariaLabel = label;
   group.querySelector('span').textContent = label;
   const note = group.querySelector('small');
   note.hidden = bpm === null;
-  note.textContent = bpm === null ? '' : `원본 ${original}`;
+  // 맞추기 화면은 원본보다 빠르게 할 수 없다.
+  const fastest = value >= Math.round((prefix ? 1 : 1.5) * (bpm ?? 100));
+  note.textContent = bpm === null ? '' : prefix && fastest ? '원본이 최고' : `원본 ${original}`;
   const display = bpm === null ? `${value}%` : String(value);
   if (prefix) output.textContent = display;
   else {
@@ -1449,8 +1723,10 @@ function renderRate(prefix, rate, bpm) {
     if (speedEdit?.song !== cur) setNum(output, value);
   }
   output.ariaLabel = bpm === null ? display : `${value} BPM, 원본 ${original} BPM`;
-  $(`#${prefix}slower`).disabled = rate <= 0.5;
-  $(`#${prefix}faster`).disabled = rate >= 1;
+  // Safari는 꺼진 버튼에 손을 뗀 것을 알려 주지 않는다. 누르는 동안에는 그대로 둔다.
+  if (grip?.rate !== undefined) return;
+  $(`#${prefix}slower`).disabled = value <= Math.round(0.25 * (bpm ?? 100));
+  $(`#${prefix}faster`).disabled = fastest;
 }
 
 function setSyncRate(rate) {
@@ -1459,8 +1735,10 @@ function setSyncRate(rate) {
   renderSyncRate();
 }
 
-function renderSyncRate(done = syncDone()) {
-  renderRate('sync-', syncRate, originalBpm(cur.tempo, done ? cur.lines : []));
+const syncBpm = (done = syncDone()) => originalBpm(cur.tempo, done ? cur.lines : []);
+
+function renderSyncRate(done) {
+  renderRate('sync-', syncRate, syncBpm(done));
 }
 
 function placeSyncControl(control, container, focused, before = null) {
@@ -1476,6 +1754,8 @@ function renderSync(followStart = false) {
   const ready = durationKnown();
   const next = nextLine();
   const done = first !== null && next === -1;
+  // 첫 박의 원래 값은 고치기를 연 때나 첫 박을 친 때의 값이다.
+  if (first === null ? !cur.edit : cur.origin?.first == null) cur.origin = { ...cur.origin, first };
   renderSyncRate(done);
   if (fillJob && !sameFill(fillJob)) fillJob = null;
   const hand = manual && !done;
@@ -1633,6 +1913,8 @@ function moveWavePoint({ index, no, start }, time) {
     const followStart = atSyncStart();
     const { bars, end, ...line } = cur.lines[index];
     cur.lines = cur.lines.with(index, { ...line, start: time });
+    // 첫 박을 되돌리면 모든 줄이 함께 밀린다. 표만 옮긴 만큼은 원래 값도 옮긴다.
+    if (index === 0) cur.origin = { ...cur.origin, first: time + (cur.origin.first - start) };
     cur.first = cur.lines[0].start;
     tune(followStart);
     void saveDraft();
@@ -1776,13 +2058,13 @@ on('#sync-stop', 'click', () => {
   player.pause();
   renderSync();
 });
-for (const [id, by] of [['#sync-slower', -1], ['#sync-faster', 1]]) on(id, 'click', () => setSyncRate(stepRate(syncRate, by)));
-for (const [id, by] of [['#fill-from-less', -1], ['#fill-from-more', 1]]) {
-  on(id, 'click', () => {
-    fillFrom += by;
-    renderSync();
-  });
+bindRate('sync-', $('#sync-speed'), { rate: () => syncRate, bpm: syncBpm, max: 1, apply: setSyncRate });
+function setFillFrom(row) {
+  fillFrom = row;
+  renderSync();
 }
+for (const [id, by] of [['#fill-from-less', -1], ['#fill-from-more', 1]]) on(id, 'click', () => setFillFrom(fillFrom + by));
+bindReset($('#fill-from-value'), () => { if (!$('#fill-from-less').disabled) setFillFrom(0); });
 const tapSync = () => cur.manual ? tapLine() : tapFirst();
 on('#pad', 'pointerdown', (event) => {
   event.preventDefault();
@@ -1802,7 +2084,12 @@ for (const input of document.querySelectorAll('.num')) {
 bindCount($('#tuned-count'), 'sync', () => shownTuned.line);
 on('#tuned-count', 'focus', () => player.pause());
 on('#tuned-count', 'blur', updateTuned);
+bindReset($('.num-unit:has(#tuned-count)'), (index) => {
+  const count = firstCount(index);
+  if (count !== countAt(index)) resetSync(() => changeCount(count, index));
+}, () => shownTuned.line);
 on('#bpm', 'input', () => {
+  if (!cur.tempo && !bpmEdited) cur.hand = { lines: cur.lines, manual: cur.manual };
   if (!cur.tempo && timed()) bpmBeforeEdit ??= syncUndo();
   bpmEdited = true;
   changeTempo();
@@ -1816,15 +2103,38 @@ on('#bpm', 'blur', () => {
   if (restore && cur.tempo) toast('모든 줄을 이 BPM으로 다시 맞췄습니다.', restore);
 });
 on('#bpm', 'keydown', (event) => { if (event.key === 'Enter') $('#bpm').blur(); });
-for (const [id, by] of [['#beats-less', -1], ['#beats-more', 1]]) {
-  on(id, 'click', () => {
-    beats += by;
-    if (cur.tempo || bpmEdited) {
-      changeTempo();
-      void saveDraft();
-    } else renderSync();
+bindReset($('#bpm'), () => {
+  const tempo = cur.origin?.tempo;
+  if (tempo ? cur.tempo?.bpm === tempo.bpm : !cur.tempo && !bpmEdited) return;
+  resetSync(() => {
+    $('#bpm').value = tempo?.bpm ?? '';
+    bpmEdited = false;
+    if (tempo) changeTempo();
+    else {
+      // 적은 BPM으로 다시 계산한 줄 시각을 적기 전으로 돌린다. 그 사이 고친 마디 수는 남는다.
+      const followStart = atSyncStart();
+      player.pause(); // BPM이 비면 멈출 버튼도 숨는다.
+      const { first } = cur;
+      Object.assign(cur, cur.hand ?? { lines: [], manual: false }, { tempo: null });
+      setWritten(cur, cur.written);
+      cur.first ??= first;
+      tune(followStart);
+    }
+    void saveDraft();
   });
+});
+function setBeats(count) {
+  beats = count;
+  if (cur.tempo || bpmEdited) {
+    changeTempo();
+    void saveDraft();
+  } else renderSync();
 }
+for (const [id, by] of [['#beats-less', -1], ['#beats-more', 1]]) on(id, 'click', () => setBeats(beats + by));
+bindReset($('#beats'), () => {
+  const count = cur.origin?.tempo?.beats ?? 4;
+  if (beats !== count) resetSync(() => setBeats(count));
+});
 on('#first', 'focus', () => player.pause());
 on('#first', 'blur', () => {
   if (step !== 'sync' || $('#step').hidden || cur?.first == null) return;
@@ -1841,6 +2151,10 @@ on('#first', 'keydown', (event) => {
 for (const [id, by] of [['#first-less', -0.05], ['#first-more', 0.05]]) {
   on(id, 'click', () => moveFirst(Math.max(0, Math.round((cur.first + by) * 1000) / 1000)));
 }
+bindReset($('.num-unit:has(#first)'), () => {
+  const { first } = cur.origin;
+  if (cur.first !== first) resetSync(() => moveFirst(first));
+});
 function syncUndo() {
   const song = cur;
   const old = { ...linesState(cur), changed: cur.changed };
@@ -1856,6 +2170,13 @@ function syncUndo() {
     player.seek(time);
     void saveDraft();
   };
+}
+
+// 실수로 두 번 눌렀으면 고친 값으로 되돌릴 수 있다.
+function resetSync(change) {
+  const restore = syncUndo();
+  change();
+  toast(resetMessage, restore);
 }
 
 // 맞춘 박자를 지우고 다시 시작한다. 잘못 눌렀으면 되돌릴 수 있다.
@@ -2009,6 +2330,7 @@ function startEdit(fix) {
   cur.edit = true;
   cur.changed = false;
   layoutLines(cur);
+  cur.origin = { first: cur.first, tempo: cur.tempo };
   if (fix === 'sync') {
     showStep('sync');
     player.seek(syncStartTime());
@@ -2045,7 +2367,6 @@ on('#open-fix', 'click', () => {
   player.pause();
   $('#fix-dialog').showModal();
 });
-on('#close-fix', 'click', () => $('#fix-dialog').close());
 on('#fix-lines', 'click', () => startEdit('lines'));
 on('#fix-marks', 'click', () => startEdit('marks'));
 on('#fix-sync', 'click', () => startEdit('sync'));
@@ -2119,7 +2440,7 @@ function skipMedleySong() {
 async function nextMedley(at = ((medleyLoad ?? medley).at + 1) % medley.ids.length) {
   const session = medley;
   const request = medleyLoad = { at };
-  speedEdit = null;
+  speedEdit = grip = null;
   medleyResume ||= Boolean(player?.playing);
   player?.pause();
   if (cur) updateControls();
@@ -2179,6 +2500,7 @@ function showPractice() {
   sheetPage = pageAtTime();
   updateControls();
   updateTime();
+  if (clickDialog.open) checkMix();
   sheet.scrollTop = 0;
   $('#practice-title').focus();
 }
@@ -2602,9 +2924,9 @@ on('#scrub', 'input', () => {
 });
 on('#sheet-prev', 'click', () => turnSheet(-1));
 on('#sheet-next', 'click', () => turnSheet(1));
-for (const [id, by] of [['#slower', -1], ['#faster', 1]]) {
-  on(id, 'click', () => setLoop({ rate: stepRate(cur.loop.rate, by) }));
-}
+bindRate('', $('.num-unit:has(#speed)'), {
+  rate: () => cur.loop.rate, bpm: () => originalBpm(cur.tempo, cur.lines), max: 1.5, apply: (rate) => void setLoop({ rate }),
+});
 on('#speed', 'focus', () => {
   if (!medleyLoad) speedEdit = { song: cur, changed: false };
 });
@@ -2724,13 +3046,18 @@ let clickMode = 'music'; // 연습할 때 듣는 것: music, click, mixed. 곡�
 let clicker; // 시작 화면의 메트로놈
 let taster; // 고른 소리를 잠깐 들려주는 메트로놈
 let tasteEnd = 0;
+let mixWhy = ''; // 이 곡을 메트로놈과 함께 들을 수 없는 까닭
 let awake = null;
 const clickDialog = $('#click-dialog');
 const clickKey = 'drum-practice.click';
-const click = { sound: CLICKS[0].id, bpm: 100, beats: 4, split: 1, accent: true };
+const clickFirst = { sound: CLICKS[0].id, bpm: 100, beats: 4, split: 1, accent: true, music: 1, click: 1 }; // music, click은 함께 들을 때의 크기 0~1
+const click = { ...clickFirst };
 try {
   Object.assign(click, JSON.parse(localStorage.getItem(clickKey)));
   if (!CLICKS.some(({ id }) => id === click.sound)) click.sound = CLICKS[0].id;
+  for (const key of ['music', 'click']) {
+    if (!Number.isFinite(click[key]) || click[key] < 0 || click[key] > 1) click[key] = clickFirst[key];
+  }
 } catch { /* 처음이면 기본값을 쓴다. */ }
 
 // 소리가 나는 동안 화면이 꺼지지 않게 한다. 안 되는 기기에서는 그냥 둔다.
@@ -2769,6 +3096,7 @@ function applyClick() {
   const beats = cur.tempo?.beats ?? 4;
   player.setMetronome({ bars: cur.bars, beats, bpm: clickBpm(cur, beats), split: click.split, mixed: clickMode === 'mixed' });
   player.setLevels(clickLevel);
+  player.setVolumes(click);
   player.setSound(click.sound).catch(() => {}); // 못 읽으면 재생할 때 알린다.
 }
 
@@ -2776,6 +3104,16 @@ function renderClick() {
   for (const button of document.querySelectorAll('#click-mode button')) button.ariaPressed = button.dataset.mode === clickMode;
   for (const button of document.querySelectorAll('#click-split button')) button.ariaPressed = Number(button.dataset.split) === click.split;
   for (const button of $('#click-sounds').children) button.ariaPressed = button.dataset.sound === click.sound;
+  // iOS Safari는 video.volume을 무시한다. 그래서 음악만 들을 때는 크기 막대를 두지 않는다.
+  const mixing = clickMode === 'mixed' && !mixWhy;
+  $('#click-mix').hidden = !mixing;
+  $('#click-mode [data-mode="mixed"]').disabled = Boolean(mixWhy);
+  const why = mixWhy || (mixing ? '' : '[함께]를 고르면 음악과 메트로놈 소리 크기를 따로 바꿀 수 있습니다.');
+  if ($('#click-why').textContent !== why) showStatus($('#click-why'), why); // 그대로면 다시 읽어 주지 않는다.
+  for (const [id, key] of mixBars) {
+    $(id).value = click[key];
+    $(id).ariaValueText = click[key] ? `20단계 중 ${Math.round(click[key] * 20)}` : '소리 없음';
+  }
   // 음악만 들을 때는 고를 것이 없다.
   $('#click-notes').hidden = $('#click-accent-row').hidden = $('#click-options').hidden = Boolean(cur) && clickMode === 'music';
   if (document.activeElement !== $('#click-bpm')) setNum($('#click-bpm'), click.bpm);
@@ -2790,6 +3128,8 @@ function renderClick() {
   $('#click-accent').checked = click.accent;
   $('#click-start').textContent = clicker?.running ? '멈추기' : '시작';
 }
+
+const mixBars = [['#mix-music', 'music'], ['#mix-click', 'click']];
 
 function lightDot(at) {
   for (const [i, dot] of [...$('#click-dots').children].entries()) dot.classList.toggle('on', i === at);
@@ -2835,10 +3175,11 @@ function openClick() {
   $('#click-body').scrollTop = 0;
 }
 
-// 고른 소리는 한 번, 음표와 첫 박 강조는 두 박 들려준다. 메트로놈이 켜져 있으면 그 소리로 듣는다.
-function taste(beats = 0) {
-  if (clicker.running) return;
+// 고른 소리는 한 번, 음표와 첫 박 강조는 두 박 들려준다. 메트로놈이나 곡이 나고 있으면 그 소리로 듣는다.
+function taste(beats = 0, volume = 1) {
+  if (clicker.running || player?.playing || medleyResume) return;
   tasteEnd = beats;
+  taster.setVolume(volume);
   taster.setLevels(beats ? clickLevel : () => 1);
   taster.setSound(click.sound).catch(() => {});
   taster.start(beats ? { bpm: 100, beats, split: click.split } : { bpm: 20, beats: 1, split: 1 }).catch(clickFailed);
@@ -2848,8 +3189,7 @@ function pickSound(sound) {
   saveClick({ sound });
   showStatus($('#click-state'));
   renderClick();
-  if (cur) applyClick();
-  else clicker.setSound(sound).catch(() => {});
+  (cur ? player : clicker).setSound(sound).catch(player?.playing ? clickFailed : () => {});
   taste();
 }
 
@@ -2863,49 +3203,69 @@ on('#open-click', 'click', () => {
   if (opening || medley) return;
   openClick();
 });
+// 들으면서 맞출 수 있게 재생은 멈추지 않는다.
 on('#click-toggle', 'click', () => {
   if (!medleyResume && !player.playing) scheduleSync();
-  medleyResume = false;
-  player.pause();
-  updateControls();
-  updateTime();
   openClick();
-  const mixed = $('#click-mode [data-mode="mixed"]');
+  checkMix();
+});
+
+// 이어 연습은 창을 열어 둔 채로도 곡이 바뀐다.
+function checkMix() {
   const song = cur;
-  const why = (message) => {
-    mixed.disabled = Boolean(message);
-    showStatus($('#click-why'), message);
-  };
-  if (song.media.mime.startsWith('video/')) return why('영상 곡은 메트로놈과 함께 들을 수 없습니다.');
-  why('');
+  const isVideo = song.media.mime.startsWith('video/');
+  mixWhy = isVideo ? '영상 곡은 메트로놈과 함께 들을 수 없습니다.' : '';
+  renderClick();
+  if (isVideo) return;
   void player.loadMusic().then((ok) => {
     if (cur !== song || ok || !clickDialog.open) return;
-    why('이 음악은 메트로놈과 함께 들을 수 없습니다.');
+    mixWhy = '이 음악은 메트로놈과 함께 들을 수 없습니다.';
     if (clickMode === 'mixed') setClickMode('music');
+    else renderClick();
   });
-});
-on('#close-click', 'click', () => clickDialog.close());
+}
 on('#click-dialog', 'close', () => {
-  endBpmHold();
+  grip = null;
   taster.stop();
   stopClick();
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopClick(); });
 
-function setClickMode(mode) {
-  clickMode = mode;
+// 듣는 방식이나 음표가 바뀌면 재생을 멈춘다.
+function changeClick() {
+  medleyResume = false;
   applyClick();
   renderClick();
   updateControls();
+  updateTime();
+}
+function setClickMode(mode) {
+  clickMode = mode;
+  changeClick();
 }
 on('#click-mode', 'click', ({ target }) => {
-  if (target.dataset.mode) setClickMode(target.dataset.mode);
+  const { mode } = target.dataset;
+  if (mode && mode !== clickMode) setClickMode(mode);
 });
+for (const [id, key] of mixBars) {
+  const set = (value) => {
+    saveClick({ [key]: value });
+    player.setVolumes(click);
+    renderClick();
+  };
+  const hear = () => { if (key === 'click') taste(0, mixVolumes(click).click); };
+  on(id, 'input', () => set($(id).valueAsNumber));
+  on(id, 'change', hear);
+  bindReset($(id), () => {
+    set(clickFirst[key]);
+    hear();
+  });
+}
 on('#click-split', 'click', ({ target }) => {
   const button = target.closest('[data-split]');
   if (!button) return;
   setTempo({ split: Number(button.dataset.split) });
-  if (cur) applyClick();
+  if (cur) changeClick();
   taste(2);
 });
 on('#click-accent', 'change', () => {
@@ -2914,57 +3274,14 @@ on('#click-accent', 'change', () => {
   renderClick();
   taste(2);
 });
-// 한 번 누르면 10, 꾹 누르면 뗄 때까지 10씩
-const moveBpm = (bpm) => setTempo({ bpm: Math.min(400, Math.max(20, bpm)) });
-let bpmHold;
-let bpmHeld = false;
-const endBpmHold = () => clearTimeout(bpmHold);
-for (const [id, by] of [['#click-slower', -10], ['#click-faster', 10]]) {
-  on(id, 'pointerdown', ({ button }) => {
-    endBpmHold();
-    bpmHeld = false;
-    if (button) return;
-    $('#click-bpm').blur(); // Safari는 버튼을 눌러도 적던 숫자를 끝내지 않는다.
-    const repeat = () => {
-      bpmHeld = true;
-      moveBpm(click.bpm + by);
-      if (!$(id).disabled) bpmHold = setTimeout(repeat, 150);
-    };
-    bpmHold = setTimeout(repeat, 400);
-  });
-  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) on(id, type, endBpmHold);
-  on(id, 'contextmenu', (event) => event.preventDefault());
-  on(id, 'click', ({ detail }) => {
-    if (detail && bpmHeld) return; // 꾹 누른 뒤 뗀 것
-    moveBpm(click.bpm + by);
-  });
-}
-// 숫자를 좌우로 끌면 1씩. 짧게 누르면 직접 적는다.
-const bpmPad = $('#click-tempo .num-unit');
-let bpmDrag = null;
-bpmPad.addEventListener('pointerdown', ({ button, isPrimary, clientX, pointerId }) => {
-  if (!isPrimary) return;
-  bpmDrag = button || document.activeElement === $('#click-bpm') ? null : { x: clientX, bpm: click.bpm, id: pointerId, moved: false };
+bindDial('click-', $('#click-tempo .num-unit'), {
+  get: () => click.bpm, limits: () => [20, 400, 400], show: (bpm) => setTempo({ bpm }),
+  reset() { if (click.bpm !== clickFirst.bpm) setTempo({ bpm: clickFirst.bpm }); },
 });
-bpmPad.addEventListener('pointermove', ({ clientX, pointerId }) => {
-  if (bpmDrag?.id !== pointerId) return;
-  const steps = Math.trunc((clientX - bpmDrag.x) / 8);
-  if (!bpmDrag.moved) {
-    if (!steps) return;
-    bpmDrag.moved = true;
-    bpmPad.setPointerCapture(pointerId);
-    $('#click-bpm').blur();
-  }
-  const bpm = Math.min(400, Math.max(20, bpmDrag.bpm + steps));
-  if (bpm !== click.bpm) moveBpm(bpm);
-});
-for (const type of ['pointerup', 'pointercancel']) {
-  bpmPad.addEventListener(type, () => { if (bpmDrag) bpmDrag.id = null; });
-}
-bpmPad.addEventListener('click', (event) => { if (bpmDrag?.moved) event.preventDefault(); });
 for (const [id, by] of [['#click-beats-less', -1], ['#click-beats-more', 1]]) {
   on(id, 'click', () => setTempo({ beats: Math.min(12, Math.max(1, click.beats + by)) }));
 }
+bindReset($('#click-beats'), () => { if (click.beats !== clickFirst.beats) setTempo({ beats: clickFirst.beats }); });
 on('#click-bpm', 'input', () => fitNum($('#click-bpm')));
 on('#click-bpm', 'change', () => {
   const value = Math.round($('#click-bpm').valueAsNumber);
@@ -3000,7 +3317,6 @@ on('#open-backup', 'click', async () => {
   showStatus(backupState);
   backupDialog.showModal();
 });
-on('#close-backup', 'click', () => backupDialog.close());
 backupDialog.addEventListener('cancel', (event) => {
   if ($('#close-backup').disabled) event.preventDefault();
 });

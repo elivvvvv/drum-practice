@@ -36,6 +36,12 @@ export function clickTimes(bars, beats, duration, split = 1) {
   });
 }
 
+// 함께 들을 때 둘을 더해도 1을 넘어 깨지지 않게 같은 비율로 줄인다. 둘 다 1이면 반씩이다.
+export function mixVolumes({ music, click }) {
+  const room = 1 / Math.max(1, music + click);
+  return { music: music * room, click: click * room };
+}
+
 // 소리는 셋 중 하나가 낸다: video(engine null), 틈 없는 반복기('song'), 메트로놈('click').
 export function createPlayer(video, { onTime, onCount, onError, onStop, createLooper, createMetronome }) {
   let loop = defaultLoop;
@@ -393,11 +399,12 @@ export function createPlayer(video, { onTime, onCount, onError, onStop, createLo
       void prepare();
     },
     setSound: (id) => metronome.setSound(id),
-    // 함께 들을 때는 둘을 똑같이 반으로 줄여, 더해도 1을 넘어 깨지지 않게 한다.
-    setLevels(level) {
-      const room = plan?.mixed && looper?.setVolume ? 0.5 : 1;
-      looper?.setVolume?.(room);
-      metronome.setLevels(level, room);
+    setLevels: (level) => metronome.setLevels(level),
+    // 함께 들을 때만 쓴다. 하나만 들을 때는 언제나 원래 크기다.
+    setVolumes(volumes) {
+      const { music, click } = plan?.mixed ? mixVolumes(volumes) : { music: 1, click: 1 };
+      looper?.setVolume?.(music);
+      metronome.setVolume(click);
     },
     // 메트로놈과 함께 들을 수 있는 음악인지
     loadMusic,

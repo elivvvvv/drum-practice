@@ -250,13 +250,14 @@ test('소리를 못 읽으면 알리고, 다음에는 다시 읽는다. 읽는 �
 });
 
 // 여린 파일은 이미 절반 크기다.
-const loud = ({ buffer, to }) => to.gain.value * (buffer.includes('_weak') ? 0.5 : 1);
+const loud = ({ buffer, to }) => to.gain.value * to.to.gain.value * (buffer.includes('_weak') ? 0.5 : 1);
 const same = (x, y) => x.buffer === y.buffer && x.to.gain.value === y.to.gain.value && x.playbackRate === y.playbackRate;
 
 test('칸마다 크기를 따로 정하고 재생 중에도 다음 소리부터 바뀐다', async () => {
   const beats = [];
   const metro = createMetronome({ onBeat: (n) => beats.push(n) });
   for (const id of ['metronome', 'stick']) { // 여린 파일이 있는 소리와 없는 소리
+    metro.setVolume(1);
     metro.setLevels((beat, part) => (part ? 0.25 : beat ? 0.5 : 1));
     await metro.setSound(id);
     sources = [];
@@ -264,8 +265,11 @@ test('칸마다 크기를 따로 정하고 재생 중에도 다음 소리부터 
     await metro.start({ bpm: 60, beats: 2, split: 2 });
     run(2.2);
     assert.deepEqual(heard().slice(0, 5).map(loud), [1, 0.25, 0.5, 0.25, 1]);
-    metro.setLevels((beat, part, split) => (part ? (beat ? 1 : 0.25) : split / 4), 0.8);
+    metro.setLevels((beat, part, split) => (part ? (beat ? 1 : 0.25) : split / 4));
     run(1.5);
+    const planned = sources.length;
+    metro.setVolume(0.8);
+    assert.equal(sources.length, planned, '크기만 바꾸면 다시 예약하지 않는다');
     const [sub, beat, last, first] = heard().slice(5);
     assert.ok(same(beat, first)); // 크기가 같으면 강조가 없다.
     assert.deepEqual([sub, beat, last].map(loud), [0.2, 0.4, 0.8]); // 0.8은 전체 크기

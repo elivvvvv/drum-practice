@@ -30,6 +30,15 @@ p { color: var(--sub); word-break: keep-all; overflow-wrap: anywhere; }
 p:empty { display: none; }
 .good { color: var(--ok); font-weight: 650; }
 .error, .warning { color: var(--red); font-weight: 600; }
+.busy::before {
+  display: inline-block; width: 16px; height: 16px; margin-right: 8px; border: 2px solid var(--line); border-top-color: var(--blue);
+  border-radius: 50%; vertical-align: -3px; animation: spin 0.9s linear infinite; content: '';
+}
+@keyframes spin { to { transform: rotate(1turn); } }
+@keyframes fade { to { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) {
+  .busy::before { border-color: var(--blue); animation: fade 1s ease-in-out infinite alternate; }
+}
 
 button, input { font: inherit; color: inherit; }
 button {
@@ -82,10 +91,13 @@ fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .body { display: grid; place-items: start center; min-height: 0; overflow: auto; overscroll-behavior: none; }
 .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 56px; }
 .foot > .go { min-width: 96px; margin-left: auto; }
+#step-why { position: relative; align-self: stretch; flex: 1; display: grid; align-items: center; min-width: 0; font-size: 15px; line-height: 1.4; text-align: right; }
+#step-why:not([hidden]) + #step-next { margin-left: 0; }
+#step-why:not([hidden]) + #step-next::before { display: none; }
 .big { align-self: start; display: grid; gap: 12px; width: min(440px, 100%); }
 .big button { min-height: 72px; font-size: 20px; }
 .count { display: flex; align-items: center; gap: 8px; }
-.count output { min-width: 5.6em; text-align: center; font-weight: 650; white-space: nowrap; }
+.count output { display: grid; align-content: center; min-width: 5.6em; min-height: 44px; text-align: center; font-weight: 650; white-space: nowrap; }
 .num-unit { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; color: var(--blue); font-weight: 650; cursor: text; }
 button + .num-unit { min-width: 4.25em; }
 #first-less + .num-unit { min-width: 76px; }
@@ -169,9 +181,10 @@ input.num[type='number'] {
 .mark-icon svg { width: 34px; height: 34px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
 .marks .mark-icon svg { width: 20px; height: 20px; }
 .mark-icon .ending { padding: 3px 10px 3px 4px; border: solid currentColor; border-width: 2px 0 0 2px; }
-#mark-dialog { width: min(680px, 100% - 32px); }
+/* 반복 횟수 줄이 생겨도 기호 버튼이 움직이지 않게 위를 붙인다. */
+#mark-dialog { --top: var(--inset-top); width: min(680px, 100% - 32px); margin-top: var(--top); max-height: calc(100dvh - var(--top) - var(--inset-bottom)); }
 #mark-dialog h3 { margin-bottom: 8px; font-size: 16px; }
-.mark-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 8px; margin-top: 0; }
+.mark-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 8px; margin-top: 0; }
 .mark-list button { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 8px 12px; text-align: start; white-space: normal; }
 .mark-list .mark-icon { width: 60px; }
 .mark-list .mark-icon svg:nth-child(2) { width: 24px; height: 24px; }
@@ -179,9 +192,7 @@ input.num[type='number'] {
 .mark-list small { color: var(--sub); font-size: 15px; font-weight: 500; }
 .mark-list [aria-pressed='true'] { border-color: var(--blue); background: var(--blue); color: #fff; }
 .mark-list [aria-pressed='true'] small { color: #fff; }
-.mark-foot { position: sticky; bottom: -24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: 12px; margin: 12px -24px -24px; padding: 12px 24px 24px; background: var(--card); }
-#mark-times { flex: 1; }
-#close-mark { min-width: 140px; }
+#mark-times { word-break: keep-all; position: sticky; bottom: -24px; margin: 12px -24px -24px; padding: 12px 24px 24px; background: var(--card); }
 #mark-times output { width: 2.5em; min-width: 0; }
 #fix-marks { padding-block: 8px; }
 #fix-marks small { display: block; color: var(--sub); font-weight: 500; }
@@ -319,10 +330,12 @@ input.num[type='number'] {
   display: grid; grid-template-columns: 3em 48px 5ch 48px 56px;
   align-items: center; gap: 6px; white-space: nowrap;
 }
+#sync-rate { grid-template-columns: 3em 48px 5ch 48px 68px; } /* ‘원본이 최고’가 들어갈 폭 */
 .speed > span { font-weight: 650; }
 .speed button { padding-inline: 0; }
-.speed output { min-width: 0; font-variant-numeric: tabular-nums; }
+.speed output { min-width: 0; color: var(--blue); font-variant-numeric: tabular-nums; }
 .speed .num-unit { min-width: 0; }
+.speed :is(.num-unit, output) { touch-action: pan-y; cursor: ew-resize; }
 .speed .num { max-width: 100%; }
 .speed small { color: var(--sub); font-size: 14px; text-align: center; }
 .sel { border-color: var(--blue); background: var(--blue); color: #fff; }
@@ -347,28 +360,55 @@ input.num[type='number'] {
   transform: translateX(-50%); border-radius: 14px; background: var(--ink); color: #fff;
 }
 body:has(#practice:not([hidden])) #toast { bottom: calc(var(--inset-bottom) + 192px); }
+/* 치는 동안에는 톡! 판과 아래 버튼을 덮지 않게 위에 띄운다. */
+body:has(#step[data-step='sync']:not([hidden], .sync-review)) #toast { top: calc(var(--inset-top) + 52px); bottom: auto; }
 #toast span { min-height: 48px; padding-block: 11px; padding-right: 12px; word-break: keep-all; }
-#toast button { pointer-events: auto; padding: 0 12px; border: 0; background: none; color: #ffc9c4; }
+#toast button { flex: none; pointer-events: auto; padding: 0 12px; border: 0; background: none; color: #ffc9c4; }
 
 dialog {
   max-height: calc(100% - var(--inset-top) - var(--inset-bottom)); margin: auto; padding: 24px;
   overflow: auto; border: 0; border-radius: 20px; background: var(--card); color: inherit; overscroll-behavior: none;
 }
 dialog::backdrop { background: rgb(20 24 31 / 50%); }
-.ask { width: min(420px, 100% - 40px); }
+.ask { width: min(420px, 100% - 40px); padding-top: 0; transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.25s; }
+.ask::backdrop { opacity: var(--dim, 1); transition: opacity 0.25s; }
+@starting-style {
+  .ask[open] { transform: translateY(64px); opacity: 0; }
+  .ask[open]::backdrop { opacity: 0; }
+}
+.ask.held, .ask.held::backdrop { transition: none; }
+.ask.leaving, .ask.leaving::backdrop { transition-duration: 0.2s; transition-timing-function: cubic-bezier(0.4, 0.2, 1, 0.8); }
+@media (prefers-reduced-motion: reduce) {
+  .ask, .ask::backdrop { transition: none; }
+}
 .ask > * + * { margin-top: 16px; }
+/* 머리줄 어디서나 끌어내린다. 위의 짧은 막대는 그 표시다. */
+.ask-head {
+  position: sticky; top: 0; z-index: 2; flex: none; display: flex; align-items: center; gap: 4px;
+  margin-inline: -24px; padding: 20px 24px 4px 12px; background: var(--card); touch-action: none; cursor: grab;
+}
+.ask-head::before {
+  position: absolute; top: 8px; left: 50%; width: 36px; height: 5px; margin-left: -18px;
+  border-radius: 3px; background: var(--line); content: '';
+}
+.ask-head h2 { min-width: 0; font-size: 20px; }
+.ask > .ask-head + * { margin-top: 8px; }
+.ask-close { flex: none; display: grid; place-items: center; width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; background: none; }
+.ask-close svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
 #click-dialog[open] { display: flex; flex-direction: column; }
-#click-dialog > button { flex: none; margin-top: 8px; }
-#click-body { flex: 0 1 auto; grid-template-columns: minmax(0, 1fr); place-items: stretch; gap: 16px; margin-inline: -8px; padding-inline: 8px; }
+#click-dialog { padding-bottom: 0; }
+#click-body { flex: 0 1 auto; grid-template-columns: minmax(0, 1fr); place-items: stretch; gap: 16px; margin-inline: -8px; padding: 0 8px 24px; }
 #click-practice, #click-home { display: grid; gap: 16px; }
 #click-home { grid-template-columns: minmax(0, 1fr); }
 #click-practice { gap: 8px; }
 #click-body > [hidden] { display: none; }
 /* 고르는 동안 창이 위아래로 움직이지 않게 위를 붙인다. */
-#click-dialog { --top: 20px; margin-top: var(--top); max-height: calc(100dvh - var(--top) - 20px); }
+#click-dialog { --top: max(20px, var(--inset-top)); margin-top: var(--top); max-height: calc(100dvh - var(--top) - 20px); }
 #click-dialog #click-mode-label { margin-bottom: 0; }
+#click-mix label { display: grid; grid-template-columns: 6.5em minmax(0, 1fr); align-items: center; gap: 12px; font-size: 16px; font-weight: 650; }
+#click-mix input { width: 100%; height: 44px; margin: 0; accent-color: var(--blue); touch-action: pan-y; }
 #click-start { width: 100%; }
-#click-state:empty { margin: 0; }
+#click-state { margin: 0 0 16px; }
 #click-dialog .seg button { flex: 1; min-width: 0; padding-inline: 4px; }
 #click-dialog h3 { margin: 24px 0 8px; font-size: 16px; }
 #click-dialog h3:first-child { margin-top: 0; }
@@ -401,7 +441,8 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
 #click-sounds button { min-width: 0; padding-inline: 4px; font-size: 15px; }
 @media (min-width: 620px) {
   #click-dialog { width: 560px; }
-  #click-dialog { --top: max(20px, 50dvh - 330px); }
+  #click-dialog { --top: max(20px, var(--inset-top), 50dvh - 330px); }
+  #mark-dialog { --top: max(var(--inset-top), 50dvh - 370px); }
   #click-sounds { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
 #click-sounds [aria-pressed='true'] { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); color: var(--blue); }
@@ -469,6 +510,10 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
   #step[data-step='sync'].sync-review .body { grid-area: 2 / 2 / 4 / 3; }
   #step[data-step='sync'].sync-review .foot { grid-area: 4 / 2 / 5 / 3; }
   #step[data-step='sync'].sync-review .foot > .go { width: auto; }
+  /* 알림이 새로 맞추기 버튼을 덮지 않게 왼쪽 아래 빈자리에 둔다. */
+  body:has(.sync-review:not([hidden])) #toast { left: var(--inset-left); bottom: var(--inset-bottom); max-width: 320px; transform: none; }
+  /* 가로에서는 왼쪽 버튼 위가 비어 있다. */
+  body:has(#step[data-step='sync']:not([hidden], .sync-review)) #toast { top: auto; left: var(--inset-left); bottom: calc(var(--inset-bottom) + 184px); max-width: 320px; transform: none; }
   #tuned-line { height: 72px; }
   #tuned-line .crop { max-width: calc(72px * var(--ratio)); }
   #sync-restart-controls button { line-height: 1.25; }
@@ -477,6 +522,10 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
   #pager { justify-content: space-between; }
   #bar-count { width: 100%; }
   body:has(> video:not([hidden])) { flex-direction: row; }
+  /* 영상이 오른쪽을 차지하면 설명 폭을 줄이고, 그래도 좁으면 조작을 두 줄로 놓는다. */
+  body:has(> video:not([hidden])) .sync-review { grid-template-columns: 240px minmax(0, 1fr); }
+  .sync-review .tune { grid-template-columns: minmax(0, 1fr); }
+  #sync-listen-controls { flex-wrap: wrap; }
   #video { width: 24vw; height: auto; align-self: center; aspect-ratio: 4 / 3; }
   #scan-dialog { width: min(68rem, 100% - 40px); }
   #click-dialog:not(.practice) { width: min(800px, 100% - 40px); }
@@ -496,6 +545,16 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
   .steps span, .steps li + li::before { display: none; }
   h2 { font-size: 22px; }
   #toast { bottom: calc(var(--inset-bottom) + 200px); }
+  /* 맞추기 확인에서는 알림이 버튼을 덮지 않게 [연습하기] 왼쪽 빈자리에 둔다. */
+  .sync-review #step-next { width: 108px; padding: 0; }
+  body:has(.sync-review:not([hidden])) #toast {
+    left: var(--inset-left); right: calc(var(--inset-right) + 116px); bottom: var(--inset-bottom);
+    gap: 4px; width: auto; padding: 4px 4px 4px 12px; transform: none; font-size: 14px; line-height: 1.4;
+  }
+  body:has(.sync-review:not([hidden])) #toast span { flex: 1; display: grid; align-items: center; padding: 0; }
+  #step-why { flex-basis: 100%; }
+  #step-why:not([hidden]) + #step-next { margin-left: auto; }
+  #step-why:not([hidden]) + #step-next { margin-left: auto; }
   .sync-score p { font-size: 14px; }
   #step:has(.body:not([hidden]) > #sync-tap:not([hidden])) .foot {
     display: grid; grid-template-columns: max-content 1fr; grid-template-rows: 48px 48px 56px; gap: 8px;
@@ -503,6 +562,7 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
   .foot .speed { grid-area: 1 / 1 / 2 / -1; }
   #sync-undo { grid-area: 2 / 1; }
   #sync-stop { grid-area: 2 / 2; justify-self: start; }
+  #sync-undo[hidden] + #sync-stop { grid-column: 1 / -1; }
   #sync-fill { grid-area: 3 / 1 / 4 / -1; }
   .play .bar { flex-wrap: wrap; }
   .play .seg { order: 1; width: 100%; }
@@ -557,12 +617,12 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
   #sync-redo-line { padding-inline: 8px; }
   #sync-listen-controls #sync-play { width: 88px; }
   #sync-listen-controls .speed {
-    grid-template: repeat(3, 16px) / 44px minmax(44px, max-content) 44px;
+    grid-template: repeat(3, 16px) / 44px minmax(58px, max-content) 44px;
     row-gap: 0; font-size: 14px;
   }
   #sync-listen-controls .speed > span { grid-area: 1 / 2; text-align: center; font-size: 12px; }
-  #sync-listen-controls .speed output { grid-area: 2 / 2; }
-  #sync-listen-controls .speed small { grid-area: 3 / 2; font-size: 12px; }
+  #sync-listen-controls .speed output { grid-area: 1 / 2 / -1; }
+  #sync-listen-controls .speed small { grid-area: 3 / 2; font-size: 12px; pointer-events: none; }
   #sync-listen-controls #sync-slower { grid-area: 1 / 1 / -1; }
   #sync-listen-controls #sync-faster { grid-area: 1 / 3 / -1; }
   #sync-listen-controls .speed button { min-width: 44px; }
@@ -587,4 +647,11 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
   #step:has(#sync-fill-from:not([hidden])) { row-gap: 8px; }
   #step:has(#sync-tap:not([hidden]) #sync-fill-from:not([hidden])) #step-help { min-height: 4.5em; }
   #sync-fill-from { gap: 6px; font-size: 15px; }
+}
+@media (max-width: 350px) {
+  .foot .speed { column-gap: 4px; }
+  #sync-listen-controls { flex-wrap: wrap; }
+}
+@media (max-width: 340px) {
+  body:has(.sync-review:not([hidden])) #toast { top: calc(var(--inset-top) + 56px); right: var(--inset-right); bottom: auto; }
 }
