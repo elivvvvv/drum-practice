@@ -1,6 +1,7 @@
 import { pack, rekey, unpack } from './backup.js';
 import { follow } from './beat.js';
 import { openRepo } from './db.js';
+import { INK_WIDTH, inkPath, inkPoint, touchesInk } from './ink.js';
 import { createLooper } from './loop.js';
 import { CLICKS, createMetronome } from './metronome.js';
 import { createPlayer, mixVolumes } from './player.js';
@@ -1078,10 +1079,11 @@ async function saveSong() {
   if (!cur.dirty) return showStep('lines');
   nextButton('저장하는 중입니다…', false);
   const song = cur;
-  const { score: _, tempo: __, ...before } = song.song ?? {};
+  const { score: _, tempo: __, notes: written, ...before } = song.song ?? {};
+  const notes = written && Object.fromEntries(Object.entries(written).filter(([id]) => song.pages.some((page) => page.id === id)));
   const score = scoreOf(song);
   const record = {
-    ...before, ...score && { score }, ...song.tempo && { tempo: song.tempo }, id: song.id, title, pageIds: song.pages.map(({ id }) => id), mediaId: song.media.id,
+    ...before, ...score && { score }, ...song.tempo && { tempo: song.tempo }, ...notes && { notes }, id: song.id, title, pageIds: song.pages.map(({ id }) => id), mediaId: song.media.id,
     loop: song.loop, draft: draftOf(song.lines),
   };
   try {
@@ -2488,6 +2490,7 @@ function showPractice() {
   void settleToast();
   step = null;
   cur.edit = false;
+  hidePen();
   picking = null;
   weakAt = weakRound = sheetPage = 0;
   layoutWeak(cur.loop.weak ?? []);
@@ -2566,7 +2569,7 @@ function drawWeak() {
     card.style.width = `calc(2 * var(--weak-pad) + (100% - var(--weak-gap) - 4 * var(--weak-pad)) * ${fraction})`;
     for (const { line, from, items, box } of rows) {
       const row = element('div', { className: 'ln' }, crop(box), ...items.map((bar, j) =>
-        hitBar({ ...bar, y: line.y, h: line.h }, box, line.nums[from - line.first + j], from + j)));
+        hitBar({ ...bar, y: line.y, h: line.h }, box, line.nums[from - line.first + j], from + j)), inkLayer(line.pageId, box));
       row.style.width = `${100 * box.w / width}%`;
       card.append(row);
     }
@@ -2625,7 +2628,7 @@ function drawPaper() {
       left: `${-100 * box.x / box.w}%`, top: `${-100 * box.y / box.h}%`,
     });
     const node = element('div', { className: 'page' }, image,
-      ...hits.get(box.id).map(({ bar, num, i }) => hitBar(bar, box, num, i)));
+      ...hits.get(box.id).map(({ bar, num, i }) => hitBar(bar, box, num, i)), inkLayer(box.id, box));
     node.style.aspectRatio = box.w * box.ratio / box.h;
     stack.append(node);
   }
@@ -2671,6 +2674,7 @@ function scrollPaper(top, lead) {
 }
 
 function followPaper(now, time) {
+  if (pen) return; // 쓰는 동안에는 악보를 움직이지 않고, 펜을 떼면 따라간다.
   const { index, lead } = paperAhead(now, time);
   const resized = sizePaper();
   const row = paperView.order.get(cur.lines[lineOfBar(index)].id);
@@ -2721,6 +2725,7 @@ function drawSheet(first) {
   for (const [i, bar] of bars.entries()) {
     if (bar.pageId === page.id && nums.indexOf(nums[i]) === i) box.append(hitBar(bar, { x: 0, y: 0, w: 1, h: 1 }, nums[i], i));
   }
+  box.append(inkLayer(page.id, { x: 0, y: 0, w: 1, h: 1 }));
   sheet.replaceChildren(box);
   markLoop();
 }
@@ -3011,14 +3016,164 @@ function nearestBar(num) {
   const from = picking?.first ?? Math.max(0, barAt(player.time));
   return barNumbers().reduce((best, other, i) => (other === num && (best < 0 || Math.abs(i - from) < Math.abs(best - from)) ? i : best), -1);
 }
+/* 필기: 펜을 대면 바로 써지고, 손가락은 악보를 움직이거나 마디를 누르는 데만 쓴다. */
+const penTools = $('#pen-tools');
+let ink = '#d3261c'; // 고른 색. 지우개는 ''
+let lastInk = ink;
+let pen = null; // 쓰는 중인 획
+let penAt = -Infinity; // 펜을 마지막으로 쓴 때
+let penTimer;
+const inkPaths = new WeakMap();
+// 쓰는 손이 화면에 닿아 마디를 누르거나 쪽을 넘기지 않게, 뗀 뒤에도 잠깐은 펜을 쓰는 중으로 본다.
+const penBusy = () => Boolean(pen) || performance.now() - penAt < 500;
+// 마디를 고르는 동안에는 펜도 손가락처럼 누른다.
+const penWrites = () => Boolean(cur) && !picking && !choosing && !medleyLoad;
+
+function svg(name, attributes) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', name);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  return node;
+}
+
+function inkNode(stroke) {
+  if (!inkPaths.has(stroke)) inkPaths.set(stroke, inkPath(stroke.points));
+  return svg('path', { d: inkPaths.get(stroke), fill: stroke.color });
+}
+
+const inkOf = (song, pageId) => song.song.notes?.[pageId] ?? [];
+
+// box는 그 쪽에서 보이는 부분(0~1)
+function inkLayer(pageId, box) {
+  const { ratio } = cur.pages.find(({ id }) => id === pageId);
+  const layer = svg('svg', { class: 'ink', 'aria-hidden': 'true', preserveAspectRatio: 'none',
+    viewBox: [box.x, box.y / ratio, box.w, box.h / ratio].map((value) => value * INK_WIDTH).join(' ') });
+  layer.dataset.page = pageId;
+  layer.append(...inkOf(cur, pageId).map(inkNode));
+  return layer;
+}
+
+function setInk(song, pageId, strokes) {
+  song.song.notes = { ...song.song.notes, [pageId]: strokes };
+  if (song !== cur) return;
+  for (const layer of sheet.querySelectorAll('.ink')) {
+    if (layer.dataset.page === pageId) layer.replaceChildren(...strokes.map(inkNode));
+  }
+}
+
+async function saveInk(song) {
+  try {
+    await repo.saveNotes(song.id, song.song.notes);
+    if (!player.playing) scheduleSync();
+  } catch (error) {
+    toast(saveFailed(error));
+  }
+}
+
+function hidePen() {
+  clearTimeout(penTimer);
+  penTools.hidden = true;
+  ink = lastInk; // 도구가 사라진 뒤에 대면 늘 써진다.
+}
+
+function showPen() {
+  penTools.hidden = false;
+  for (const button of penTools.querySelectorAll('[data-ink]')) button.ariaPressed = button.dataset.ink === ink;
+  $('#pen-undo').disabled = !cur.inkPast?.length;
+  clearTimeout(penTimer);
+  penTimer = setTimeout(() => pen && cur ? showPen() : hidePen(), 6000);
+}
+
+function penPoint({ clientX, clientY }) {
+  const { left, top, width, height } = pen.layer.getBoundingClientRect();
+  const { x, y, width: w, height: h } = pen.layer.viewBox.baseVal;
+  return [x + (clientX - left) * w / width, y + (clientY - top) * h / height];
+}
+
+function movePen(event) {
+  const [x, y] = penPoint(event);
+  if (!pen.stroke) {
+    // 빨리 문질러도 건너뛰지 않게 앞 자리부터 잘게 짚는다.
+    const [fromX, fromY] = pen.at ?? [x, y];
+    const steps = Math.ceil(Math.hypot(x - fromX, y - fromY) / 10) || 1;
+    const path = Array.from({ length: steps }, (_, i) => [fromX + (x - fromX) * (i + 1) / steps, fromY + (y - fromY) * (i + 1) / steps]);
+    pen.at = [x, y];
+    const strokes = inkOf(pen.song, pen.pageId);
+    const left = strokes.filter((stroke) => !path.some(([px, py]) => touchesInk(stroke, px, py)));
+    if (left.length < strokes.length) setInk(pen.song, pen.pageId, left);
+    return;
+  }
+  // 누르는 힘은 튀지 않게 조금씩 따라간다.
+  pen.force += (event.pressure - pen.force) * 0.4;
+  const point = inkPoint(x, y, pen.force);
+  const [lastX, lastY] = pen.stroke.points.at(-1);
+  if (Math.hypot(point[0] - lastX, point[1] - lastY) >= 1) pen.stroke.points.push(point);
+}
+
+function endPen() {
+  const { song, pageId, before, stroke, node } = pen;
+  pen = null;
+  penAt = performance.now();
+  node?.remove();
+  if (stroke) setInk(song, pageId, [...inkOf(song, pageId), stroke]);
+  if (inkOf(song, pageId) === before) return;
+  (song.inkPast ??= []).push({ pageId, before });
+  void saveInk(song);
+  if (song === cur) showPen();
+}
+
+sheet.addEventListener('pointerdown', (event) => {
+  if (event.pointerType !== 'pen' || event.button || pen || !penWrites()) return;
+  const layer = event.target.closest('.page, .ln')?.querySelector('.ink');
+  if (!layer) return;
+  event.preventDefault();
+  const pageId = layer.dataset.page;
+  pen = { id: event.pointerId, song: cur, pageId, layer, before: inkOf(cur, pageId), force: event.pressure || 0.1 };
+  if (ink) {
+    pen.stroke = { color: ink, points: [inkPoint(...penPoint(event), pen.force)] };
+    pen.node = layer.appendChild(svg('path', { d: inkPath(pen.stroke.points), fill: ink }));
+  } else movePen(event);
+  sheet.setPointerCapture(event.pointerId);
+  showPen();
+}, true);
+sheet.addEventListener('pointermove', (event) => {
+  if (pen?.id !== event.pointerId) return;
+  // 쓰는 사이에 악보가 새로 그려졌으면 거기까지만 남긴다.
+  if (!pen.layer.isConnected) return endPen();
+  const events = event.getCoalescedEvents?.() ?? [];
+  for (const move of events.length ? events : [event]) movePen(move);
+  pen.node?.setAttribute('d', inkPath(pen.stroke.points));
+});
+for (const type of ['pointerup', 'pointercancel']) {
+  sheet.addEventListener(type, (event) => { if (pen?.id === event.pointerId) endPen(); }, true);
+}
+// iPad Safari는 펜으로 밀어도 악보를 움직이므로, 펜일 때만 막는다.
+for (const type of ['touchstart', 'touchmove']) {
+  sheet.addEventListener(type, (event) => {
+    if (event.cancelable && penWrites() && [...event.changedTouches].some(({ touchType }) => touchType === 'stylus')) event.preventDefault();
+  }, { passive: false });
+}
+penTools.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-ink]');
+  if (!button) return;
+  ink = button.dataset.ink;
+  if (ink) lastInk = ink;
+  showPen();
+});
+on('#pen-undo', 'click', () => {
+  const { pageId, before } = cur.inkPast.pop();
+  setInk(cur, pageId, before);
+  void saveInk(cur);
+  showPen();
+});
+
 let press = null; // 한 쪽 보기에서 누르기 시작한 자리
 let dragged = false;
 sheet.addEventListener('pointerdown', (event) => {
   dragged = false;
-  press = event.isPrimary && !event.button && onPaper() && !paperView ? { x: event.clientX, y: event.clientY } : null;
+  press = event.isPrimary && !event.button && onPaper() && !paperView && !penBusy() ? { x: event.clientX, y: event.clientY } : null;
 });
 sheet.addEventListener('pointerup', (event) => {
-  if (!press) return;
+  if (!press || penBusy()) return;
   const x = event.clientX - press.x;
   const y = event.clientY - press.y;
   press = null;
@@ -3027,7 +3182,7 @@ sheet.addEventListener('pointerup', (event) => {
 });
 sheet.addEventListener('click', (event) => {
   // 키보드로 누른 것(detail 0)은 앞서 민 것과 상관없다.
-  if (dragged && event.detail) return;
+  if ((dragged || penBusy()) && event.detail) return;
   const hit = event.target.closest('.hit-bar');
   if (!hit) return;
   if (choosing) return toggleWeak(Number(hit.dataset.bar));

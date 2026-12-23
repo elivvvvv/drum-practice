@@ -3413,6 +3413,107 @@ async function oldSongs() {
   await tap('#step-exit');
 }
 
+// 펜으로만 써지고, 곡마다 남는다.
+async function penNotes() {
+  await run(`localStorage.setItem('drum-practice.click', '{"lead":false}')`);
+  const title = '이어 보는 두 쪽';
+  await open();
+  await openSong(title);
+  await practiceReady();
+  const notes = () => run(`(async () => {
+    const { openRepo } = await import('./db.js');
+    const repo = await openRepo();
+    const { notes } = (await repo.list()).find(({ title }) => title === ${JSON.stringify(title)});
+    return Object.values(notes ?? {}).flat();
+  })()`);
+  const saved = async (count) => {
+    for (let i = 0; i < 40; i++) {
+      if ((await notes()).length === count) return;
+      await wait(50);
+    }
+    assert.equal((await notes()).length, count);
+  };
+  const shownInk = () => run(`document.querySelectorAll('#sheet .ink path').length`);
+  const write = async (points, force = () => 0.5, pointerType = 'pen') => {
+    const send1 = (type, [x, y], i) => send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: 1, clickCount: 1, pointerType, force: force(i / points.length) });
+    await send1('mousePressed', points[0], 0);
+    for (const [i, point] of points.entries()) await send1('mouseMoved', point, i);
+    await send1('mouseReleased', points.at(-1), points.length);
+    await wait(60);
+  };
+  const at = (fx, fy) => run(`(() => { const r = document.querySelector('#sheet .page').getBoundingClientRect(); return [r.x + r.width * ${fx}, r.y + r.height * ${fy}]; })()`);
+  const row = async (from, to, y) => {
+    const [a, b] = [await at(from, y), await at(to, y)];
+    return Array.from({ length: 30 }, (_, i) => [a[0] + (b[0] - a[0]) * i / 29, a[1] + 4 * Math.sin(i)]);
+  };
+  const time = () => run(`document.querySelector('#scrub').value`);
+  const hidden = () => run(`document.querySelector('#pen-tools').hidden`);
+
+  // 손가락과 마우스로는 써지지 않는다.
+  assert.equal(await hidden(), true);
+  await write(await row(0.2, 0.3, 0.02), undefined, 'mouse');
+  assert.deepEqual([await shownInk(), await hidden()], [0, true]);
+
+  // 펜: 세게 누를수록 굵고, 마디를 누른 것으로 치지 않는다.
+  const before = await time();
+  await write(await row(0.1, 0.8, 0.12), (x) => 0.05 + 0.95 * x);
+  await saved(1);
+  const [{ color, points }] = await notes();
+  assert.equal(color, '#d3261c');
+  assert.ok(points.at(-1)[2] > 3 * points[0][2], `굵기 ${points[0][2]} → ${points.at(-1)[2]}`);
+  assert.ok(Math.abs(points[0][0] - 100) < 2 && Math.abs(points.at(-1)[0] - 800) < 2, '쓴 자리에 남는다');
+  assert.equal(await time(), before, '펜으로 마디 위에 써도 음악 위치는 그대로다');
+  assert.equal(await hidden(), false);
+  await check('필기');
+
+  await tap('[data-ink="#1759c4"]');
+  await write(await row(0.3, 0.5, 0.3));
+  await saved(2);
+  assert.equal((await notes())[1].color, '#1759c4');
+  await tap('[data-ink=""]');
+  await write([await at(0.4, 0.27), await at(0.4, 0.33)]);
+  await saved(1);
+  await tap('#pen-undo');
+  await saved(2);
+  assert.equal(await shownInk(), 2);
+
+  // 재생 화면에도 같은 자리에 보이고, 재생하면서도 쓸 수 있다.
+  await tap('#play-toggle');
+  await until(`document.querySelector('.paper-stack')`);
+  assert.equal(await shownInk(), 2);
+  assert.ok(await run(`(() => {
+    const ink = document.querySelector('.paper-stack .ink path').getBoundingClientRect();
+    const image = document.querySelector('.paper-stack img').getBoundingClientRect();
+    return Math.abs((ink.x - image.x) / image.width - 0.1) < 0.01 && Math.abs((ink.y + ink.height / 2 - image.y) / image.height - 0.12) < 0.01;
+  })()`), '재생 화면의 필기 자리');
+  await tap('[data-ink="#d3261c"]');
+  await write(await row(0.2, 0.4, 0.2));
+  await saved(3);
+  await check('재생 중 필기');
+  await tap('#play-toggle');
+
+  // 반복할 마디를 고를 때는 펜도 손가락처럼 누른다.
+  await wait(600);
+  if (await text('#loop-toggle') === '반복 끄기') await tap('#loop-toggle');
+  await tap('#loop-toggle');
+  assert.equal(await text('#loop-toggle'), '선택 완료');
+  const [x, y] = await center('#sheet .hit-bar');
+  await write([[x, y]]);
+  assert.equal(await run(`document.querySelectorAll('.hit-bar.in').length`), 1);
+  await tap('#loop-toggle');
+  await tap('#loop-toggle');
+  await saved(3);
+
+  // 닫았다 다시 열어도 남아 있고, 6초 뒤에는 도구가 사라진다.
+  await until(`document.querySelector('#pen-tools').hidden`);
+  await open();
+  await openSong(title);
+  await practiceReady();
+  assert.equal(await shownInk(), 3);
+  assert.equal(await hidden(), true);
+  await tap('#back-to-songs');
+}
+
 // 재생을 누르면 같은 빠르기로 한 마디를 치고 들어간다. 다른 시험은 기다리지 않게 꺼 둔다.
 async function leadBar() {
   await run(`localStorage.setItem('drum-practice.click', JSON.stringify({ ...JSON.parse(localStorage.getItem('drum-practice.click')), lead: true }))`);
@@ -3858,7 +3959,7 @@ try {
   await resize(width, height);
   await open();
   await touchSettings();
-  for (const part of [newSong, practice, continuousPaper, oldSongs, repeatSigns, videoSong, syncPlaces, playbackCopy, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, sheets, metronomePractice, seamlessLoop, loopFallback, leadBar, libraryAndBackup].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+  for (const part of [newSong, practice, continuousPaper, oldSongs, repeatSigns, videoSong, syncPlaces, playbackCopy, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, sheets, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }

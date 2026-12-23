@@ -1,3 +1,4 @@
+import { validateNotes } from './ink.js';
 import { KINDS } from './repeats.js';
 
 function isId(value) {
@@ -108,6 +109,7 @@ export function validateBundle(bundle) {
   validateDraft(song, song.draft);
   validateScore(song, song.score);
   validateTempo(song.tempo);
+  validateNotes(song, song.notes);
 }
 
 function finished(transaction) {
@@ -236,6 +238,25 @@ export async function openRepo() {
         if (old) for (const id of [...old.pageIds, old.mediaId]) stores.assets.delete(id);
         stores.songs.delete(songId);
       });
+    },
+
+    async saveNotes(songId, notes) {
+      const tx = db.transaction('songs', 'readwrite');
+      const done = finished(tx);
+      const songs = tx.objectStore('songs');
+      const old = songs.get(songId);
+      let failure;
+      old.onsuccess = () => {
+        try {
+          if (!old.result) throw new Error('곡을 찾을 수 없습니다.');
+          validateNotes(old.result, notes);
+          songs.put({ ...old.result, notes });
+        } catch (error) {
+          failure = error;
+          tx.abort();
+        }
+      };
+      await done.catch((error) => { throw failure ?? error; });
     },
 
     // score와 tempo를 주지 않으면 그대로 두고, null이면 지운다.

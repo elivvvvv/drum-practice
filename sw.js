@@ -1,10 +1,10 @@
 const scope = new URL(self.registration.scope);
 const cachePrefix = `drum-practice:${scope.pathname}:`;
 // 앱 파일을 배포할 때 캐시 버전도 올린다.
-const cacheName = `${cachePrefix}v37`;
+const cacheName = `${cachePrefix}v38`;
 const indexUrl = new URL('./index.html', scope).href;
 const appFiles = new Set([
-  './index.html', './style.css', './app.js', './audio-analysis.js', './backup.js', './beat.js', './db.js', './loop.js', './metronome.js', './sound.js', './stretch.js', './stretch-worker.js',
+  './index.html', './style.css', './app.js', './audio-analysis.js', './backup.js', './beat.js', './db.js', './ink.js', './loop.js', './metronome.js', './sound.js', './stretch.js', './stretch-worker.js',
   './mp3.js', './player.js', './repeats.js', './scan.js', './scan-ui.js', './score.js', './sync.js', './timing.js', './waveform.js', './youtube.js', './manifest.webmanifest',
   './icons/192.png', './icons/512.png',
   './sounds/cabasa.wav', './sounds/clap.wav', './sounds/clap_weak.wav', './sounds/claves.wav', './sounds/claves_weak.wav',

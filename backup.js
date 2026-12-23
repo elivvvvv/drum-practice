@@ -99,6 +99,7 @@ export function rekey(bundles, newId) {
         mediaId: assetIds.get(song.mediaId),
         ...song.draft && { draft: moved(song.draft) },
         ...song.score && { score: moved(song.score) },
+        ...song.notes && { notes: Object.fromEntries(Object.entries(song.notes).map(([id, strokes]) => [assetIds.get(id), strokes])) },
       },
       assets: assets.map((asset) => ({ ...asset, id: assetIds.get(asset.id) })),
       bars: bars.map((bar) => ({ ...bar, id: newId(), songId, pageId: assetIds.get(bar.pageId) })),
