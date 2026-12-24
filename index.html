@@ -217,6 +217,12 @@
         </div>
         <div id="loop-options" hidden>
           <label class="switch-row"><span>앞뒤 한 마디 함께</span><input type="checkbox" role="switch" id="loop-neighbors"></label>
+          <label class="switch-row"><span>반복할수록 빨라지기</span><input type="checkbox" role="switch" id="loop-ramp"></label>
+          <div class="option-numbers" id="ramp-numbers" hidden>
+            <span><label class="num-unit"><input class="num" id="ramp-start" type="number" inputmode="numeric" min="25" max="95" autocomplete="off" aria-label="시작 빠르기"></label>%에서 시작</span>
+            <span><label class="num-unit"><input class="num" id="ramp-every" type="number" inputmode="numeric" min="1" max="20" autocomplete="off" aria-label="몇 번마다"></label>번마다</span>
+            <span><label class="num-unit"><input class="num" id="ramp-step" type="number" inputmode="numeric" min="1" max="50" autocomplete="off" aria-label="올릴 빠르기"></label>% 빠르게</span>
+          </div>
         </div>
         <div class="r">
           <div class="count speed" role="group" aria-label="빠르기">

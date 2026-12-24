@@ -375,7 +375,8 @@ input.num[type='number'] {
 .tip-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 8px; }
 .tip:has(+ [hidden]) { grid-column: 1 / -1; }
 .tip, .tip:empty { display: block; min-height: 1.5em; color: #174f9f; font-weight: 650; text-align: center; }
-#loop-options { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 16px; }
+#loop-options { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 24px; }
+#ramp-numbers { flex: 1 0 100%; justify-content: center; }
 #video { width: 100%; height: 16vh; border-radius: 12px; background: #000; object-fit: contain; }
 .playing-full { grid-template-rows: minmax(0, 1fr) auto; gap: 4px; }
 .playing-full > .bar, .playing-full #scrub, .playing-full:not(:has(> .weak)) .tip-row { display: none; }

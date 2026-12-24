@@ -53,10 +53,11 @@ export function mixVolumes({ music, click }) {
 }
 
 // 소리는 셋 중 하나가 낸다: video(engine null), 틈 없는 반복기('song'), 메트로놈('click').
-export function createPlayer(video, { onTime, onCount, onLead, onStart, onSeek, onEnd, onError, onStop, createLooper, createMetronome }) {
+export function createPlayer(video, { onTime, onCount, onLead, onRate, onStart, onSeek, onEnd, onError, onStop, createLooper, createMetronome }) {
   let loop = defaultLoop;
   let phase = 'paused';
   let started = false;
+  let laps = 0; // 지금 빠르기로 돈 바퀴. loop.ramp { every, step, max }가 있을 때 쓴다.
   let count = 0;
   let frame;
   let session;
@@ -74,7 +75,7 @@ export function createPlayer(video, { onTime, onCount, onLead, onStart, onSeek, 
   let leading = null; // 치는 중이면 다시 칠 때 쓸 countIn
   const chosen = { level: undefined, volumes: { music: 1, click: 1 }, sound: undefined };
   let late = 0.05; // video가 play() 뒤 소리를 내기까지(초). 낼 때마다 새로 잰다.
-  const looper = createLooper?.({ onWrap: wrapped, onStop: stoppedOutside, onEnd: () => { if (engine === 'song') finish(video.duration); } });
+  const looper = createLooper?.({ onWrap: wrapped, onStep: (step) => { if (plan) metronome.setStep(step); }, onStop: stoppedOutside, onEnd: () => { if (engine === 'song') finish(video.duration); } });
   const metronome = createMetronome?.({ onWrap: () => { if (engine === 'click') wrapped(); }, onStop: stoppedOutside });
 
   if ('preservesPitch' in video) video.preservesPitch = true;
@@ -139,7 +140,7 @@ export function createPlayer(video, { onTime, onCount, onLead, onStart, onSeek, 
         pause();
         void play();
       }
-    }
+    } else if (ok && engine === 'song') aim();
   }
 
   // 반복기가 지금 구간을 낼 수 있을 때까지. 못 내거나 READY초가 지나면 그냥 끝난다.
@@ -149,6 +150,27 @@ export function createPlayer(video, { onTime, onCount, onLead, onStart, onSeek, 
   }
 
   const tempo = () => Math.min(400, Math.max(20, plan.bpm * loop.rate));
+
+  // 다음 바퀴부터 쓸 빠르기. 더 올릴 것이 없으면 0
+  function nextRate() {
+    const { ramp, rate } = loop;
+    return ramp && hasRange() && rate < ramp.max - 1e-9 ? Math.min(ramp.max, Math.round((rate + ramp.step) * 1e6) / 1e6) : 0;
+  }
+
+  // 다음에 빨라질 이음매를 미리 예약한다. video는 repeat()에서 바꾼다.
+  function aim() {
+    const rate = nextRate();
+    if (!loop.ramp) return;
+    if (engine === 'song' && rate) looper.stepUp(rate, loop.ramp.every - laps);
+    if (engine === 'click') metronome.changeAtWrap(rate && laps >= loop.ramp.every - 1 ? Math.min(400, Math.max(20, plan.bpm * rate)) : 0);
+  }
+
+  function speedUp(rate) {
+    laps = 0;
+    loop = { ...loop, rate };
+    video.playbackRate = rate;
+    onRate?.(rate);
+  }
 
   function sound(sec, at, keepBars = false) {
     const { signal } = session;
@@ -165,6 +187,7 @@ export function createPlayer(video, { onTime, onCount, onLead, onStart, onSeek, 
       else metronome.setLoop(null);
       clicks = metronome.start({ bpm: tempo(), beats: plan.beats, split: plan.split, from: map.beat(sec), at });
     }
+    aim();
     Promise.all([clicks, wake()]).catch(() => { if (!signal.aborted) fail(clickHelp); });
   }
 
@@ -183,8 +206,23 @@ export function createPlayer(video, { onTime, onCount, onLead, onStart, onSeek, 
     if (engine === 'song' && loop.next && heard.rate === loop.rate && count === loop.rounds - 1) void looper.prepare({ ...loop.next, rate: loop.rate });
   }
 
-  function wrapped() {
-    if (engine) counted();
+  function wrapped(stepped) {
+    if (!engine) return;
+    counted();
+    // 한 바퀴를 알리는 동안 멈추거나 구간이 바뀌었을 수 있다.
+    if (!engine || !loop.ramp) return;
+    laps++;
+    const rate = nextRate();
+    if (engine === 'song') {
+      if (!stepped) return;
+      heard = { ...heard, rate: stepped };
+      if (stepped !== rate) return; // 경계에서 사용자가 빠르기를 바꿨다. 준비되면 그것으로 갈아탄다.
+      speedUp(rate);
+      aim();
+    } else {
+      if (rate && laps >= loop.ramp.every) speedUp(rate);
+      aim();
+    }
   }
 
   function finish(sec) {
@@ -294,6 +332,7 @@ export function createPlayer(video, { onTime, onCount, onLead, onStart, onSeek, 
 
   function repeat() {
     if (songReady()) {
+      laps++;
       launch('song', loop.a);
       counted();
       return;
@@ -303,6 +342,11 @@ export function createPlayer(video, { onTime, onCount, onLead, onStart, onSeek, 
     video.pause();
     const { signal } = session;
     onCount(++count);
+    const rate = nextRate();
+    if (!signal.aborted && loop.ramp && ++laps >= loop.ramp.every && rate) {
+      speedUp(rate);
+      void prepare();
+    }
     if (!signal.aborted) void start(signal, true, loop.prepSec);
   }
 
@@ -484,6 +528,7 @@ export function createPlayer(video, { onTime, onCount, onLead, onStart, onSeek, 
       pause();
       looper?.unload();
       turn++;
+      laps = 0;
       loaded = undefined;
       music = seamless;
       plan = null;
@@ -495,6 +540,7 @@ export function createPlayer(video, { onTime, onCount, onLead, onStart, onSeek, 
     },
     setLoop(next) {
       const changed = next.a !== loop.a || next.b !== loop.b;
+      if (changed || next.rate !== loop.rate) laps = 0;
       loop = { ...next };
       video.playbackRate = loop.rate;
       if (leading && phase === 'counting') {
@@ -509,6 +555,7 @@ export function createPlayer(video, { onTime, onCount, onLead, onStart, onSeek, 
       }
       if (!changed) {
         if (engine === 'click') metronome.change({ bpm: tempo(), beats: plan.beats });
+        if (engine === 'click') aim();
         return void prepare();
       }
       const restart = phase === 'waiting' || phase === 'loading' || (phase === 'playing' && hasRange());

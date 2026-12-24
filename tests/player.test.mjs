@@ -521,3 +521,58 @@ test('풀기에 실패하면 video로 반복한다', async (t) => {
   assert.equal(video.seeks.at(-1), 2);
   assert.equal(calls.some(([name]) => name === 'start'), false);
 });
+
+test('빨라지기: 정한 바퀴마다 올리고, 멈췄다 이어 가고, 직접 바꾸면 거기서 다시 센다', async (t) => {
+  const { calls, parts, wrap } = loopParts(t);
+  const aims = [];
+  const rates = [];
+  let hooks;
+  const { player, media } = setup(t, undefined, { ...parts, onRate: (rate) => rates.push(rate),
+    createLooper(given) { hooks = given; return Object.assign(parts.createLooper(given), { stepUp: (rate, laps) => aims.push([rate, laps]) }); } });
+  const ramp = { every: 2, step: 0.2, max: 1 };
+  player.load(media, null, media);
+  player.setLoop({ ...loop, b: 10, rate: 0.7, ramp });
+  void player.play();
+  await flushEvents();
+  assert.deepEqual(aims.at(-1), [0.9, 2]);
+  wrap();
+  player.pause();
+  void player.play();
+  await flushEvents();
+  assert.deepEqual(aims.at(-1), [0.9, 1], '멈추기 전의 바퀴를 이어 센다');
+  hooks.onWrap(0.9);
+  assert.deepEqual(rates, [0.9]);
+  assert.deepEqual(aims.at(-1), [1, 2], '원래 빠르기를 넘지 않는다');
+  wrap();
+  player.setLoop({ ...loop, b: 10, rate: 0.5, ramp });
+  await flushEvents();
+  assert.deepEqual(aims.at(-1), [0.7, 2], '직접 바꾸면 처음부터 센다');
+  hooks.onWrap(0.7);
+  hooks.onWrap(0.9);
+  const { length } = aims;
+  hooks.onWrap(1);
+  assert.deepEqual(rates, [0.9, 0.7, 0.9, 1]);
+  assert.equal(aims.length, length, '다 오르면 더 예약하지 않는다');
+  assert.equal(calls.filter(([name]) => name === 'start').length, 3);
+});
+
+for (const [name, ramp, wanted] of [['켜면 되돌아가며 배속을 바꾼다', { every: 2, step: 0.2, max: 1 }, [0.7, 0.9, 0.9, 1]], ['끄면 그대로다', undefined, [0.7, 0.7, 0.7, 0.7]]]) {
+  test(`빨라지기: video로 돌 때 ${name}`, async (t) => {
+    const { parts } = loopParts(t, false);
+    const { player, video, frame, media } = setup(t, undefined, parts);
+    player.load(media, null, media);
+    player.setLoop({ ...loop, b: 10, rate: 0.7, ramp });
+    void player.play();
+    await flushEvents();
+    video.finishSeek();
+    await flushEvents();
+    const seen = [];
+    for (let i = 0; i < 4; i++) {
+      frame(10);
+      seen.push(video.playbackRate);
+      video.finishSeek();
+      await flushEvents();
+    }
+    assert.deepEqual(seen, wanted);
+  });
+}

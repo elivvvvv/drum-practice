@@ -2296,12 +2296,13 @@ const spySounds = `(() => {
   AudioBufferSourceNode.prototype.start = function (when = 0, ...rest) {
     let out = this;
     while (out.to instanceof GainNode) out = out.to; // 전체 크기를 정하는 마지막 gain
-    this.record = { when, context: this.context, short: this.buffer.duration < 0.3, loops: this.loop, on: true, out };
+    this.record = { when, context: this.context, length: this.buffer.duration, short: this.buffer.duration < 0.3, loops: this.loop, on: true, out };
     sounds.push(this.record);
     return start.call(this, when, ...rest);
   };
   AudioBufferSourceNode.prototype.stop = function (when = 0) {
-    if (this.record && this.context.currentTime < this.record.when) this.record.on = false;
+    if (this.record) this.record.stopped ??= when;
+    if (this.record && this.context.currentTime < this.record.when && when <= this.record.when) this.record.on = false;
     return stop.call(this, when);
   };
 })()`;
@@ -2442,6 +2443,119 @@ async function dragLoop() {
   await tap('#loop-toggle');
   await pull(3, 0);
   assert.equal(await shownPage(), 1);
+  await tap('#back-to-songs');
+}
+
+// 반복할수록 빨라지기: 소리는 이음매의 같은 시각에 이어지고, 저장된 빠르기는 그대로다.
+async function rampLoop() {
+  const title = '빨라지는 곡';
+  await open();
+  await run(`(async () => {
+    localStorage.setItem('drum-practice.loop-options', '{"neighbors":false}');
+    const repo = await (await import('./db.js')).openRepo();
+    const page = { id: crypto.randomUUID(), mime: 'image/png', blob: await makePage(1) };
+    const media = { id: crypto.randomUUID(), mime: 'audio/mpeg', blob: makeSound(4) };
+    const id = crypto.randomUUID();
+    const bars = Array.from({ length: 4 }, (_, i) => ({ id: crypto.randomUUID(), songId: id, pageId: page.id,
+      x: .1 + i * .2, y: .45, w: .2, h: .1, start: i, end: i === 3 ? 4 : null, joinsNext: true }));
+    await repo.addAll([{ song: { id, title: '${title}', pageIds: [page.id], mediaId: media.id,
+      loop: { a: null, b: null, rate: .9, prepSec: 0 } }, assets: [page, media], bars }]);
+  })()`);
+  await open();
+  await run(spySounds);
+  await openSong(title);
+  await practiceReady();
+  const speedNow = () => run(`+document.querySelector('#speed').value`);
+  const type = async (id, value) => run(`(() => { const n = document.querySelector('${id}'); n.focus(); n.value = ${value}; n.dispatchEvent(new Event('input')); n.dispatchEvent(new Event('change')); n.blur(); })()`);
+  const saved = async () => (await stored(title)).song.loop.rate;
+  await tap('#loop-toggle');
+  assert.equal(await run(`document.querySelector('#ramp-numbers').checkVisibility()`), false);
+  await tap('#loop-ramp');
+  assert.deepEqual(await run(`['start', 'every', 'step'].map((key) => +document.querySelector('#ramp-' + key).value)`), [70, 4, 5]);
+  await tap('#sheet [data-bar="1"]');
+  await check('반복할수록 빨라지기 고르기');
+  await type('#ramp-every', 2);
+  await type('#ramp-step', 15);
+  await run('sounds.length = 0');
+  await tap('#play-toggle');
+  assert.equal(await speedNow(), 70);
+  await until(`document.querySelector('#speed').value === '85'`, '85%로');
+  await until(`document.querySelector('#speed').value === '100'`, '100%로');
+  await wait(2300);
+  assert.equal(await run(`document.querySelector('#play-toggle').textContent`), '멈추기', '원래 빠르기에서 계속 돈다');
+  assert.equal(await speedNow(), 100);
+  const starts = await run(`sounds.filter(({ loops, on }) => loops && on).map(({ when, stopped, length }) => ({ when, stopped, length }))`);
+  assert.equal(starts.length, 3);
+  for (const [i, { when, stopped, length }] of starts.slice(0, 2).entries()) {
+    assert.equal(stopped, starts[i + 1].when, '끝과 시작이 같은 시각');
+    near([starts[i + 1].when - when], [2 * length], 0.0001);
+  }
+  assert.equal(await saved(), 0.9, '저장된 빠르기는 그대로');
+  assert.match(await run(`localStorage.getItem('drum-practice.best')`), /"loop":100/);
+  await tap('#play-toggle');
+  assert.equal(await text('#tip'), '2번 마디 반복 중 · 2번마다 15% 빠르게');
+  await check('반복할수록 빨라지기 멈춤');
+  // 다 오른 뒤에는 처음부터, 직접 바꾸면 거기서부터. 어느 쪽도 저장하지 않는다.
+  await tap('#play-toggle');
+  assert.equal(await speedNow(), 70);
+  await tap('#faster');
+  assert.equal(await speedNow(), 80);
+  await until(`document.querySelector('#speed').value === '95'`, '80%에서 95%로');
+  await tap('#play-toggle');
+  assert.equal(await saved(), 0.9);
+  // 메트로놈만, 함께
+  const beat = 0.25;
+  for (const mode of ['click', 'mixed']) {
+    await chooseClick(mode);
+    await tap('#close-click');
+    await tap('#loop-toggle');
+    assert.equal(await speedNow(), 90, '반복을 끄면 평소 빠르기');
+    await tap('#loop-toggle');
+    await tap('#sheet [data-bar="1"]');
+    await run('sounds.length = 0');
+    await tap('#play-toggle');
+    await until(`document.querySelector('#speed').value === '100'`, mode);
+    await wait(1200);
+    await tap('#play-toggle');
+    const hits = await run(`sounds.filter(({ short, on, when, context }) => short && on && when <= context.currentTime).map(({ when }) => when).sort((a, b) => a - b)`);
+    let at = hits[0];
+    for (const [i, time] of hits.entries()) {
+      near([time], [at], 0.002);
+      at += beat / [0.7, 0.85, 1][Math.min(2, Math.floor(i / 8))];
+    }
+    assert.ok(hits.length >= 18, String(hits.length));
+  }
+  // [함께]로 다음 빠르기가 예약된 뒤 자리를 옮기거나 쉼을 바꿔도 박은 새 소리의 시각에 맞는다.
+  await wait(300);
+  await tap('#loop-toggle');
+  await tap('#loop-toggle');
+  await tap('#sheet [data-bar="1"]');
+  await run('sounds.length = 0');
+  await tap('#play-toggle');
+  await until(`sounds.filter(({ loops, on }) => loops && on).length >= 2`, '예약');
+  await wait(600);
+  await run(`(() => { const s = document.querySelector('#scrub'); s.value = 1.5; s.dispatchEvent(new Event('input')); })()`);
+  await until(`document.querySelector('#speed').value === '85'`, '옮긴 뒤 85%로');
+  await run(`(() => { const s = document.querySelector('#scrub'); s.value = 1.25; s.dispatchEvent(new Event('input')); })()`);
+  await until(`document.querySelector('#speed').value === '100'`, '옮긴 뒤 100%로');
+  await wait(1500);
+  await tap('#play-toggle');
+  const all = await run(`sounds.filter(({ on, when, context }) => on && when <= context.currentTime).map(({ when, loops, short, length }) => ({ when, loops, short, length }))`);
+  const last = all.filter(({ loops }) => loops).sort((a, b) => a.when - b.when).at(-1);
+  const after = all.filter(({ short, when }) => short && when >= last.when - 0.002).map(({ when }) => when).sort((a, b) => a - b);
+  near([last.length], [1], 0.001);
+  assert.ok(after.length >= 5, String(after.length));
+  after.forEach((time, i) => near([time], [last.when + i * beat], 0.002));
+  // 켠 채로 약한 부분을 쳐도 빨라지지 않고, 다시 열면 시작 빠르기부터다.
+  await tap('#back-to-songs');
+  await openSong(title);
+  await practiceReady();
+  assert.equal(await speedNow(), 70);
+  assert.equal(await saved(), 0.9);
+  await tap('#view-weak');
+  assert.equal(await speedNow(), 90, '약한 부분은 평소 빠르기');
+  await tap('#view-page');
+  await run(`localStorage.removeItem('drum-practice.loop-options')`);
   await tap('#back-to-songs');
 }
 
@@ -4967,7 +5081,7 @@ try {
   await resize(width, height);
   await open();
   await touchSettings();
-  for (const part of [newSong, practice, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, bpmCheck, repeatSigns, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, dragLoop, practiceTools, soundStuck, sheets, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+  for (const part of [newSong, practice, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, bpmCheck, repeatSigns, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, dragLoop, practiceTools, rampLoop, soundStuck, sheets, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }

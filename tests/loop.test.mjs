@@ -78,7 +78,7 @@ class FakeContext extends EventTarget {
     return node;
   }
   createBufferSource() {
-    const source = { connect() {}, disconnect() {}, start: (...args) => { source.args = args; this.started.push(source); }, stop() { source.stopped = true; } };
+    const source = { context: this, connect() {}, disconnect() {}, start: (...args) => { source.args = args; this.started.push(source); }, stop() { source.stopped = true; } };
     return source;
   }
   go(state) { this.state = state; this.dispatchEvent(new Event('statechange')); }
@@ -242,4 +242,71 @@ test('처음부터 낼 때는 바로 앞 소리를 붙여 첫 음의 앞머리�
   looper.start(3);
   assert.equal(context.started.length, before + 1);
   looper.stop();
+});
+
+const stepSetup = async (t, range = { a: 2, b: 4, rate: 0.5 }) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  context.state = 'running';
+  const wraps = [], steps = [];
+  const looper = createLooper({ onWrap: (rate) => wraps.push(rate), onStep: (step) => steps.push(step) });
+  await looper.load(media);
+  const preparing = looper.prepare(range);
+  await flush();
+  workers.at(-1).answer();
+  await preparing;
+  looper.start(range.a);
+  const old = context.started.at(-1);
+  old.stops = [];
+  old.stop = (at) => old.stops.push(at);
+  const pass = (sec) => { context.currentTime = looper.at0 + sec; t.mock.timers.tick(250); };
+  looper.at0 = looper.anchor.at;
+  const answer = async () => { await flush(); workers.at(-1).answer(); await flush(); };
+  return { looper, wraps, steps, old, pass, answer };
+};
+
+test('빨라지기: 옛 소리의 끝과 새 소리의 시작이 같은 시각이고 바퀴는 한 번씩만 센다', async t => {
+  const { looper, wraps, steps, old, pass, answer } = await stepSetup(t); // 한 바퀴 4초
+  looper.stepUp(0.8, 2);
+  await answer();
+  const source = context.started.at(-1);
+  near(source.args[0], looper.at0 + 8);
+  assert.deepEqual([old.stops, source.args[1], source.loop], [[source.args[0]], 0, true]);
+  assert.deepEqual([steps[0].at, steps[0].laps, steps[0].rate], [source.args[0], 2, 0.8]);
+  pass(4.1);
+  pass(7.9);
+  near(looper.time, 2 + 3.9 * 0.5);
+  assert.deepEqual(wraps, [0]);
+  context.currentTime = looper.at0 + 8.5; // watch보다 화면이 먼저 물어봐도 맞다
+  near(looper.time, 2.4);
+  pass(8.5);
+  assert.deepEqual(wraps, [0, 0.8]);
+  near(looper.time, 2.4);
+  assert.ok(looper.ready({ a: 2, b: 4, rate: 0.8 }));
+  pass(8 + 2.5 + 1);
+  assert.deepEqual(wraps, [0, 0.8, 0]);
+  near(looper.time, 2.8);
+  looper.stop();
+});
+
+test('빨라지기: 준비가 늦으면 다음 이음매에서, 예약 뒤 멈추거나 바꾸면 새 소리는 나지 않는다', async t => {
+  const { looper, wraps, old, pass, answer } = await stepSetup(t);
+  looper.stepUp(0.8, 1);
+  await flush();
+  pass(5);
+  assert.deepEqual(wraps, [0]);
+  await answer();
+  const first = context.started.at(-1);
+  near(first.args[0], looper.at0 + 8);
+  void looper.prepare({ a: 2, b: 4, rate: 0.9 });
+  assert.ok(first.stopped);
+  assert.ok(old.stops.at(-1) > looper.at0 + 1000, '지금 소리는 계속 돈다');
+  pass(8.5);
+  assert.deepEqual(wraps, [0, 0]);
+  near(looper.time, 2.25);
+  looper.stepUp(0.8, 1);
+  await answer();
+  const second = context.started.at(-1);
+  assert.notEqual(second, first);
+  looper.stop();
+  assert.ok(second.stopped);
 });

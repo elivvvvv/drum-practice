@@ -477,3 +477,60 @@ test('소리 장치가 멈춰 있으면 조용히 있지 않고 알리고, 다�
   assert.ok(heard().length > 0);
   metro.stop();
 });
+
+test('빨라지기 follow: 갈아타는 이음매 앞뒤로 박이 빠지거나 겹치지 않고 쉬는 순번도 이어진다', async () => {
+  for (const [span, rest] of [[2, 0], [0.5, 0], [2, 1]]) {
+    sources = [];
+    const metro = createMetronome();
+    await metro.setSound('metronome');
+    metro.setRest(1, rest);
+    // 한 마디 네 박
+    const clicks = Array.from({ length: 4 }, (_, i) => ({ time: 1 + i * span / 4, beat: i, part: 0, split: 1, bar: 0 }));
+    const start = context.currentTime + 0.1;
+    let anchor = { at: start, a: 1, b: 1 + span, rate: 0.5, loop: true };
+    const wanted = [];
+    let bar = 0;
+    const lap = (at, rate) => { for (let i = 0; i < 4 && (!rest || bar % 2 === 0); i++) wanted.push(at + i * span / 4 / rate); bar++; };
+    await metro.follow({ clicks, anchor });
+    for (const rate of [0.6, 0.75, 1]) {
+      const at = anchor.at + 3 * span / anchor.rate;
+      for (let i = 0; i < 3; i++) lap(anchor.at + i * span / anchor.rate, anchor.rate);
+      metro.setStep({ at, a: 1, b: 1 + span, rate, laps: 3 });
+      if (rate === 0.75) metro.setLevels(() => 1); // 예약을 다시 짜도 그대로다
+      run(at - context.currentTime + 0.02);
+      anchor = { ...anchor, at, rate };
+    }
+    for (let i = 0; i < 2; i++) lap(anchor.at + i * span, 1);
+    run(2 * span - 0.05);
+    const got = times();
+    assert.equal(got.length, wanted.length, `${span} ${rest}`);
+    got.forEach((time, i) => near(time, wanted[i], 1e-6));
+    metro.stop();
+  }
+});
+
+test('빨라지기: 되돌아가는 첫 박부터 새 BPM이고, 미리 예약한 뒤 다시 짜도 앞의 박은 그대로다', async () => {
+  for (const bpm of [60, 400]) { // 한 바퀴 4초와 0.6초
+    sources = [];
+    let laps = 0;
+    const metro = createMetronome({ onWrap: () => { laps++; } });
+    await metro.setSound('metronome');
+    metro.setLoop(0, 4);
+    await metro.start({ bpm: bpm / 2, beats: 4, from: 0 });
+    metro.changeAtWrap(bpm);
+    const gap = 120 / bpm;
+    run(gap * 3.2);
+    metro.setLevels(() => 1);
+    run(gap * 0.7);
+    metro.setLevels(() => 0.9);
+    run(gap * 0.3 + 0.1);
+    assert.equal(laps, 1);
+    metro.changeAtWrap(0);
+    run(gap * 1.6);
+    const got = times();
+    const first = got[0];
+    assert.ok(got.length >= 7);
+    got.forEach((time, i) => near(time, first + (i < 4 ? i * gap : 4 * gap + (i - 4) * gap / 2), 1e-6));
+    metro.stop();
+  }
+});

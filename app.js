@@ -684,7 +684,7 @@ function mountMedia() {
       if (medleyLoad || !cur || practice.hidden) return;
       if (count && practiceRange) {
         saveBest('loop', lapRate);
-        lapRate = cur.loop.rate;
+        lapRate = currentRate();
       }
       if (!weakView()) return;
       weakRound = medley ? count % 4 : count;
@@ -695,6 +695,14 @@ function mountMedia() {
     onLead(beat) {
       if (player.playing) delayCue(leadTimers, showLead, beat);
       else clearLead();
+    },
+    // 반복할수록 빨라지기: 바퀴를 센 바로 뒤에 새 빠르기를 알린다.
+    onRate(rate) {
+      if (!cur || practice.hidden) return;
+      rampRate = rate;
+      if (lapRate !== null) lapRate = rate;
+      rampDone = rate >= 1;
+      updateControls();
     },
     onStart: startRecord,
     onSeek() {
@@ -2955,7 +2963,18 @@ const speed = $('#speed');
 let speedEdit = null;
 const views = [['#view-page', 'page'], ['#view-weak', 'weak']];
 const loopOptionsKey = 'drum-practice.loop-options';
-let neighbors = readLocal(loopOptionsKey)?.neighbors === true;
+const savedLoopOptions = readLocal(loopOptionsKey);
+let neighbors = savedLoopOptions?.neighbors === true;
+const rampFirst = { start: 70, every: 4, step: 5 };
+const rampLimits = { start: [25, 95], every: [1, 20], step: [1, 50] };
+const ramp = { on: savedLoopOptions?.ramp?.on === true, ...rampFirst };
+for (const [key, [min, max]] of Object.entries(rampLimits)) {
+  const value = savedLoopOptions?.ramp?.[key];
+  if (Number.isInteger(value) && value >= min && value <= max) ramp[key] = value;
+}
+let rampRate = null; // 빨라지는 중인 지금 빠르기. 저장하는 cur.loop.rate와 따로 둔다.
+let rampDone = false;
+const currentRate = () => rampRate ?? cur.loop.rate;
 $('#loop-neighbors').checked = neighbors;
 const delayKey = 'drum-practice.delay';
 const delayFirst = 150;
@@ -2987,7 +3006,7 @@ function saveBest(kind, rate) {
 
 function startRecord(from) {
   if (!cur || practice.hidden || medleyLoad) return;
-  const { rate } = cur.loop;
+  const rate = currentRate();
   if (practiceRange) {
     if (lapRate !== null || Math.abs(from - practiceRange.a) <= 0.02) lapRate = Math.min(lapRate ?? rate, rate);
   } else if (!medley && (wholeRate !== null || from <= cur.bars[0].start + 1e-6)) {
@@ -3065,7 +3084,15 @@ const pickedRange = ({ first, last }) => neighbors
 
 function playerLoop() {
   const loop = { ...cur.loop, prepSec: 0 };
+  if (!ramp.on || !hasLoop()) {
+    rampRate = null;
+    rampDone = false;
+  }
   if (choosing) return { ...loop, a: null, b: null };
+  if (ramp.on && hasLoop()) {
+    rampRate ??= ramp.start / 100;
+    return { ...loop, rate: rampRate, ramp: { every: ramp.every, step: ramp.step / 100, max: 1 } };
+  }
   if (!weakView()) return loop;
   const range = ({ first, last }) => ({ a: cur.bars[first].start, b: durationKnown() ? endSec(cur.bars, last, video.duration) : null });
   const next = weakParts[weakAt + 1] ?? (medley?.ids.length > 1 ? null : weakParts[0]);
@@ -3150,7 +3177,8 @@ function showPractice() {
   $('#practice .seg').hidden = $('#open-fix').hidden = Boolean(medley);
   $('#practice-title').textContent = cur.title;
   renderBest();
-  practiceRange = wholeRate = lapRate = null;
+  practiceRange = wholeRate = lapRate = rampRate = null;
+  rampDone = false;
   clearDisplay();
   showScreen('practice');
   layoutPractice();
@@ -3306,11 +3334,11 @@ function sizePaper() {
 
 // 다음 줄로 넘어가기 한 박 앞에서 떠나 한 박 뒤에 멈춘다. lead는 그 한 박(초)이고, 아주 빠르거나 느린 곡은 누른다.
 function paperAhead(index, time) {
-  const beat = (endSec(cur.bars, index, video.duration) - cur.bars[index].start) / (cur.tempo?.beats ?? 4) / cur.loop.rate;
+  const beat = (endSec(cur.bars, index, video.duration) - cur.bars[index].start) / (cur.tempo?.beats ?? 4) / currentRate();
   const lead = Math.min(1.2, Math.max(0.35, beat)) || 0.35;
   const range = loopRange();
   const next = range && index === range.last ? range.first : index + 1;
-  const left = (endSec(cur.bars, index, video.duration) - time) / cur.loop.rate;
+  const left = (endSec(cur.bars, index, video.duration) - time) / currentRate();
   return { index: !paperSeek && cur.bars[next] && time >= cur.bars[index].start && left <= lead ? next : index, lead };
 }
 
@@ -3439,7 +3467,7 @@ function updateTime() {
 function updateControls() {
   keepAwake();
   const ready = durationKnown();
-  const { rate } = cur.loop;
+  const rate = currentRate();
   const tip = $('#tip');
   scrub.max = ready ? video.duration : 0;
   scrub.classList.toggle('unseen', viewOf() === 'weak');
@@ -3449,6 +3477,10 @@ function updateControls() {
   playToggle.textContent = player.playing || medleyResume ? '멈추기' : '재생';
   const full = player.playing && !picking && !choosing;
   $('#loop-options').hidden = !picking || viewOf() === 'weak' || player.playing;
+  $('#ramp-numbers').hidden = !ramp.on;
+  for (const key of Object.keys(rampLimits)) {
+    if (document.activeElement !== $(`#ramp-${key}`)) setNum($(`#ramp-${key}`), ramp[key]);
+  }
   const focused = document.activeElement;
   if (full && (practiceHeader.contains(focused) || focused === scrub || sheetPager.contains(focused))) playToggle.focus();
   practice.classList.toggle('playing-full', full);
@@ -3485,7 +3517,7 @@ function updateControls() {
   tip.textContent = picking
     ? name ? `${name}를 골랐습니다. ${neighbors ? `${rangeName(pickedRange(range))}를 반복합니다.` : '더 누르면 넓어집니다.'}`
       : '반복할 마디를 누르거나 쭉 끄세요.'
-    : name ? `${name} 반복 중` : hasLoop() ? `${cur.loop.a.toFixed(1)}–${cur.loop.b.toFixed(1)}초 반복 중` : '';
+    : name ? `${name} 반복 중${ramp.on ? ` · ${ramp.every}번마다 ${ramp.step}% 빠르게` : ''}` : hasLoop() ? `${cur.loop.a.toFixed(1)}–${cur.loop.b.toFixed(1)}초 반복 중` : '';
 }
 
 async function setLoop(changes) {
@@ -3519,6 +3551,16 @@ async function setLoop(changes) {
   }
 }
 
+// 빨라지는 중에 바꾼 빠르기는 저장하지 않고, 거기서부터 다시 센다.
+function setRate(rate) {
+  if (rampRate === null) return setLoop({ rate });
+  rampRate = rate;
+  rampDone = false;
+  setPracticeLoop(playerLoop());
+  updateControls();
+  updateTime();
+}
+
 function seek(time) {
   if (hasLoop() && (time < cur.loop.a || time >= cur.loop.b)) void setLoop({ a: null, b: null });
   const playing = player.playing;
@@ -3539,6 +3581,7 @@ function finishPicking() {
   const { first, last } = pickedRange(range);
   const a = cur.bars[first].start;
   sheetPage = pageAtTime(a);
+  rampRate = null;
   void setLoop({ a, b: endSec(cur.bars, last, video.duration) });
   player.seek(a);
 }
@@ -3607,6 +3650,7 @@ on('#play-toggle', 'click', () => {
   else {
     if (picking) finishPicking();
     if (choosing) finishChoosing();
+    if (rampDone) setRate(ramp.start / 100); // 원래 빠르기까지 갔으면 처음부터 다시
     void player.play(leadBar);
   }
   updateControls();
@@ -3620,7 +3664,7 @@ on('#scrub', 'input', () => {
 on('#sheet-prev', 'click', () => turnSheet(-1));
 on('#sheet-next', 'click', () => turnSheet(1));
 bindRate('', $('.num-unit:has(#speed)'), {
-  rate: () => cur.loop.rate, bpm: () => originalBpm(cur.tempo, cur.lines), max: 1.5, apply: (rate) => void setLoop({ rate }),
+  rate: currentRate, bpm: () => originalBpm(cur.tempo, cur.lines), max: 1.5, apply: (rate) => void setRate(rate),
 });
 on('#speed', 'focus', () => {
   if (!medleyLoad) speedEdit = { song: cur, changed: false };
@@ -3639,12 +3683,12 @@ on('#speed', 'blur', () => {
     const max = Math.round((bpm ?? 100) * 1.5);
     if (value < min || value > max) toast(`${min}~${max}${bpm === null ? '%' : ' BPM'} 사이로 맞춥니다.`);
     const rate = rateForSpeed(value, bpm);
-    if (rate !== cur.loop.rate) {
-      void setLoop({ rate });
+    if (rate !== currentRate()) {
+      void setRate(rate);
       return;
     }
   }
-  renderRate('', cur.loop.rate, bpm);
+  renderRate('', currentRate(), bpm);
 });
 on('#speed', 'keydown', (event) => {
   if (event.key !== 'Enter' || event.isComposing) return;
@@ -3685,9 +3729,19 @@ on('#loop-toggle', 'click', () => {
 });
 on('#loop-neighbors', 'change', ({ target }) => {
   neighbors = target.checked;
-  saveLocal(loopOptionsKey, { neighbors });
+  saveLocal(loopOptionsKey, { neighbors, ramp });
   updateControls();
 });
+function changeRamp(changes) {
+  Object.assign(ramp, changes);
+  saveLocal(loopOptionsKey, { neighbors, ramp });
+  if (cur) updateControls();
+}
+$('#loop-ramp').checked = ramp.on;
+on('#loop-ramp', 'change', ({ target }) => changeRamp({ on: target.checked }));
+for (const [key, [min, max]] of Object.entries(rampLimits)) {
+  bindNumber(`#ramp-${key}`, { get: () => ramp[key], set: (value) => changeRamp({ [key]: value }), min, max, step: key === 'start' ? 5 : 1, first: rampFirst[key] });
+}
 // 도돌이표로 여러 번 치는 마디는 지금(또는 먼저 고른 마디)에서 가장 가까운 차례를 고른다.
 function nearestBar(num, from = picking?.first ?? Math.max(0, barAt(player.time))) {
   return barNumbers().reduce((best, other, i) => (other === num && (best < 0 || Math.abs(i - from) < Math.abs(best - from)) ? i : best), -1);

@@ -60,6 +60,9 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
   let restOff = 0;
   let next = 0; // 다음에 예약할 소리. 박 = next / split
   let pieces = []; // 간격이 바뀌거나 처음으로 돌아갈 때마다 하나. n박의 시각 = base + (n + shift) × gap
+  let turnGap = 0; // 다음에 처음으로 돌아갈 때부터 쓸 간격
+  let turned = null; // 예약에 이미 넣은 turnGap { at, before }
+  let coming = null; // 음악이 다음에 갈아탈 이음매 { at, a, b, rate, laps }
   let song = null; // 음악을 따라갈 때 { clicks, anchor }. 이때 next = 바퀴 × 개수 + 순서
   let queue = []; // 예약했지만 아직 들리지 않은 박
 
@@ -68,6 +71,9 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
     const { clicks, anchor: { at, a, b, rate, loop: repeats } } = song;
     if (!clicks.length || (!repeats && n >= clicks.length)) return Infinity;
     const lap = Math.floor(n / clicks.length);
+    if (coming && lap >= coming.laps) {
+      return coming.at + ((lap - coming.laps) * (coming.b - coming.a) + clicks[n % clicks.length].time - coming.a) / coming.rate;
+    }
     return at + (lap * (b - a) + clicks[n % clicks.length].time - a) / rate;
   }
 
@@ -107,6 +113,11 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
         wrap = Boolean(loop && n >= loop.to);
         const to = wrap ? loop.from : n;
         if (wrap) bar = barOf(n - 1, piece) + 1;
+        if (wrap && turnGap) {
+          turned = { at: time, before: gap };
+          gap = turnGap;
+          turnGap = 0;
+        }
         if (piece.gap !== gap) pieces.push({ at: time, base: time, first: to, shift: -to, gap, split, beats, bars: bar });
         else if (wrap || piece.split !== split || piece.beats !== beats) {
           pieces.push({ ...piece, at: time, first: to, shift: piece.shift + n - to, split, beats, bars: bar });
@@ -126,6 +137,11 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
   function replan() {
     if (!timer) return;
     const cut = context.currentTime + KEEP;
+    if (turned?.at > cut) {
+      turnGap = gap;
+      gap = turned.before;
+    }
+    turned = null;
     for (const { time, source } of queue) if (time > cut) source?.stop();
     queue = queue.filter(({ time }) => time <= cut);
     if (song) {
@@ -144,7 +160,19 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
     const { clicks, anchor: { at, a, b, rate, loop: repeats } } = song;
     next = repeats ? Math.max(0, Math.floor((cut - at) * rate / (b - a))) * clicks.length : 0;
     next = Math.max(next, song.first);
+    if (coming && cut >= coming.at) {
+      next = (coming.laps + Math.floor((cut - coming.at) * coming.rate / (coming.b - coming.a))) * clicks.length;
+    }
     while (timeOf(next) <= cut) next++;
+  }
+
+  // 갈아탄 이음매가 지났으면 거기서부터 다시 센다.
+  function passStep() {
+    if (!coming || !song || context.currentTime < coming.at) return;
+    const { laps, ...anchor } = coming;
+    next = Math.max(0, next - laps * song.clicks.length);
+    song = { ...song, anchor: { ...anchor, loop: true }, first: 0, origin: song.origin - laps * song.bars };
+    coming = null;
   }
 
   function tick() {
@@ -158,6 +186,7 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
     }
     while (pieces[1]?.at <= now) pieces.shift();
     schedule();
+    passStep();
   }
 
   function stop() {
@@ -171,7 +200,8 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
     for (const { time, source } of queue) if (time > context.currentTime) source?.stop();
     pieces = [];
     queue = [];
-    song = null;
+    song = coming = turned = null;
+    turnGap = 0;
   }
 
   function interrupted() {
@@ -259,6 +289,7 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
     // 음악(loop.js의 anchor)과 같은 시계로 곡 시각마다 소리를 낸다. clicks: { time, beat, part, split, bar }
     // onBeat는 구간 안 clicks의 몇 번째인지 주고(쪼갠 박도 센다), 쪼갠 박에는 부르지 않는다.
     follow({ clicks, anchor, from = anchor.a, keepBars = false }) {
+      passStep();
       const previous = keepBars && song;
       const laps = previous ? Math.max(0, Math.floor((heardAt() - previous.anchor.at) * previous.anchor.rate /
         (previous.anchor.b - previous.anchor.a))) : 0;
@@ -275,8 +306,27 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
         skipTo(context.currentTime - LATE);
       });
     },
+    // 음악이 laps바퀴 뒤 at에서 다른 빠르기로 갈아탄다. null이면 갈아타지 않는다.
+    setStep(step) {
+      passStep();
+      coming = step;
+      if (song) replan();
+    },
+    // 다음에 처음으로 돌아가는 박부터 새 BPM. 0이면 바꾸지 않는다.
+    changeAtWrap(bpm) {
+      if (!bpm && !turnGap && !turned) return;
+      if (turned?.at <= context.currentTime + KEEP) turned = null;
+      if (turned) {
+        gap = turned.before;
+        turned = null;
+      }
+      turnGap = bpm && 60 / clamp(bpm, 20, 400);
+      replan();
+    },
     // 다음 박부터 새 값
     change(tempo) {
+      turnGap = 0;
+      turned = null;
       setTempo(tempo);
       replan();
     },

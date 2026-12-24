@@ -33,8 +33,8 @@ async function decode(blob) {
 }
 
 // 소리를 틈 없이 이어 재생한다. 반복은 표본 단위로 이어진 한 덩어리, 곡 전체는 조각을 이어 붙인다.
-export function createLooper({ onWrap, onStop, onEnd }) {
-  let song, loading, want, now, lastTime = 0, volume = 1;
+export function createLooper({ onWrap, onStop, onEnd, onStep }) {
+  let song, loading, want, step, now, lastTime = 0, volume = 1;
 
   // 원래 소리의 from~to. 곡 밖은 조용한 소리.
   function cut(from, to) {
@@ -60,10 +60,30 @@ export function createLooper({ onWrap, onStop, onEnd }) {
     });
   }
 
+  function discard(item) {
+    if (!item) return;
+    item.dropped = true;
+    item.worker?.terminate();
+    item.cancel();
+  }
+
   function dropWant() {
-    want?.worker?.terminate();
-    want?.cancel();
+    discard(want);
     want = null;
+  }
+
+  // 다음 빠르기로 넘어가려던 것을 없던 일로 한다. 지금 소리는 계속 돈다.
+  function dropStep() {
+    // 새 소리가 이미 나기 시작했으면 watch가 넘겨받게 둔다.
+    if (!step || step.source && step.last.context.currentTime > step.at - 0.005) return;
+    const { source, last } = step;
+    discard(step);
+    step = null;
+    if (!source) return;
+    source.stop(0); // 시작 전에 멈추면 나지 않는다.
+    now?.sources.delete(source);
+    last.stop(last.context.currentTime + 1e6);
+    onStep?.(null);
   }
 
   function drop() {
@@ -76,7 +96,7 @@ export function createLooper({ onWrap, onStop, onEnd }) {
   const keyOf = ({ a, b, rate, loop = true }) => [a, b, rate, loop].join();
 
   async function build(mine, { a, b, rate, loop = true }) {
-    if (!await loading || want !== mine || !(b > a) || !(rate > 0)) return false;
+    if (!await loading || mine.dropped || !(b > a) || !(rate > 0)) return false;
     if (loop) {
       const length = Math.round((b - a) / rate * song.sampleRate);
       if (length * song.numberOfChannels * 4 > LIMIT) return false;
@@ -99,15 +119,50 @@ export function createLooper({ onWrap, onStop, onEnd }) {
   function prepare(range) {
     const key = keyOf(range);
     if (want?.key === key) return want.promise;
+    dropStep();
     dropWant();
-    const mine = want = { ...range, loop: range.loop ?? true, key };
+    return (want = item(range, key)).promise;
+  }
+
+  function item(range, key) {
+    const mine = { ...range, loop: range.loop ?? true, key };
     // 더 새로운 요청이 오면 기다리던 쪽은 바로 false를 받는다.
     const cancelled = new Promise(resolve => { mine.cancel = () => resolve(false); });
     mine.promise = Promise.race([cancelled, build(mine, range).catch(() => false).then(done => {
       if (!done && want === mine) dropWant();
-      return done && want === mine;
+      return done && !mine.dropped;
     })]);
-    return mine.promise;
+    return mine;
+  }
+
+  // 지금 구간을 laps바퀴 돌고 나면 rate로 이어 낸다. 그때까지 준비가 안 되면 그 뒤의 첫 이음매에서 바꾼다.
+  function stepUp(rate, laps) {
+    dropStep();
+    if (!now?.loop || step) return;
+    const goal = now.laps + laps;
+    const range = { a: now.a, b: now.end, rate };
+    const mine = step = item(range, keyOf(range));
+    void mine.promise.then(done => {
+      if (step !== mine) return;
+      if (!done) return void (step = null);
+      const { context, at, source: last } = now;
+      const lap = (now.b - now.a) / now.rate;
+      mine.laps = Math.max(now.laps + 1, goal, Math.ceil((context.currentTime + 0.02 - at) / lap));
+      mine.at = Math.round((at + mine.laps * lap) * context.sampleRate) / context.sampleRate;
+      mine.b = mine.a + mine.buffer.duration * rate;
+      mine.last = last;
+      last.stop(mine.at);
+      mine.source = play(mine.buffer, mine.at, 0);
+      onStep?.({ at: mine.at, a: mine.a, b: mine.b, rate, laps: mine.laps });
+    });
+  }
+
+  // 예약한 이음매를 귀로 지났으면 새 빠르기가 지금 소리다.
+  function takeStep() {
+    const { at, b, rate, source } = step;
+    if (want === now.item) want = step; // 그사이 다른 구간이나 빠르기를 준비하고 있으면 그대로 둔다.
+    Object.assign(now, { at, b, rate, source, item: step, laps: 0, from: now.a });
+    step = null;
   }
 
   function play(buffer, when, offset, length) {
@@ -121,6 +176,7 @@ export function createLooper({ onWrap, onStop, onEnd }) {
       source.loop = true;
       source.start(when, offset);
     } else source.start(when, offset, length);
+    return source;
   }
 
   // 곡 전체: 다음 조각을 늘여 정해진 시각에 붙인다.
@@ -165,7 +221,9 @@ export function createLooper({ onWrap, onStop, onEnd }) {
     while (now === mine && heardAt() >= next()) {
       if (mine.loop) {
         mine.laps++;
-        onWrap?.();
+        const stepped = Boolean(step?.source) && mine.laps >= step.laps;
+        if (stepped) takeStep();
+        onWrap?.(stepped ? mine.rate : 0);
       } else {
         stop();
         lastTime = mine.b;
@@ -204,7 +262,7 @@ export function createLooper({ onWrap, onStop, onEnd }) {
     const lead = stream ? 0.3 : 0.03;
     when = Math.ceil(Math.max(when, context.currentTime + lead) * context.sampleRate) / context.sampleRate;
     const at = when - (from - a) / rate;
-    now = { a, b, end: want.b, rate, loop, at, from, context, gain, out, sources: new Set(), laps: 0, live: context.state === 'running' };
+    now = { item: want, a, b, end: want.b, rate, loop, at, from, context, gain, out, sources: new Set(), laps: 0, live: context.state === 'running' };
     if (from > a) {
       gain.gain.setValueAtTime(0, when);
       gain.gain.linearRampToValueAtTime(1, when + 0.003);
@@ -218,7 +276,7 @@ export function createLooper({ onWrap, onStop, onEnd }) {
         gain.gain.linearRampToValueAtTime(1, when - early + 0.003);
         play(song, when - early, head - early, early);
       }
-      play(buffer, when, (from - a) / rate);
+      now.source = play(buffer, when, (from - a) / rate);
     }
     else if (!stream) play(song, when, from, b - from);
     else {
@@ -234,6 +292,9 @@ export function createLooper({ onWrap, onStop, onEnd }) {
   function stop() {
     if (!now) return;
     lastTime = time();
+    if (step?.source) onStep?.(null);
+    discard(step);
+    step = null;
     const { context, gain, sources, worker } = now;
     clearTimeout(now.watch);
     clearTimeout(now.pump);
@@ -249,7 +310,8 @@ export function createLooper({ onWrap, onStop, onEnd }) {
 
   function time() {
     if (!now) return lastTime;
-    const { at, a, b, end, rate, loop, from } = now;
+    // watch가 아직 못 본 이음매를 이미 지났을 수도 있다.
+    const { at, a, b, end, rate, loop, from } = step?.source && heardAt() >= step.at ? { ...now, ...step, end: now.end, from: now.a } : now;
     const passed = a + (heardAt() - at) * rate;
     if (passed < from) return from;
     return loop ? Math.min(end - 1e-6, a + (passed - a) % (b - a)) : Math.min(b, passed);
@@ -275,6 +337,7 @@ export function createLooper({ onWrap, onStop, onEnd }) {
     },
     start,
     stop,
+    stepUp,
     get running() { return Boolean(now); },
     get time() { return time(); },
     // 곡 시각 t, lap번째 바퀴의 context 시각 = at + (lap * (b - a) + t - a) / rate
