@@ -140,7 +140,10 @@ const toastClear = async () => assert.deepEqual(await run(`(() => {
   const toast = document.querySelector('#toast').getBoundingClientRect();
   return [...document.querySelectorAll('#pad, #paper, #boxes .box, #boxes .box b, #step button, #step[data-step="lines"] .foot')].filter((node) => {
     const r = node.getBoundingClientRect();
-    return node.checkVisibility() && r.left < toast.right && r.right > toast.left && r.top < toast.bottom && r.bottom > toast.top;
+    // 스크롤해야 보이는 부분은 가린 것이 아니다.
+    const pane = node.closest('.body:not(.paper-body)')?.getBoundingClientRect() ?? { top: 0, bottom: innerHeight };
+    return node.checkVisibility() && r.left < toast.right && r.right > toast.left &&
+      Math.max(r.top, pane.top) < toast.bottom && Math.min(r.bottom, pane.bottom) > toast.top;
   }).map((node) => node.id || node.ariaLabel || node.className);
 })()`), [], '알림이 치는 판, 악보, 상자와 버튼을 덮지 않는다');
 const hideToast = () => run(`document.querySelector('#toast').hidden = true`);
@@ -291,7 +294,7 @@ async function check(name) {
     const root = dialog ?? document.body;
     const seen = (e) => e.checkVisibility({ visibilityProperty: true });
     const label = (e) => e.id || e.ariaLabel || e.textContent;
-    const controls = [...root.querySelectorAll('button, input, summary')].filter((e) => seen(e) && !e.matches('.hit-bar, .cell, [type=checkbox]'));
+    const controls = [...root.querySelectorAll('button, input, summary')].filter((e) => seen(e) && !e.matches('.hit-bar, .cell, .group-cell, [type=checkbox]'));
     for (const e of controls) {
       const r = e.getBoundingClientRect();
       const width = e.closest('.num-unit')?.getBoundingClientRect().width ?? r.width;
@@ -1717,6 +1720,7 @@ async function beatAndWaveform() {
   await waveReady();
   assert.deepEqual(await draft(), tapped, '화면을 나갔다 돌아와도 이전 자동 채우기는 적용되지 않는다');
   assert.equal(await text('#sync-fill'), '나머지는 자동으로');
+  assert.equal(await run(`document.querySelector('#wave-place-hint').checkVisibility()`), true);
   assert.equal(await run('decodeCount'), 1, '같은 음원의 파형과 박 찾기는 PCM을 한 번만 푼다');
   await tap('#sync-fill');
   await confirmSync();
@@ -1880,6 +1884,7 @@ async function waveDecodeFailure() {
   await tap('#step-next');
   await ready();
   await until(`document.querySelector('#sync-wave').hidden`);
+  assert.equal(await run(`document.querySelector('#wave-place-hint').checkVisibility()`), false);
   await tapMode();
   await at(3);
   await tap('#pad');
@@ -1895,6 +1900,110 @@ async function waveDecodeFailure() {
   const { fillStarts } = await import('../timing.js');
   assert.deepEqual(after.map(({ start }) => start), fillStarts(before, 40, 4).map(({ start }) => start));
   await tap('#step-exit');
+}
+
+async function wavePlace() {
+  const title = '파형에서 줄 맞추기';
+  const grouped = '파형에서 칸 맞추기';
+  const starts = async (name = title) => (await stored(name)).song.draft.lines.map(({ start }) => start);
+  const hintVisible = () => run(`document.querySelector('#wave-place-hint').checkVisibility()`);
+  const waveAt = (offset) => run(`(() => {
+    const r = document.querySelector('#sync-wave').getBoundingClientRect();
+    const point = [r.x + r.width * (0.5 + ${offset} / 12), r.y + r.height / 2];
+    if (!document.querySelector('#sync-wave').contains(document.elementFromPoint(...point))) throw new Error('파형을 누를 수 없습니다.');
+    return point;
+  })()`);
+  const place = async (offset, by = 0) => {
+    const [x, y] = await waveAt(offset);
+    await mouse('mousePressed', [x, y]);
+    if (by) await mouse('mouseMoved', [x + by, y]);
+    await mouse('mouseReleased', [x + by, y]);
+    await wait(60);
+  };
+  await seedWaveSong(title);
+  await run(`(async () => {
+    const repo = await (await import('./db.js')).openRepo();
+    const { splitBox } = await import('./timing.js');
+    const page = { id: crypto.randomUUID(), mime: 'image/png', blob: await makePage(1) };
+    const media = { id: crypto.randomUUID(), mime: 'audio/mpeg', blob: makeSound(40) };
+    const line = { pageId: page.id, x: .05, y: .15, w: .9, h: .1, count: 8 };
+    const groups = [4, 3, 1];
+    const cells = groups.flatMap((count, i) => splitBox({ ...line, x: line.x + i * .3, w: .3 }, count));
+    const song = { id: crypto.randomUUID(), title: '${grouped}', pageIds: [page.id], mediaId: media.id,
+      loop: { a: null, b: null, rate: 1, prepSec: 0 }, tempo: { bpm: 240, beats: 4 },
+      score: { lines: [{ ...line, groups, cells }] }, draft: { lines: [{ ...line, start: null }] } };
+    await repo.addAll([{ song, assets: [page, media], bars: [] }]);
+  })()`);
+  if (view === '전화') await resize(375, height);
+  await open();
+  await openSong(title);
+  await tap('#step-next');
+  await ready();
+  await waveReady();
+  assert.equal(await hintVisible(), true);
+  assert.equal(await text('#wave-place-hint'), '파형에서 소리가 시작되는 곳을 톡 누르세요');
+  await place(-2);
+  assert.equal(await run(`document.querySelector('#toast').hidden`), true, '음악 밖에는 막대를 놓지 않는다');
+  await place(3);
+  assert.equal(await waveToast(), 'BPM을 먼저 적어 주세요.');
+  assert.deepEqual(await starts(), Array(8).fill(null));
+  await tapMode();
+  assert.equal(await hintVisible(), false);
+  await tap('#sync-stop');
+  await ready();
+  await check('정지한 수동 맞추기');
+  await at(4);
+  await waveDrag(await waveAt(1), -1, false);
+  near([await waveTime()], [5], 0.05);
+  assert.deepEqual(await starts(), Array(8).fill(null), '끌기는 막대를 놓지 않는다');
+  await place(-2, 7);
+  near([await startAt(1), await waveTime()], [3, 5], 0.05);
+  await place(2);
+  near((await starts()).slice(0, 2), [3, 7], 0.05);
+  assert.equal(await text('#sync-fill'), '나머지는 자동으로');
+  assert.equal(await run(`document.querySelector('#sync-fill').checkVisibility()`), true);
+  await check('파형에서 두 줄 맞춘 뒤');
+  await tap('#sync-undo');
+  assert.deepEqual((await starts()).slice(1), Array(7).fill(null));
+  assert.equal(await run(`document.querySelector('#sync-fill').hidden`), true);
+  await tap('#step-exit');
+
+  await openSong(grouped);
+  await ready();
+  await waveReady();
+  assert.equal(await text('#fill-from-value'), '1번째 줄 1번째 칸부터');
+  await tap('#fill-from-more');
+  assert.equal(await text('#fill-from-value'), '1번째 줄 2번째 칸부터');
+  await tap('#fill-from-more');
+  assert.equal(await text('#fill-from-value'), '1번째 줄 3번째 칸부터');
+  assert.equal(await run(`(() => {
+    const picker = document.querySelector('#sync-fill-from');
+    const [less, more] = [...picker.querySelectorAll('button')].map((button) => button.getBoundingClientRect());
+    return picker.scrollWidth <= picker.clientWidth && less.top === more.top && more.right <= innerWidth;
+  })()`), true);
+  await check('BPM으로 고른 칸에서 맞추기');
+  await at(8);
+  await place(2);
+  await confirmSync();
+  near(await starts(grouped), [3], 0.05);
+  assert.equal(await hintVisible(), false);
+  await toastClear();
+  await tap('#toast button');
+  assert.equal(await text('#fill-from-value'), '1번째 줄 3번째 칸부터');
+  assert.deepEqual(await starts(grouped), [null]);
+
+  await tapMode();
+  await tap('#sync-stop');
+  await ready();
+  assert.equal(await run(`document.querySelector('#sync-fill-from').hidden`), true, '수동 방식은 칸을 고르지 않는다');
+  await at(1);
+  await place(2);
+  await confirmSync();
+  near(await starts(grouped), [3], 0.05);
+  await tap('#toast button');
+  assert.deepEqual(await starts(grouped), [null]);
+  await tap('#step-exit');
+  if (view === '전화') await resize(width, height);
 }
 
 async function weakParts() {
@@ -3221,7 +3330,8 @@ async function practice() {
   assert.doesNotMatch(await text('#step-help'), /맞으면 다음 줄을 톡 치세요/);
   assert.equal(await run(`getComputedStyle(document.querySelector('#bar-count')).borderColor ===
     getComputedStyle(document.querySelector('.box.picked')).borderColor`), true);
-  assert.deepEqual(await lineBar(), unpicked);
+  assert.equal(await text('#open-groups'), '칸 나누기');
+  await lineBar();
   await check('아래 바 줄 고름');
   await wait(410);
   await touchPaper(0.5, row(1));
@@ -3426,6 +3536,132 @@ async function lineMoves() {
   await toastClear();
   await check('크기를 맞춘 뒤 다음 줄 표시');
   await tap('#step-exit');
+}
+
+async function groupedLine() {
+  const title = '칸마다 마디 수가 다른 곡';
+  const starts = [2, 3.2, 4.1, 5.6, 6.3, 8, 9.1, 10];
+  await run(`(async () => {
+    const repo = await (await import('./db.js')).openRepo();
+    const pages = await Promise.all([0, 1].map(async () => ({ id: crypto.randomUUID(), mime: 'image/png', blob: await makePage() })));
+    const media = { id: crypto.randomUUID(), mime: 'audio/mpeg', blob: makeSound(40) };
+    const id = crypto.randomUUID();
+    const bars = ${JSON.stringify(starts)}.map((start, i) => ({ id: crypto.randomUUID(), songId: id, pageId: pages[0].id,
+      x: .1 + i * .1, y: .23, w: .1, h: .15, start, end: i === 7 ? 12 : null, joinsNext: true }));
+    await repo.addAll([{ song: { id, title: '${title}', pageIds: pages.map(({ id }) => id), mediaId: media.id,
+      loop: { a: null, b: null, rate: 1, prepSec: 0 } }, assets: [...pages, media], bars }]);
+  })()`);
+  await open();
+  await openSong(title);
+  const fix = async (part) => {
+    await until(`!document.querySelector('#open-fix').disabled`);
+    await tap('#open-fix');
+    await tap('#fix-' + part);
+  };
+  const choose = async (x) => {
+    const point = await paperAt(x, 0.30);
+    await mouse('mousePressed', point);
+    await mouse('mouseReleased', point);
+    await wait(60);
+  };
+  const counts = () => run(`[...document.querySelectorAll('.group-cell')].map((cell) => Number(cell.ariaLabel.match(/ (\\d+)마디/)[1]))`);
+  const line = async () => (await stored(title)).song.score.lines[0];
+  await fix('lines');
+  await choose(0.3);
+  await tap('#open-groups');
+  assert.deepEqual(await counts(), [8]);
+  await typeCount('#count', 1);
+  await tap('#split-group');
+  assert.deepEqual(await counts(), [1, 1]);
+  await typeCount('#count', 63);
+  assert.equal(await run(`document.querySelector('#count-more').disabled`), true);
+  await typeCount('#count', 64);
+  await choose(0.7);
+  assert.deepEqual(await counts(), [63, 1]);
+  assert.equal(await run(`document.querySelector('#split-group').disabled`), true);
+  await dragPaper(0.2, 0.5, 0.8, 0.6);
+  assert.equal(await boxCount(), 1);
+  assert.equal(await run(`document.querySelector('#pager').hidden && document.querySelector('#open-marks').hidden`), true);
+  await tap('#step-back');
+  assert.equal(await text('#open-groups'), '칸 나누기');
+
+  await tap('#open-groups');
+  await tap('#split-group');
+  await choose(0.7);
+  await tap('#split-group');
+  await typeCount('#count', 3);
+  await choose(0.8);
+  await typeCount('#count', 1);
+  assert.equal(await text('#count-label'), '3번째 칸');
+  assert.deepEqual(await counts(), [4, 3, 1]);
+  const paperHeight = (await paperAt(0, 1))[1] - (await paperAt(0, 0))[1];
+  await dragPaper(0.5, 0.38 + 22 / paperHeight, 0.43, 0.38 + 22 / paperHeight);
+  for (const [w, h] of [[375, 812], [820, 1180], [1180, 820]]) {
+    await resize(w, h);
+    const [split, merge] = await positions('#split-group', '#merge-group');
+    assert.equal(split.top, merge.top);
+    assert.ok(split.left >= 0 && merge.right <= w);
+    await check('칸 고치기 버튼과 손잡이');
+  }
+  await resize(width, height);
+  await tap('#step-next');
+  assert.equal(await text('#group-summary'), '8마디 · 3칸');
+  assert.deepEqual(await countControlsVisible(), [false, false, false]);
+  await toastClear();
+  await tap('#open-groups');
+  await choose(0.8);
+  await tap('#merge-group');
+  await tap('#merge-group');
+  await tap('#step-next');
+  assert.equal(await text('#open-groups'), '칸 나누기');
+  await tap('#toast button');
+  assert.equal(await text('#group-summary'), '8마디 · 3칸');
+  await tap('#step-next');
+  await until(`!document.querySelector('#practice').hidden`);
+  const saved = await stored(title);
+  assert.deepEqual(startsOf(saved), starts);
+  assert.deepEqual((await line()).groups, [4, 3, 1]);
+  assert.equal((await line()).marks, undefined);
+  near([saved.bars[4].x, saved.bars[7].x], [0.43, 0.7], 0.008);
+  near(saved.bars.map(({ w }) => w), (await line()).cells.map(({ w }) => w), 1e-8);
+  await open();
+  await openSong(title);
+  await until(`!document.querySelector('#play-toggle').disabled`);
+  await scrubTo(starts[1] + 0.05);
+  await until(`document.querySelector('.group-progress')?.textContent === '4마디 중 2'`);
+  await tap('#play-toggle');
+  await until(`document.querySelector('#sheet').matches('.continuous') && document.querySelector('.group-progress')?.textContent === '4마디 중 2'`);
+  await tap('#play-toggle');
+  await fix('sync');
+  await ready();
+  assert.equal(await run(`document.querySelector('#tuned-count').disabled`), true);
+  await typeCount('#tuned-count', 7);
+  assert.equal(await run(`document.querySelector('#tuned-count').value`), '8');
+  await typeBpm(240);
+  await tap('#step-next');
+  await until(`!document.querySelector('#practice').hidden`);
+
+  await fix('marks');
+  for (const [bar, kind] of [[2, 'start'], [6, 'repeat']]) {
+    await tap(`[data-cell="0-${bar}"]`);
+    await run(`document.querySelector('[data-kind="${kind}"]').scrollIntoView({ block: 'center' })`);
+    await tap(`[data-kind="${kind}"]`);
+    await tap('#close-mark');
+  }
+  await tap('#step-next');
+  await until(`!document.querySelector('#practice').hidden`);
+  await fix('lines');
+  await choose(0.3);
+  await tap('#open-groups');
+  await typeCount('#count', 2);
+  await tap('#step-next');
+  await tap('#step-next');
+  await until(`!document.querySelector('#practice').hidden`);
+  assert.deepEqual((await line()).marks, [{ bar: 1, kind: 'start' }, { bar: 4, kind: 'repeat' }]);
+  const repeated = await stored(title);
+  await scrubTo(repeated.bars[5].start + 0.05);
+  await until(`document.querySelector('.group-progress')?.textContent === '2마디 중 2'`);
+  await tap('#back-to-songs');
 }
 
 async function oldSongs() {
@@ -4157,7 +4393,7 @@ try {
   await resize(width, height);
   await open();
   await touchSettings();
-  for (const part of [newSong, practice, continuousPaper, oldSongs, lineMoves, repeatSigns, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, sheets, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+  for (const part of [newSong, practice, continuousPaper, oldSongs, lineMoves, groupedLine, wavePlace, repeatSigns, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, sheets, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }

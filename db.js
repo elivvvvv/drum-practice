@@ -28,12 +28,14 @@ function validateDraft(song, draft) {
   if (!valid) throw new Error('줄 표시가 올바르지 않습니다.');
 }
 
-// 반복 기호가 있는 곡에만 있다. 악보에 적힌 줄과 기호이고, 마디는 연주 순서대로 따로 저장한다.
+// 칸이나 반복 기호를 넣은 곡의 줄이다. 연주 순서의 마디는 따로 저장한다.
 function validateScore(song, score) {
   if (score == null) return;
   const valid = Array.isArray(score.lines) && score.lines.every((line) => line &&
     song.pageIds.includes(line.pageId) && isBox(line) && isLineCount(line.count) &&
-    (line.cells === undefined || (Array.isArray(line.cells) && line.cells.length === line.count && line.cells.every((cell) => cell && isBox(cell)))) &&
+    (line.cells === undefined || (Array.isArray(line.cells) && line.cells.length === line.count && Array.from(line.cells).every((cell) => cell && isBox(cell)))) &&
+    (line.groups === undefined || (line.cells && Array.isArray(line.groups) && Array.from(line.groups).every(isLineCount) &&
+      line.groups.reduce((sum, count) => sum + count, 0) === line.count)) &&
     (line.marks === undefined || (Array.isArray(line.marks) && line.marks.every((mark) => mark && KINDS.includes(mark.kind) &&
       Number.isInteger(mark.bar) && mark.bar >= 0 && mark.bar < line.count &&
       (mark.times === undefined || (Number.isInteger(mark.times) && mark.times >= 2 && mark.times <= 8))))));
@@ -264,12 +266,12 @@ export async function openRepo() {
       const practice = structuredClone({ bars, loop, draft });
       await replaceSong(songId, (stores, old) => {
         if (!old) throw new Error('곡을 찾을 수 없습니다.');
-        validatePractice(old, practice.bars, practice.loop);
-        validateDraft(old, practice.draft);
-        for (const bar of practice.bars) stores.bars.add(bar);
         const { draft: _, score, tempo, ...song } = { ...old, ...structuredClone(changes) };
-        validateScore(old, score);
+        validatePractice(song, practice.bars, practice.loop);
+        validateDraft(song, practice.draft);
+        validateScore(song, score);
         validateTempo(tempo);
+        for (const bar of practice.bars) stores.bars.add(bar);
         stores.songs.put({ ...song, loop: practice.loop, ...practice.draft && { draft: practice.draft }, ...score && { score }, ...tempo && { tempo } });
       });
     },

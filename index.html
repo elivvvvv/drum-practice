@@ -139,6 +139,7 @@
             <p role="status">파형을 그리는 중…</p>
             <canvas aria-hidden="true"></canvas>
             <div class="wave-labels"></div>
+            <small id="wave-place-hint" hidden>파형에서 소리가 시작되는 곳을 톡 누르세요</small>
             <output hidden></output>
           </div>
           <button type="button" class="pad" id="pad"><span>톡!</span><small>첫 박에 한 번</small></button>
@@ -162,6 +163,12 @@
               <button type="button" id="count-more" aria-label="마디 수 늘리기">+</button>
             </div>
             <p id="count-hint" hidden>줄을 누르면 마디 수를 고칩니다</p>
+            <output id="group-summary" hidden></output>
+            <button type="button" id="open-groups" hidden>칸 나누기</button>
+          </div>
+          <div id="group-actions" class="count" hidden>
+            <button type="button" id="split-group">나누기</button>
+            <button type="button" id="merge-group">합치기</button>
           </div>
           <button type="button" id="open-marks"></button>
           <button type="button" id="mark-again"></button>

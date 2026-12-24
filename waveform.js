@@ -151,7 +151,12 @@ export function createWaveform(root, controls) {
     }
     event.preventDefault();
     root.setPointerCapture(event.pointerId);
-    gesture = { id: event.pointerId, x: event.clientX, secPerPixel: WINDOW_SEC / rect.width, time, marker };
+    const secPerPixel = WINDOW_SEC / rect.width;
+    gesture = {
+      id: event.pointerId, x: event.clientX, y: event.clientY, secPerPixel, time, marker,
+      at: time + (x / rect.width - 0.5) * WINDOW_SEC,
+      seeking: controls.playing(),
+    };
     if (marker) {
       gesture.start = marker.start;
       gesture.together = controls.together();
@@ -163,6 +168,7 @@ export function createWaveform(root, controls) {
     paint();
   });
 
+  const moved = (event) => Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 8;
   root.addEventListener('pointermove', (event) => {
     if (gesture?.id !== event.pointerId) return;
     const by = (event.clientX - gesture.x) * gesture.secPerPixel;
@@ -170,14 +176,22 @@ export function createWaveform(root, controls) {
       gesture.start = updateMarker(gesture.marker, gesture.marker.start + by);
       value.textContent = seconds(gesture.start);
       paint();
-    } else controls.seek(gesture.time - by);
+    } else if (gesture.seeking || moved(event)) {
+      gesture.seeking = true;
+      controls.seek(gesture.time - by);
+    }
   });
 
   function end(event, commit) {
     if (gesture?.id !== event.pointerId) return;
-    const { marker, start, wasPlaying } = gesture;
+    const { marker, start, wasPlaying, seeking, at, time, x, secPerPixel } = gesture;
+    const dragged = moved(event);
     cancel();
     if (marker && commit) controls.move(marker, start);
+    if (!marker && commit && !seeking) {
+      if (dragged) controls.seek(time - (event.clientX - x) * secPerPixel);
+      else controls.place(at);
+    }
     if (wasPlaying) controls.resume(Math.max(0, (commit ? start : marker.start) - 1));
     paint();
   }

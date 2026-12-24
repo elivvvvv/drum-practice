@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { expand, orderText, problemOf } from '../repeats.js';
+import { expand, groupsOf, orderText, playedGroups, problemOf } from '../repeats.js';
 
 // '1:start 4:repeat' → 한 줄 4마디인 악보의 마디 번호에 기호를 붙인다.
 function score(bars, marks = '', perLine = 4) {
@@ -58,4 +58,14 @@ test('연주하는 줄은 악보의 칸과 번호를 지킨다', () => {
   const plain = score(12);
   assert.equal(orderText(expand(plain), plain), '1–3줄');
   assert.ok(expand(score(4, '1:start 4:repeat:8 4:dc'), true).length < 2000);
+});
+
+test('마디 수가 다른 큰 칸과 일부만 연주한 칸', () => {
+  const widths = [0.05, 0.05, 0.05, 0.05, 0.1, 0.1, 0.1, 0.5];
+  let x = 0;
+  const cells = widths.map((w) => ({ x: (x += w) - w, y: 0, w, h: 0.1 }));
+  const line = { pageId: 'p', x: 0, y: 0, w: 1, h: 0.1, count: 8, groups: [4, 3, 1], cells };
+  assert.deepEqual(groupsOf(line).map(({ first, count, w }) => [first, count, Number(w.toFixed(3))]), [[0, 4, 0.2], [4, 3, 0.3], [7, 1, 0.5]]);
+  assert.deepEqual(playedGroups(line, [2, 3, 7]).map(({ index, offset, count }) => [index, offset, count]), [[0, 0, 4], [2, 2, 1]]);
+  assert.equal(groupsOf({ ...line, groups: undefined, cells: undefined }).length, 1);
 });

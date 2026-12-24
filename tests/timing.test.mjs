@@ -150,6 +150,9 @@ test('고른 줄에서 앞의 쉬는 마디를 빼고 0.3초까지 손 오차를
   assert.deepEqual(at(timeLines(lines, first, tempo)), [2, 15.5, 33.5]);
   assert.equal(firstFromTap(lines, 2, 31.2, tempo), 0);
   assert.equal(firstFromTap(lines, 2, 31.19, tempo), null);
+  assert.equal(firstFromTap(lines, 2, 36.5, tempo, 2), 2);
+  assert.equal(firstFromTap(lines, 2, 34.2, tempo, 2), 0);
+  assert.equal(firstFromTap(lines, 2, 34.19, tempo, 2), null);
 });
 
 test('8마디 쉼표 뒤 4마디씩 치면 자동으로 채운 줄도 120 BPM에서 한 마디가 2초다', () => {

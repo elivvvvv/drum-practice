@@ -22,6 +22,12 @@ function bundle() {
 
 test('DRUM 헤더와 한글 곡명, 악보 순서, 마디, 반복 설정, 원본 바이트를 왕복한다', async () => {
   const original = bundle();
+  const box = { x: 0, y: 0.2, w: 1, h: 0.1 };
+  const line = { ...box, pageId: 'p2', count: 3, groups: [2, 1],
+    cells: [0, 0.2, 0.4].map((x, i) => ({ ...box, x, w: i === 2 ? 0.6 : 0.2 })) };
+  original.song.score = { lines: [line] };
+  original.bars = line.cells.map((cell, i) => ({ ...original.bars[0], ...cell, id: `bar-${i}`,
+    start: 10 + i, end: i === 2 ? 14.3 : null, joinsNext: i < 2 }));
   let id = 0;
   const [second] = rekey([bundle()], () => `추가 ${++id}`);
   second.song.title = '두 번째 곡';
@@ -36,7 +42,8 @@ test('DRUM 헤더와 한글 곡명, 악보 순서, 마디, 반복 설정, 원본
 
   const restored = await unpack(file);
   assert.equal(restored.length, 2);
-  const [, rekeyed] = rekey(restored, () => `복원 ${++id}`);
+  const [grouped, rekeyed] = rekey(restored, () => `복원 ${++id}`);
+  assert.deepEqual(grouped.song.score.lines, [{ ...line, pageId: grouped.song.pageIds[0] }]);
   assert.equal(rekeyed.song.scoreView, 'page');
   for (const [index, expected] of [original, second].entries()) {
     const { song, bars, assets } = restored[index];

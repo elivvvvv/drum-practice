@@ -92,3 +92,23 @@ test('줄의 마디 수는 초안과 반복 악보에서 1~64 정수만 허용�
     assert.throws(() => validateBundle(entry), /반복 기호/);
   }
 });
+
+test('큰 칸의 마디 수 합과 마디 좌표를 검사한다', () => {
+  const entry = bundle();
+  const box = { x: 0, y: 0.2, w: 1, h: 0.1 };
+  const line = { ...box, pageId: 'p1', count: 8, groups: [4, 3, 1],
+    cells: Array.from({ length: 8 }, (_, i) => ({ ...box, x: i / 8, w: 1 / 8 })) };
+  entry.song.score = { lines: [line] };
+  assert.doesNotThrow(() => validateBundle(entry));
+  const invalid = [
+    { groups: [4, 3] }, { groups: [4, 3, 1, 0] }, { groups: [4.5, 2.5, 1] },
+    { groups: [9, -1] }, { groups: [4, , 4] }, { groups: '4,3,1' },
+    { groups: [64, 1], count: 65 }, { cells: undefined }, { cells: line.cells.slice(1) },
+  ];
+  for (const change of invalid) {
+    entry.song.score.lines = [{ ...line, ...change }];
+    assert.throws(() => validateBundle(entry), /반복 기호/);
+  }
+  entry.song.score.lines = [{ ...line, groups: undefined }];
+  assert.doesNotThrow(() => validateBundle(entry));
+});

@@ -6,6 +6,28 @@ export const KINDS = ['start', 'segno', 'coda', 'end1', 'end2', 'end3', 'repeat'
 const MAX_BARS = 2000;
 
 export const cellsOf = (line) => line.cells ?? splitBox(line, line.count);
+
+// 줄 하나를 마디 수가 다른 큰 칸(groups)으로 나눈 것. first는 그 줄 안의 첫 마디 번호다.
+export function groupsOf(line) {
+  const cells = cellsOf(line);
+  let first = 0;
+  return (line.groups ?? [line.count]).map((count, index) => {
+    const { x } = cells[first];
+    const last = cells[first + count - 1];
+    const group = { index, first, count, x, w: last.x + last.w - x };
+    first += count;
+    return group;
+  });
+}
+
+// 실제로 연주하는 큰 칸. offset은 이번 연주에서 그 칸이 시작하는 마디 위치다.
+export function playedGroups(line, played) {
+  return groupsOf(line).flatMap((group) => {
+    const offset = played.findIndex((bar) => bar >= group.first && bar < group.first + group.count);
+    return offset < 0 ? [] : [{ ...group, offset }];
+  }).sort((a, b) => a.offset - b.offset);
+}
+
 export const hasMarks = (lines) => lines.some(({ marks }) => marks?.length);
 
 function flatten(lines) {

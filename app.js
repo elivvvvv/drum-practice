@@ -7,10 +7,10 @@ import { CLICKS, createMetronome } from './metronome.js';
 import { createPlayer, mixVolumes } from './player.js';
 import { seekable } from './mp3.js';
 import { editScan } from './scan-ui.js';
-import { cellsOf, expand, hasMarks, orderText, problemOf } from './repeats.js';
+import { cellsOf, expand, groupsOf, hasMarks, orderText, playedGroups, problemOf } from './repeats.js';
 import { boxFrom, defaultLineCount, insertLine, lineAt, MIN_LINE_HEIGHT, MIN_LINE_WIDTH, moveBox, moveLines, overlaps, paperLayout, paperScroll, pointAt, resizeBox, resizeLines } from './score.js';
 import { syncSongs, SyncError } from './sync.js';
-import { barsForRange, buildBars, countIn, endSec, fillBefore, fillStarts, firstFromTap, lateBy, linesOf, measuredBpm, medianBpm, nextUntimedLine, originalBpm, rateForSpeed, shiftLines, stepTen, timeLines, validFirst, weakBars, weakSections } from './timing.js';
+import { barsForRange, buildBars, countIn, endSec, fillBefore, fillStarts, firstFromTap, lateBy, linesOf, measuredBpm, medianBpm, nextUntimedLine, originalBpm, rateForSpeed, shiftLines, splitBox, stepTen, timeLines, validFirst, weakBars, weakSections } from './timing.js';
 import { ANALYSIS_FPS, analyzeAudio, createWaveform } from './waveform.js';
 import { downloadBackingTrack, isYouTubeLink, parseConnectionCode } from './youtube.js';
 
@@ -729,6 +729,7 @@ function leave() {
 
 on('#step-exit', 'click', leave);
 on('#step-back', 'click', () => {
+  if (step === 'lines' && groupEdit) return endGroupEdit();
   if (step === 'lines' && marking && !cur.edit) return finishLines();
   if (cur.edit) return cancelEdit();
   player?.pause();
@@ -1001,14 +1002,14 @@ on('#media', 'change', () => {
 
 /* 악보에 적힌 줄(written)과, 반복 기호대로 펼친 연주 순서(lines) */
 let lastLineId = 0;
-const asWritten = (lines) => lines.map(({ pageId, x, y, w, h, count, cells, marks }) => ({
-  pageId, x, y, w, h, count, ...cells && { cells }, ...marks && { marks }, id: ++lastLineId,
+const asWritten = (lines) => lines.map(({ pageId, x, y, w, h, count, cells, groups, marks }) => ({
+  pageId, x, y, w, h, count, ...cells && { cells }, ...groups && { groups }, ...marks && { marks }, id: ++lastLineId,
 }));
 const perform = (song) => expand(song.written, song.again).map((row) => ({ ...row, start: null }));
 const linesState = ({ written, lines, again, tempo, first, manual, origin }) => ({ written, lines, again, tempo, first, manual, origin });
 
 function scoreOf({ written, again }) {
-  if (!hasMarks(written)) return null;
+  if (!hasMarks(written) && !written.some(({ groups }) => groups)) return null;
   return { lines: written.map(({ id, ...line }) => line), ...again && { again } };
 }
 
@@ -1027,7 +1028,15 @@ function moveStarts(song, written, { again = song.again, reorder = false } = {})
   Object.assign(song, { written, again });
   const rows = perform(song);
   const same = (a, b) => a?.id === b?.id && a?.played.join() === b?.played.join();
-  const keep = (row, { start, end, bars }) => ({ ...row, start, ...end !== undefined && { end }, ...bars && { bars } });
+  const keep = (row, { start, end, bars, cells }) => {
+    const next = { ...row, start, ...end !== undefined && { end } };
+    if (bars) next.bars = bars.map((bar, i) => {
+      const { x, y, w, h } = row.cells[i];
+      const old = cells[i];
+      return x === old.x && y === old.y && w === old.w && h === old.h ? bar : { ...bar, x, y, w, h };
+    });
+    return next;
+  };
   if (reorder) {
     let n = 0;
     while (n < rows.length && same(rows[n], old[n])) n++;
@@ -1123,12 +1132,14 @@ let perLine = 4;
 let marking = false; // 반복 기호를 넣는 중
 let beforeMarks = null; // 기호를 잘못 넣었다 빼면 맞춰 둔 시작을 되살린다
 let markAt = null; // 기호를 고르는 마디 {line, bar}
+let groupEdit = null;
 
 function enterLines() {
   mountMedia();
   pageIndex = 0;
   clearLinePick();
   marking = false;
+  groupEdit = null;
   lastBox = cur.written.at(-1) ?? { x: 0.05, w: 0.9, h: 0.08 };
   renderLines();
 }
@@ -1150,6 +1161,7 @@ function renderLines() {
   const page = pages[pageIndex];
   const last = pageIndex === pages.length - 1;
   const picked = lines[pickedLine];
+  const grouped = Boolean(picked?.groups);
   // 첫 줄이 긴 쉼표면 그 마디 수를 다음 줄에 쓰지 않는다.
   perLine = defaultLineCount(lines, lines.length && cur.emptyLineCount > 8 ? 4 : cur.emptyLineCount);
   const markAction = hasMarks(lines) ? '반복 기호 고치기' : '반복 기호 넣기';
@@ -1159,54 +1171,71 @@ function renderLines() {
         : '줄의 왼쪽 위에서 오른쪽 아래로 쭉 그으세요. 첫 줄의 기본 마디 수는 아래에서 정합니다.');
   if (marking) describe('기호가 있는 마디를 누르세요', `연주 순서: ${orderText(cur.lines, lines)}`);
   if (resizing) describe(`${pickedLine + 1}번째 줄 크기를 바꿉니다`, '파란 손잡이를 끌어 맞추세요. 다 고쳤으면 상자 밖을 한 번 누르세요.');
+  if (grouped && !resizing) describe(`${pickedLine + 1}번째 줄의 칸을 확인하세요`, '칸마다 마디 수를 고칩니다. 상자를 끌면 옮겨지고, 두 번 누르면 크기를 바꿉니다.');
+  if (groupEdit) describe(`${pickedLine + 1}번째 줄의 칸을 고칩니다`, '칸을 눌러 마디 수를 바꾸세요. 칸 사이의 손잡이를 끌면 폭을 바꿉니다.');
   const problem = problemOf(lines);
   say(problem, 'error');
   const paper = $('#paper');
   paper.style.setProperty('--ratio', page.ratio);
   if ($('#paper-image').src !== page.image.src) $('#paper-image').src = page.image.src;
   $('#paper-image').alt = `${pageIndex + 1}번째 악보`;
-  $('#boxes').replaceChildren(...lines.flatMap((line, index) => {
+  $('#boxes').replaceChildren(...lines.flatMap((original, index) => {
+    const editing = groupEdit && index === pickedLine;
+    const line = editing ? editedGroupLine(original) : original;
     if (line.pageId !== page.id) return [];
     const cells = cellsOf(line);
-    const edges = cells.map((cell) => (cell.x - line.x) / line.w);
+    const edges = editing ? [] : cells.slice(1);
+    const boundaries = new Set(line.groups ? groupsOf(line).slice(1).map(({ first }) => first) : []);
     const box = place(element('div', { className: index === pickedLine ? 'box picked' : 'box' },
-      ...edges.slice(1).map((left) => {
-        const edge = element('u');
-        edge.style.left = `${left * 100}%`;
+      ...edges.map((cell, i) => {
+        const edge = element('u', { className: boundaries.has(i + 1) ? 'group-edge' : '' });
+        edge.style.left = `${(cell.x - line.x) / line.w * 100}%`;
         return edge;
       }), element('b', { textContent: index + 1 })), line);
     box.dataset.line = index;
     if (resizing && index === pickedLine) {
       box.classList.add('resizing');
       box.append(...Object.entries(RESIZE_EDGES).map(([edge, label]) => resizeHandle(box, index, edge, label)));
-    } else if (!marking && !resizing) {
+    } else if (!marking && !resizing && !groupEdit) {
       const remove = element('button', { type: 'button', ariaLabel: `${index + 1}번째 줄 지우기` });
       remove.addEventListener('pointerdown', (event) => event.stopPropagation());
       remove.addEventListener('click', () => removeLine(index));
       box.append(remove);
     }
-    return [box, ...cells.flatMap((cell, bar) => markNodes(line, index, cell, bar))];
+    return [box, ...cells.flatMap((cell, bar) => markNodes(line, index, cell, bar)), ...(editing ? groupNodes(line) : [])];
   }));
   const needsPick = lines.length > 0 && !picked;
   $('#bar-count').hidden = marking;
   $('#bar-count').classList.toggle('picked', Boolean(picked));
-  $('#count-controls').hidden = needsPick;
+  $('#count-controls').hidden = needsPick || (grouped && !groupEdit);
   $('#count-hint').hidden = !needsPick;
-  $('#open-marks').hidden = marking || !lines.length;
+  $('#group-summary').hidden = !grouped || Boolean(groupEdit);
+  $('#group-summary').textContent = grouped ? `${picked.count}마디 · ${picked.groups.length}칸` : '';
+  $('#open-groups').hidden = !picked || marking || resizing || Boolean(groupEdit);
+  $('#open-groups').textContent = grouped ? '칸 고치기' : '칸 나누기';
+  $('#group-actions').hidden = !groupEdit;
+  $('#open-marks').hidden = marking || Boolean(groupEdit) || !lines.length;
   $('#open-marks').textContent = markAction;
   const kinds = new Set(lines.flatMap(({ marks }) => marks?.map(({ kind }) => kind) ?? []));
   $('#mark-again').hidden = !marking || !kinds.has('repeat') || !(kinds.has('ds') || kinds.has('dc'));
   $('#line-controls').hidden = marking && $('#mark-again').hidden;
   $('#mark-again').textContent = `돌아간 뒤 도돌이표: ${cur.again ? '다시 반복' : '한 번만'}`;
-  $('#pager').hidden = pages.length < 2;
+  $('#pager').hidden = Boolean(groupEdit) || pages.length < 2;
+  $('#step-back').textContent = groupEdit ? '‹ 취소' : cur.edit ? '‹ 연습으로' : '‹ 이전';
+  $('#step-exit').classList.toggle('unseen', Boolean(groupEdit) || cur.edit);
   $('#page-number').textContent = `${pageIndex + 1} / ${pages.length}쪽`;
   $('#page-prev').disabled = pageIndex === 0;
   $('#page-next').disabled = last;
-  const count = picked?.count ?? perLine;
-  $('#count-label').textContent = picked ? `${pickedLine + 1}번째 줄` : '한 줄에';
+  const count = groupEdit ? groupEdit.groups[groupEdit.index].count : picked?.count ?? perLine;
+  $('#count-label').textContent = groupEdit ? `${groupEdit.index + 1}번째 칸` : picked ? `${pickedLine + 1}번째 줄` : '한 줄에';
   if (document.activeElement !== $('#count')) setNum($('#count'), count);
   $('#count-less').disabled = count <= 1;
-  $('#count-more').disabled = count >= 64;
+  $('#count-more').disabled = groupEdit ? groupCount() >= 64 : count >= 64;
+  if (groupEdit) {
+    $('#split-group').disabled = count === 1 && groupCount() >= 64;
+    $('#merge-group').disabled = groupEdit.groups.length < 2;
+    return nextButton('완료');
+  }
   if (marking) return nextButton('완료', !problem);
   nextButton(!last && !cur.edit ? '다음 쪽으로' : cur.edit ? '완료' : lines.length ? `${lines.length}줄 표시 완료` : '다음',
     lines.length > 0 && (!problem || (!last && !cur.edit)),
@@ -1248,6 +1277,7 @@ const firstCount = (index) => index === null ? 4 : countWas.get(cur.written[inde
 
 function changeCount(count, selected) {
   const before = countAt(selected);
+  if (cur.written[selected]?.groups) return before;
   if (!Number.isInteger(count) || count < 1 || count > 64 || count === before) return before;
   if (selected === null) {
     if (step !== 'lines' || cur.written.length) return before;
@@ -1285,7 +1315,7 @@ function bindCount(input, screen, selected) {
   const apply = () => {
     if (step !== screen) return;
     const index = selected();
-    const count = changeCount(input.valueAsNumber, index);
+    const count = screen === 'lines' && groupEdit ? changeGroupCount(input.valueAsNumber) : changeCount(input.valueAsNumber, index);
     if (index === selected()) setNum(input, count);
   };
   input.addEventListener('change', apply);
@@ -1310,6 +1340,7 @@ function addLine(box) {
 
 bindCount($('#count'), 'lines', () => pickedLine);
 bindReset($('.num-unit:has(#count)'), () => {
+  if (groupEdit) return changeGroupCount(groupEdit.groups[groupEdit.index].initial);
   const count = firstCount(pickedLine);
   if (count === countAt(pickedLine)) return;
   if (pickedLine === null) return changeCount(count, null);
@@ -1317,14 +1348,176 @@ bindReset($('.num-unit:has(#count)'), () => {
   changeCount(count, pickedLine);
   undoLines(resetMessage, cur, old);
 });
-on('#count-less', 'click', () => changeCount(countAt(pickedLine) - 1, pickedLine));
-on('#count-more', 'click', () => changeCount(countAt(pickedLine) + 1, pickedLine));
+for (const [id, by] of [['#count-less', -1], ['#count-more', 1]]) {
+  on(id, 'click', () => {
+    if (groupEdit) changeGroupCount(groupEdit.groups[groupEdit.index].count + by);
+    else changeCount(countAt(pickedLine) + by, pickedLine);
+  });
+}
 for (const [id, by] of [['#page-prev', -1], ['#page-next', 1]]) {
   on(id, 'click', () => {
     pageIndex += by;
     clearLinePick();
     renderLines();
   });
+}
+
+const groupCount = () => groupEdit.groups.reduce((sum, { count }) => sum + count, 0);
+const groupWithCount = (box, count) => ({ ...box, count, initial: count });
+
+on('#open-groups', 'click', () => {
+  const line = cur.written[pickedLine];
+  if (!line || marking || resizing || groupEdit) return;
+  const groups = line.groups ? groupsOf(line) : [line];
+  groupEdit = {
+    groups: groups.map(({ x, w, count }) => groupWithCount({ x, w }, count)),
+    index: 0, marks: line.marks, changed: false,
+  };
+  void settleToast();
+  renderLines();
+});
+
+function editedGroupLine({ groups: _, cells: __, ...line }) {
+  const { groups, marks } = groupEdit;
+  const { y, h } = line;
+  return { ...line, marks, count: groupCount(), groups: groups.map(({ count }) => count),
+    cells: groups.flatMap(({ x, w, count }) => splitBox({ x, y, w, h }, count)) };
+}
+
+function endGroupEdit(save = false) {
+  $('#count').blur();
+  const line = cur.written[pickedLine];
+  const edited = save && groupEdit.changed ? editedGroupLine(line) : null;
+  groupEdit = null;
+  if (!edited) return renderLines();
+  if (edited.groups.length === 1) {
+    delete edited.groups;
+    delete edited.cells;
+  }
+  const old = { ...linesState(cur), changed: cur.changed };
+  changeLines(cur.written.with(pickedLine, edited));
+  undoLines('줄의 칸을 바꿨습니다.', cur, old);
+}
+
+function shiftGroupMarks(count) {
+  const { groups, index, marks } = groupEdit;
+  const before = groups[index].count;
+  const first = groups.slice(0, index).reduce((sum, item) => sum + item.count, 0);
+  const end = first + before;
+  groupEdit.marks = marks?.map((mark) => ({
+    ...mark, bar: mark.bar < first ? mark.bar : mark.bar >= end ? mark.bar + count - before : Math.min(mark.bar, first + count - 1),
+  }));
+}
+
+function changeGroupCount(count) {
+  const group = groupEdit.groups[groupEdit.index];
+  const by = count - group.count;
+  if (!Number.isInteger(count) || count < 1 || !by || groupCount() + by > 64) return group.count;
+  shiftGroupMarks(count);
+  group.count = count;
+  groupEdit.changed = true;
+  renderLines();
+  return count;
+}
+
+on('#split-group', 'click', () => {
+  const { groups, index } = groupEdit;
+  const { x, w, count } = groups[index];
+  if (count === 1) {
+    if (groupCount() >= 64) return;
+    shiftGroupMarks(2);
+  }
+  groups.splice(index, 1,
+    groupWithCount({ x, w: w / 2 }, Math.ceil(count / 2)),
+    groupWithCount({ x: x + w / 2, w: w / 2 }, Math.max(1, Math.floor(count / 2))));
+  groupEdit.changed = true;
+  renderLines();
+});
+
+on('#merge-group', 'click', () => {
+  const { groups, index } = groupEdit;
+  if (groups.length < 2) return;
+  const first = Math.min(index, groups.length - 2);
+  const [left, right] = groups.slice(first, first + 2);
+  groups.splice(first, 2, groupWithCount({ x: left.x, w: right.x + right.w - left.x }, left.count + right.count));
+  Object.assign(groupEdit, { index: first, changed: true });
+  renderLines();
+});
+
+function groupNodes({ y, h }) {
+  const { groups, index } = groupEdit;
+  const buttons = groups.map(({ x, w, count }, i) => {
+    const button = place(element('button', {
+      type: 'button', className: 'group-cell', ariaLabel: `${i + 1}번째 칸 ${count}마디`, ariaPressed: String(i === index),
+    }), { x, y, w, h });
+    button.addEventListener('pointerdown', (event) => {
+      if (document.activeElement === $('#count')) event.preventDefault();
+    });
+    button.addEventListener('click', () => {
+      $('#count').blur();
+      groupEdit.index = i;
+      renderLines();
+      $('.group-cell[aria-pressed="true"]').focus();
+    });
+    return button;
+  });
+  const handles = groups.slice(1).map((right, i) => {
+    const left = groups[i];
+    const handle = element('button', { type: 'button', className: 'group-handle', ariaLabel: `${i + 1}번째 칸 오른쪽 경계` });
+    handle.style.top = `${(y + h) * 100}%`;
+    const preview = (edge) => {
+      buttons[i].style.width = `${(edge - left.x) * 100}%`;
+      buttons[i + 1].style.left = handle.style.left = `${edge * 100}%`;
+      buttons[i + 1].style.width = `${(right.x + right.w - edge) * 100}%`;
+    };
+    const move = (by) => {
+      const min = Math.min(0.01, left.w, right.w);
+      return Math.max(left.x + min, Math.min(right.x + right.w - min, right.x + by));
+    };
+    const apply = (edge) => {
+      if (edge === right.x) return;
+      const focused = document.activeElement === handle;
+      right.w += right.x - edge;
+      right.x = edge;
+      left.w = edge - left.x;
+      groupEdit.changed = true;
+      renderLines();
+      if (focused) $('#boxes').querySelectorAll('.group-handle')[i].focus();
+    };
+    let gesture;
+    const edgeAt = (event) => move((event.clientX - gesture.x) / gesture.width);
+    handle.style.left = `${right.x * 100}%`;
+    handle.addEventListener('pointerdown', (event) => {
+      if (!event.isPrimary || event.button !== 0) return;
+      if (document.activeElement === $('#count')) event.preventDefault();
+      gesture = { id: event.pointerId, x: event.clientX, width: paper.getBoundingClientRect().width };
+      handle.setPointerCapture(event.pointerId);
+    });
+    handle.addEventListener('pointermove', (event) => {
+      if (gesture?.id === event.pointerId) preview(edgeAt(event));
+    });
+    handle.addEventListener('pointerup', (event) => {
+      if (gesture?.id !== event.pointerId) return;
+      const edge = edgeAt(event);
+      gesture = null;
+      preview(edge);
+      apply(edge);
+    });
+    for (const type of ['pointercancel', 'lostpointercapture']) {
+      handle.addEventListener(type, ({ pointerId }) => {
+        if (gesture?.id !== pointerId) return;
+        gesture = null;
+        preview(right.x);
+      });
+    }
+    handle.addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      if (!gesture) apply(move(event.key === 'ArrowLeft' ? -0.01 : 0.01));
+    });
+    return handle;
+  });
+  return [...buttons, ...handles];
 }
 
 let drag;
@@ -1374,7 +1567,7 @@ function applyMove(index, line, box) {
 }
 
 paper.addEventListener('pointerdown', (event) => {
-  if (marking || resizing || drag || !event.isPrimary || event.button !== 0) return;
+  if (marking || resizing || groupEdit || drag || !event.isPrimary || event.button !== 0) return;
   $('#count').blur();
   const start = clampPoint(event);
   if (!start) return;
@@ -1626,6 +1819,7 @@ function lineName(index) {
 }
 
 function finishLines() {
+  if (groupEdit) return endGroupEdit(true);
   if (resizing) {
     clearLinePick();
     renderLines();
@@ -1655,6 +1849,7 @@ let tuned = []; // 들어 보기에 쓰는, 지금 설정대로 계산한 마디
 let shownTuned;
 let taps = []; // 되돌릴 수 있는, 직접 친 줄
 let fillFrom = 0;
+let fillGroup = 0;
 let resumeFrom = null;
 let syncStart = null; // 연주 순서의 줄과 그 줄 안의 마디
 let syncRate = 1; // 맞추는 동안만 쓰는 빠르기. 시각은 원래 음악 기준이라 느리게 쳐도 그대로 맞다.
@@ -1681,6 +1876,18 @@ const hasStarts = (lines) => lines.some(({ start }) => start !== null);
 const nextLine = () => nextUntimedLine(cur.lines, cur.manual ? fillFrom : 0);
 const syncDone = () => cur.first !== null && nextLine() === -1;
 const maxFillFrom = () => Math.max(0, cur.lines.length - (cur.manual ? 2 : 1));
+const canPlaceWavePoint = () => inSync() && durationKnown() && !player.playing && !fillJob &&
+  nextLine() >= 0 && (cur.manual || cur.first === null);
+
+function fillGroups(row) {
+  const line = cur.lines[row];
+  const written = cur.written[line?.line];
+  return !cur.manual && written?.groups ? playedGroups(written, line.played) : [];
+}
+
+function fillName(group) {
+  return lineName(fillFrom) + (group ? ` ${group.index + 1}번째 칸` : '');
+}
 
 function defaultFillFrom() {
   const first = cur.lines.findIndex(({ count }) => count < 9);
@@ -1713,6 +1920,7 @@ function enterSync(rate = 1) {
   beats = cur.tempo?.beats ?? 4;
   const hasTiming = hasStarts(cur.lines);
   fillFrom = hasTiming ? 0 : defaultFillFrom();
+  fillGroup = 0;
   bpmEdited = false;
   bpmBeforeEdit = undefined;
   $('#bpm').value = cur.tempo?.bpm ?? '';
@@ -1738,6 +1946,7 @@ function enterSync(rate = 1) {
       if (!syncDone() && !player.playing) resumeFrom = video.currentTime;
     },
     move: moveWavePoint,
+    place: placeWavePoint,
     resume(time) {
       player.seek(time);
       void player.play();
@@ -1764,7 +1973,7 @@ function crop(line, room) {
   return node;
 }
 
-function renderSyncPreview(container, next, listening) {
+function renderSyncPreview(container, next, listening, targetName) {
   const start = Math.max(0, next < 0 ? cur.lines.length - 2 : next - 1);
   const rows = cur.lines.slice(start, start + 2);
   // 쪽 너비를 기준으로 두 줄에 같은 배율을 적용한다.
@@ -1779,7 +1988,8 @@ function renderSyncPreview(container, next, listening) {
     const score = crop(line, `${100 * heights[i] / height}cqh`);
     score.style.maxWidth = `${100 * line.w / width}cqw`;
     return element('div', { className: skipped ? 'sync-score later' : 'sync-score' },
-      element('p', target ? { id: 'sync-target', className: 'target' } : {}, `${via}${lineName(start + i)} · ${label}`),
+      element('p', target ? { id: 'sync-target', className: 'target' } : {},
+        `${via}${(target && targetName) || lineName(start + i)} · ${label}`),
       element('div', { className: 'sync-crop' }, score));
   }));
 }
@@ -1840,10 +2050,12 @@ function renderSync(followStart = false) {
   renderSyncRate(done);
   if (fillJob && !sameFill(fillJob)) fillJob = null;
   const hand = manual && !done;
+  const groups = fillGroups(fillFrom);
+  const group = groups[fillGroup];
   const tapping = next >= 0 && (hand || first === null) && player.playing;
   const hasTiming = hasStarts(lines);
   const started = hasTiming || resumeFrom !== null;
-  const listening = fillFrom > 0 && (!hand || !hasTiming);
+  const listening = (fillFrom > 0 || group?.offset > 0) && (!hand || !hasTiming);
   const knownEnd = next < 0 ? lines.length : next;
   const canFill = hand && knownEnd - fillFrom >= 2 && lines.slice(knownEnd).every(({ start }) => start === null);
   const estimate = tempo ? null : done ? medianBpm(lines, beats) : measuredBpm(lines, beats, fillFrom);
@@ -1860,11 +2072,12 @@ function renderSync(followStart = false) {
     : fillFrom === lines.length - 1 ? '마지막 줄이라 한 번만 치면 됩니다.'
     : fillFrom > 0 ? '앞 줄은 듣기만 하세요. 이 줄과 다음 줄, 두 번만 치면 나머지는 앱이 맞춥니다.'
     : '이 줄과 다음 줄, 두 번만 치면 나머지는 앱이 맞춥니다. 전주가 있으면 [치기 시작]을 드럼이 들어오는 줄로 바꾸세요.';
-  const chooseStart = '쉬고 들어가는 곡이면 [치기 시작]을 드럼이 들어오는 줄로 바꾸세요.';
-  const bpmHelp = fillFrom > 0 ? '앞 줄은 듣기만 하세요.' : lines.length > 1 ? chooseStart : '';
+  const chooseStart = `쉬고 들어가는 곡이면 [치기 시작]을 드럼이 들어오는 ${groups.length > 1 ? '칸' : '줄'}로 바꾸세요.`;
+  const bpmHelp = group?.offset > 0 ? '앞 마디는 듣기만 하세요.'
+    : fillFrom > 0 ? '앞 줄은 듣기만 하세요.' : lines.length > 1 || groups.length > 1 ? chooseStart : '';
   if (hand && next >= 0 && (tapping || !hasTiming)) describe(`${lineName(next)}이 시작될 때 치세요`, handHelp);
-  else if (tapping || (!done && tempo && first === null && fillFrom > 0)) describe(fillFrom > 0
-    ? `${lineName(fillFrom)}이 시작될 때 한 번 치세요` : '첫 박에 한 번만 치세요',
+  else if (tapping || (!done && tempo && first === null && listening)) describe(fillFrom > 0 || group
+    ? `${fillName(group)}이 시작될 때 한 번 치세요` : '첫 박에 한 번만 치세요',
     bpmHelp || '앞부분 반주는 그냥 듣다가, 악보 첫 줄이 시작될 때 치면 됩니다.');
   else if (done) describe('들어 보고 어긋나면 고치세요', !tempo
     ? '파형의 번호표를 옮기거나 [이 줄부터 다시 치기]를 누르세요.'
@@ -1927,18 +2140,20 @@ function renderSync(followStart = false) {
   const preview = $('#sync-next');
   const picker = $('#sync-fill-from');
   const container = tapping ? $('#sync-tap') : $('#sync-ready');
-  picker.hidden = (!hand && first !== null) || lines.length < 2;
+  picker.hidden = (!hand && first !== null) || (lines.length < 2 && groups.length < 2);
   preview.hidden = !tapping && !hand;
   placeSyncControl(picker, container, focused, container.firstElementChild);
   placeSyncControl(preview, container, focused, picker);
-  if (!preview.hidden) renderSyncPreview(preview, hand ? next : fillFrom, listening);
+  if (!preview.hidden) renderSyncPreview(preview, hand ? next : fillFrom, listening, group ? fillName(group) : '');
   if (!picker.hidden) {
-    $('#fill-from-value').textContent = `${lineName(fillFrom)}부터`;
-    $('#fill-from-less').disabled = (hand && hasTiming) || fillFrom === 0;
-    $('#fill-from-more').disabled = (hand && hasTiming) || fillFrom >= maxFillFrom();
+    $('#fill-from-value').textContent = `${fillName(group)}부터`;
+    $('#fill-from-less').disabled = (hand && hasTiming) || (fillFrom === 0 && fillGroup === 0);
+    $('#fill-from-more').disabled = (hand && hasTiming) || (fillFrom >= maxFillFrom() && fillGroup >= groups.length - 1);
+    $('#fill-from-less').ariaLabel = groups.length > 1 ? '치기 시작 칸 앞으로' : '치기 시작 줄 앞으로';
+    $('#fill-from-more').ariaLabel = groups.length > 1 ? '치기 시작 칸 뒤로' : '치기 시작 줄 뒤로';
   }
   if (tapping) $('#pad small').textContent = hand ? approx || (knownEnd > fillFrom ? '한 번 더' : '줄 시작에 한 번')
-    : fillFrom > 0 ? '줄 시작에 한 번' : '첫 박에 한 번';
+    : group ? '칸 시작에 한 번' : fillFrom > 0 ? '줄 시작에 한 번' : '첫 박에 한 번';
   // 음악 길이를 늦게 알게 된 때에도 처음 한 번은 시작 위치로 간다.
   const toStart = followStart || (!player.playing && (enteringReview || !tuned.length));
   tuned = done && ready ? buildBars(lines, video.duration, cur.id, () => '') : [];
@@ -1973,7 +2188,16 @@ function renderSyncWave() {
       for (let i = 1; i < count; i++) ticks.push(start + (next - start) * i / count);
     }
   }
-  waveform.show(host, analyses.get(cur.media)?.result, markers, ticks);
+  const analysis = analyses.get(cur.media)?.result;
+  $('#wave-place-hint').hidden = !analysis || !canPlaceWavePoint();
+  waveform.show(host, analysis, markers, ticks);
+}
+
+function placeWavePoint(time) {
+  if (!canPlaceWavePoint() || !analyses.get(cur.media)?.result || time < 0 || time >= video.duration) return;
+  if (cur.manual) tapLine(time);
+  else if (cur.tempo) tapFirst(time);
+  else toast('BPM을 먼저 적어 주세요.');
 }
 
 function waveLimits({ index, start }) {
@@ -2018,7 +2242,9 @@ function updateTuned() {
   if (shownTuned !== line) {
     shownTuned = line;
     $('#tuned-label').textContent = `${line.via ? `${VIA[line.via]} ` : ''}${lineName(row)}`;
-    setNum($('#tuned-count'), countAt(line.line));
+    const count = $('#tuned-count');
+    count.disabled = Boolean(cur.written[line.line].groups);
+    setNum(count, countAt(line.line));
     $('#tuned-line').replaceChildren(crop(line, '20vh'), element('i', { className: 'head' }));
   }
   const head = $('#tuned-line .head');
@@ -2040,22 +2266,25 @@ function playSync() {
   renderSync();
 }
 
-function tapFirst() {
-  if (!cur.tempo || cur.first !== null || !player.playing) return;
-  const first = firstFromTap(cur.lines, fillFrom, video.currentTime, cur.tempo);
+function tapFirst(time) {
+  if (!cur.tempo || cur.first !== null) return;
+  const offset = fillGroups(fillFrom)[fillGroup]?.offset ?? 0;
+  const first = firstFromTap(cur.lines, fillFrom, time, cur.tempo, offset);
   if (first === null) {
-    toast('앞의 쉬는 마디가 음악보다 깁니다. 앞 줄의 마디 수를 확인해 주세요.');
+    toast(offset ? '앞의 쉬는 마디가 음악보다 깁니다. 앞 칸과 줄의 마디 수를 확인해 주세요.'
+      : '앞의 쉬는 마디가 음악보다 깁니다. 앞 줄의 마디 수를 확인해 주세요.');
     return;
   }
+  const restore = syncUndo();
   cur.first = first;
   tune();
   void saveDraft();
+  toast('첫 박을 맞췄습니다.', restore);
 }
 
-function tapLine() {
+function tapLine(start) {
   const next = nextLine();
-  if (next < 0 || !player.playing) return;
-  const start = video.currentTime;
+  if (next < 0) return;
   const previous = cur.lines[next - 1]?.start;
   if (previous != null && start < previous + 0.5) return;
   // 건너뛴 앞 줄을 넣을 수 있도록 0초보다 뒤에서 시작한다.
@@ -2066,17 +2295,19 @@ function tapLine() {
     player.seek(Math.max(0, (previous ?? limit) - 3));
     return;
   }
+  const following = nextUntimedLine(cur.lines, next + 1);
+  const restore = following < 0 ? syncUndo() : null;
   const { bars, end, ...line } = cur.lines[next];
   cur.lines = cur.lines.with(next, { ...line, start });
   cur.first = cur.lines[0].start;
   cur.changed = true;
   taps.push(next);
   resumeFrom = null;
-  const following = nextLine();
   if (following < 0 && cur.first === null) fillManualStarts();
   if (following > next + 1) player.seek(Math.max(0, cur.lines[following - 1].start - 3));
   renderSync();
   void saveDraft();
+  if (restore) toast('마지막 줄을 맞췄습니다.', restore);
 }
 
 function tune(followStart) {
@@ -2150,15 +2381,27 @@ on('#sync-stop', 'click', () => {
   renderSync();
 });
 bindRate('sync-', $('#sync-speed'), { rate: () => syncRate, bpm: syncBpm, max: 1, apply: setSyncRate });
-function setFillFrom(row) {
+function setFillFrom(row, group = 0) {
   fillFrom = row;
+  fillGroup = group;
   renderSync();
 }
-for (const [id, by] of [['#fill-from-less', -1], ['#fill-from-more', 1]]) on(id, 'click', () => setFillFrom(fillFrom + by));
+on('#fill-from-less', 'click', () => {
+  if (fillGroup > 0) setFillFrom(fillFrom, fillGroup - 1);
+  else setFillFrom(fillFrom - 1, Math.max(0, fillGroups(fillFrom - 1).length - 1));
+});
+on('#fill-from-more', 'click', () => {
+  if (fillGroup + 1 < fillGroups(fillFrom).length) setFillFrom(fillFrom, fillGroup + 1);
+  else setFillFrom(fillFrom + 1);
+});
 bindReset($('#fill-from-value'), () => {
   if (!cur.manual || !hasStarts(cur.lines)) setFillFrom(defaultFillFrom());
 });
-const tapSync = () => cur.manual ? tapLine() : tapFirst();
+const tapSync = () => {
+  if (!player.playing) return;
+  if (cur.manual) tapLine(video.currentTime);
+  else tapFirst(video.currentTime);
+};
 on('#pad', 'pointerdown', (event) => {
   event.preventDefault();
   if (event.isPrimary) tapSync();
@@ -2174,13 +2417,14 @@ for (const input of document.querySelectorAll('.num')) {
     });
   });
 }
-bindCount($('#tuned-count'), 'sync', () => shownTuned.line);
+bindCount($('#tuned-count'), 'sync', () => shownTuned?.line);
 on('#tuned-count', 'focus', () => player.pause());
 on('#tuned-count', 'blur', updateTuned);
 bindReset($('.num-unit:has(#tuned-count)'), (index) => {
+  if (index === undefined || cur.written[index].groups) return;
   const count = firstCount(index);
   if (count !== countAt(index)) resetSync(() => changeCount(count, index));
-}, () => shownTuned.line);
+}, () => shownTuned?.line);
 on('#bpm', 'input', () => {
   if (!cur.tempo && !bpmEdited) cur.hand = { lines: cur.lines, manual: cur.manual };
   if (!cur.tempo && timed()) bpmBeforeEdit ??= syncUndo();
@@ -2252,14 +2496,14 @@ bindReset($('.num-unit:has(#first)'), () => {
 function syncUndo() {
   const song = cur;
   const old = { ...linesState(cur), changed: cur.changed };
-  const oldSync = { beats, fillFrom, taps: [...taps], resumeFrom, syncStart };
+  const oldSync = { beats, fillFrom, fillGroup, taps: [...taps], resumeFrom, syncStart };
   const time = video.currentTime;
   return () => {
     if (!inSync() || cur !== song) return;
     player.pause();
     Object.assign(cur, old);
     enterSync(syncRate);
-    ({ beats, fillFrom, taps, resumeFrom, syncStart } = oldSync);
+    ({ beats, fillFrom, fillGroup, taps, resumeFrom, syncStart } = oldSync);
     renderSync();
     player.seek(time);
     void saveDraft();
@@ -2291,6 +2535,7 @@ function resetStarts() {
   cur.lines = cur.lines.map(({ bars, end, ...line }) => ({ ...line, start: null }));
   taps = [];
   fillFrom = defaultFillFrom();
+  fillGroup = 0;
   resumeFrom = syncStart = null;
   void saveDraft();
 }
@@ -2313,6 +2558,7 @@ on('#sync-redo-line', 'click', () => {
   bpmEdited = false;
   $('#bpm').value = '';
   fillFrom = from;
+  fillGroup = 0;
   taps = [];
   playSync();
   void saveDraft();
@@ -2322,6 +2568,7 @@ on('#sync-mode', 'click', () => {
   if (cur.edit && !cur.manual && !cur.tempo && !timed() && hasStarts(cur.lines)) {
     cur.manual = true;
     fillFrom = 0; // 비어 있는 첫 줄부터 이어서 친다.
+    fillGroup = 0;
     bpmEdited = false;
     $('#bpm').value = '';
     if (durationKnown()) playSync();
@@ -2440,7 +2687,7 @@ function cancelEdit() {
   const old = linesState(cur);
   const song = cur;
   const from = step;
-  const oldSync = { beats, fillFrom, taps, resumeFrom, syncStart };
+  const oldSync = { beats, fillFrom, fillGroup, taps, resumeFrom, syncStart };
   const time = video.currentTime;
   player.pause();
   showPractice();
@@ -2451,7 +2698,7 @@ function cancelEdit() {
     Object.assign(cur, old, { changed, edit: true });
     showStep(from);
     if (from === 'sync') {
-      ({ beats, fillFrom, taps, resumeFrom, syncStart } = oldSync);
+      ({ beats, fillFrom, fillGroup, taps, resumeFrom, syncStart } = oldSync);
       renderSync();
       player.seek(time);
     }
@@ -2847,6 +3094,7 @@ function updateTime() {
   const hit = active < 0 ? null : sheet.querySelector(onPaper()
     ? `.hit-bar[data-num="${barNumbers()[active]}"]` : `.hit-bar[data-bar="${active}"]`);
   if (hit === before) return;
+  sheet.querySelector('.group-progress')?.remove();
   if (before) {
     before.classList.remove('now');
     before.removeAttribute('aria-current');
@@ -2854,6 +3102,18 @@ function updateTime() {
   if (hit) {
     hit.classList.add('now');
     hit.setAttribute('aria-current', 'true');
+    const row = cur.lines[lineOfBar(active)];
+    const line = cur.written[row.line];
+    if (!line.groups) return;
+    const bar = row.played[active - row.first];
+    const group = groupsOf(line).find(({ first, count }) => bar >= first && bar < first + count);
+    if (!group || group.count < 2) return;
+    const label = element('span', { className: 'group-progress', textContent: `${group.count}마디 중 ${bar - group.first + 1}` });
+    const cell = cur.bars[active];
+    const left = parseFloat(hit.style.left) + parseFloat(hit.style.width) * (group.x + group.w / 2 - cell.x) / cell.w;
+    label.style.left = `clamp(38px, ${left}%, 100% - 38px)`;
+    label.style.top = `max(0px, ${hit.style.top} - 16px)`;
+    hit.after(label);
   }
 }
 

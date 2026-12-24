@@ -190,6 +190,20 @@ test('반복 기호가 있는 곡도 전달되고 사본의 악보를 가리킨�
   assert.equal(copy.score.lines[0].pageId, copy.pageIds[0]);
 });
 
+test('반복 기호가 없어도 큰 칸과 마디 좌표를 동기화한다', async (t) => {
+  const { mac, ipad, id } = await pair(t);
+  const box = { x: 0, y: 0.2, w: 1, h: 0.1 };
+  const cells = [0, 0.2, 0.4].map((x, i) => ({ ...box, x, w: i === 2 ? 0.6 : 0.2 }));
+  mac.edit(id, ({ song, bars }) => {
+    bars.length = 0;
+    song.score = { lines: [{ ...box, pageId: song.pageIds[0], count: 3, groups: [2, 1], cells }] };
+    song.draft = { lines: [{ ...box, pageId: song.pageIds[0], count: 3, start: null }] };
+  });
+  await mac.sync();
+  await ipad.sync();
+  assert.deepEqual(ipad.songs.get(id).song.score, mac.songs.get(id).song.score);
+});
+
 test('지운 곡을 다른 기기에서 고쳤으면 고친 쪽을 살린다', async (t) => {
   for (const removeFirst of [true, false]) {
     const { mac, ipad, id } = await pair(t);
