@@ -1618,6 +1618,12 @@ on('#mark-again', 'click', () => changeLines(cur.written, { again: !cur.again, r
 const VIA = {
   repeat: '도돌이표로 돌아가서', ds: '세뇨로 돌아가서', dc: '처음으로 돌아가서', coda: '코다로 건너뛰어서', ending: '앞 괄호는 건너뛰고',
 };
+// 반복으로 다시 나오는 줄은 몇 회째인지 붙여 앞의 것과 구분한다.
+function lineName(index) {
+  const { no } = cur.lines[index];
+  const turn = cur.lines.slice(0, index + 1).filter((line) => line.no === no).length;
+  return `${no}번째 줄${turn > 1 ? `(${turn}회째)` : ''}`;
+}
 
 function finishLines() {
   if (resizing) {
@@ -1773,7 +1779,7 @@ function renderSyncPreview(container, next, listening) {
     const score = crop(line, `${100 * heights[i] / height}cqh`);
     score.style.maxWidth = `${100 * line.w / width}cqw`;
     return element('div', { className: skipped ? 'sync-score later' : 'sync-score' },
-      element('p', target ? { id: 'sync-target', className: 'target' } : {}, `${via}${line.no}번째 줄 · ${label}`),
+      element('p', target ? { id: 'sync-target', className: 'target' } : {}, `${via}${lineName(start + i)} · ${label}`),
       element('div', { className: 'sync-crop' }, score));
   }));
 }
@@ -1856,9 +1862,9 @@ function renderSync(followStart = false) {
     : '이 줄과 다음 줄, 두 번만 치면 나머지는 앱이 맞춥니다. 전주가 있으면 [치기 시작]을 드럼이 들어오는 줄로 바꾸세요.';
   const chooseStart = '쉬고 들어가는 곡이면 [치기 시작]을 드럼이 들어오는 줄로 바꾸세요.';
   const bpmHelp = fillFrom > 0 ? '앞 줄은 듣기만 하세요.' : lines.length > 1 ? chooseStart : '';
-  if (hand && next >= 0 && (tapping || !hasTiming)) describe(`${lines[next].no}번째 줄이 시작될 때 치세요`, handHelp);
+  if (hand && next >= 0 && (tapping || !hasTiming)) describe(`${lineName(next)}이 시작될 때 치세요`, handHelp);
   else if (tapping || (!done && tempo && first === null && fillFrom > 0)) describe(fillFrom > 0
-    ? `${lines[fillFrom].no}번째 줄이 시작될 때 한 번 치세요` : '첫 박에 한 번만 치세요',
+    ? `${lineName(fillFrom)}이 시작될 때 한 번 치세요` : '첫 박에 한 번만 치세요',
     bpmHelp || '앞부분 반주는 그냥 듣다가, 악보 첫 줄이 시작될 때 치면 됩니다.');
   else if (done) describe('들어 보고 어긋나면 고치세요', !tempo
     ? '파형의 번호표를 옮기거나 [이 줄부터 다시 치기]를 누르세요.'
@@ -1927,8 +1933,7 @@ function renderSync(followStart = false) {
   placeSyncControl(preview, container, focused, picker);
   if (!preview.hidden) renderSyncPreview(preview, hand ? next : fillFrom, listening);
   if (!picker.hidden) {
-    const { no, via } = lines[fillFrom];
-    $('#fill-from-value').textContent = `${via ? `${VIA[via]} ` : ''}${no}번째 줄부터`;
+    $('#fill-from-value').textContent = `${lineName(fillFrom)}부터`;
     $('#fill-from-less').disabled = (hand && hasTiming) || fillFrom === 0;
     $('#fill-from-more').disabled = (hand && hasTiming) || fillFrom >= maxFillFrom();
   }
@@ -2012,7 +2017,7 @@ function updateTuned() {
   const line = cur.lines[row];
   if (shownTuned !== line) {
     shownTuned = line;
-    $('#tuned-label').textContent = `${line.via ? `${VIA[line.via]} ` : ''}${line.no}번째 줄`;
+    $('#tuned-label').textContent = `${line.via ? `${VIA[line.via]} ` : ''}${lineName(row)}`;
     setNum($('#tuned-count'), countAt(line.line));
     $('#tuned-line').replaceChildren(crop(line, '20vh'), element('i', { className: 'head' }));
   }

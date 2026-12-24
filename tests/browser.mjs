@@ -3963,7 +3963,7 @@ async function repeatSigns() {
   await tapMode();
   await at(2);
   await tap('#pad');
-  assert.equal(await text('#sync-target'), '도돌이표로 돌아가서 1번째 줄 · 여기가 시작될 때 톡!');
+  assert.equal(await text('#sync-target'), '도돌이표로 돌아가서 1번째 줄(2회째) · 여기가 시작될 때 톡!');
   await check('도돌이표 줄 직접 치기');
   await run(`document.querySelector('#video').pause()`);
   await ready();
@@ -3971,6 +3971,17 @@ async function repeatSigns() {
   await typeBpm(180);
   await tap('#beats-less');
   assert.equal(await text('#beats'), '3박');
+  const names = [await text('#fill-from-value')];
+  while (!await run(`document.querySelector('#fill-from-more').disabled`)) {
+    await tap('#fill-from-more');
+    names.push(await text('#fill-from-value'));
+  }
+  assert.deepEqual(names, ['1번째 줄부터', '1번째 줄(2회째)부터', '2번째 줄부터', '1번째 줄(3회째)부터', '2번째 줄(2회째)부터', '3번째 줄부터']);
+  await tap('#fill-from-less');
+  assert.equal(await run(`(() => { const e = document.querySelector('#sync-fill-from'); return e.scrollWidth <= e.clientWidth; })()`), true);
+  await check('반복한 줄에서 치기 시작');
+  await tapTwice('#fill-from-value');
+  assert.equal(await text('#fill-from-value'), '1번째 줄부터');
   await tap('#sync-play');
   await at(2);
   await tap('#pad');
