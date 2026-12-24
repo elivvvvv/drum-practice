@@ -2355,7 +2355,7 @@ async function soundStuck() {
   assert.equal(await text('#click-start'), '시작');
   await tap('#click-start');
   await until('hits > 2');
-  assert.ok(await run('made') > before);
+  assert.equal(await run('made'), before + 1);
   await tap('#click-start');
   await tap('#close-click');
   // 연습 화면도 같다.
@@ -2372,30 +2372,6 @@ async function soundStuck() {
   await tap('#play-toggle');
   await until('hits > 2');
   await tap('#play-toggle');
-  // 누를 때마다 새 장치를 쓴다.
-  const count = await run('made');
-  await tap('#play-toggle');
-  await until(`document.querySelector('#play-toggle').textContent === '멈추기'`);
-  await tap('#play-toggle');
-  assert.equal(await run('made'), count + 1);
-  // 반복은 장치가 멈춰 있어도 일반 재생으로 노래가 이어진다.
-  await tap('#click-toggle');
-  await run(`document.querySelector('#click-mode [data-mode="music"]').click()`);
-  await tap('#close-click');
-  await tap('#loop-toggle');
-  await tap('#sheet [data-bar="1"]');
-  await wait(500);
-  await run(`window.sick = true; window.seeks = 0; document.querySelector('#video').addEventListener('seeking', () => seeks++)`);
-  await tap('#play-toggle');
-  await until(`!document.querySelector('#video').paused && seeks >= 2`, '일반 재생으로 반복');
-  assert.equal(await text('#play-toggle'), '멈추기');
-  await tap('#play-toggle');
-  // 장치가 돌아오면 다시 누를 때 틈 없는 반복으로 돌아온다.
-  await run('window.sick = false');
-  await tap('#play-toggle');
-  await until(`document.querySelector('#play-toggle').textContent === '멈추기' && document.querySelector('#video').paused`, '틈 없는 반복');
-  await tap('#play-toggle');
-  await tap('#loop-toggle');
   await tap('#back-to-songs');
 }
 

@@ -6,9 +6,6 @@ let stale = false; // 다음에 누를 때 새로 만들지
 // 화면을 나갔다 오면 iOS가 장치를 멈춘 채 돌려주기도 한다. 되살리지 않고 새로 만든다.
 globalThis.document?.addEventListener('visibilitychange', () => { if (document.hidden) stale = true; });
 
-// 재생이나 시작을 누를 때 부른다. iOS는 블루투스로 바뀐 뒤 켜져 있다고 하면서 소리를 안 내기도 해서, 누를 때마다 새로 만든다.
-export const renew = () => { stale = true; };
-
 // 처음 부를 때는 누르는 동작 안에서 불러야 Safari가 소리를 낸다.
 export function audio() {
   if (context && (stale || (live && context.state !== 'running'))) {
@@ -30,6 +27,7 @@ export const awake = () => live && !stale && context.state === 'running';
 // 소리 장치가 정말 움직일 때까지 기다린다. 멈춰 있으면 reject하고, 다음에 누를 때 새로 만든다.
 export async function wake() {
   const mine = audio();
+  if (awake()) return;
   const from = mine.currentTime;
   void mine.resume().catch(() => {});
   for (const until = performance.now() + 2000; performance.now() < until;) {
