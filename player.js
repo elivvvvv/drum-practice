@@ -1,4 +1,4 @@
-import { audio, heardAt, wake } from './sound.js';
+import { audio, heardAt, renew, wake } from './sound.js';
 import { endSec } from './timing.js';
 
 const defaultLoop = { a: null, b: null, rate: 1, prepSec: 0 };
@@ -69,6 +69,7 @@ export function createPlayer(video, { onTime, onCount, onLead, onError, onStop, 
   let plan = null; // 메트로놈으로 연습할 때 { bars, beats, bpm, split, mixed }
   let map;
   let primed = false;
+  let deaf = false; // 소리 장치가 깨어나지 않아 반복도 video로 낸다. 다시 누르면 풀린다.
   let counter; // 들어가기 전에 한 마디를 치는 메트로놈
   let leading = null; // 치는 중이면 다시 칠 때 쓸 countIn
   const chosen = { level: undefined, volumes: { music: 1, click: 1 }, sound: undefined };
@@ -112,7 +113,7 @@ export function createPlayer(video, { onTime, onCount, onLead, onError, onStop, 
 
   // 반복기로 낼 구간. 함께 들을 때는 반복이 아니어도 곡 전체를 낸다.
   function wanted() {
-    if (!looper || !music || (plan && !plan.mixed)) return null;
+    if (deaf || !looper || !music || (plan && !plan.mixed)) return null;
     if (hasRange()) return { a: loop.a, b: loop.b, rate: loop.rate };
     return plan && Number.isFinite(video.duration) ? { a: 0, b: video.duration, rate: loop.rate, loop: false } : null;
   }
@@ -156,7 +157,14 @@ export function createPlayer(video, { onTime, onCount, onLead, onError, onStop, 
       else metronome.setLoop(null);
       clicks = metronome.start({ bpm: tempo(), beats: plan.beats, split: plan.split, from: map.beat(sec), at });
     }
-    Promise.all([clicks, wake()]).catch(() => { if (!signal.aborted) fail(clickHelp); });
+    Promise.all([clicks, wake()]).catch(() => {
+      if (signal.aborted) return;
+      if (plan) return fail(clickHelp);
+      // 노래는 끊기지 않게 그 자리에서 video로 잇는다.
+      deaf = true;
+      pause();
+      void play();
+    });
   }
 
   function launch(kind, sec, at) {
@@ -411,6 +419,10 @@ export function createPlayer(video, { onTime, onCount, onLead, onError, onStop, 
     if (!mediaUrl || document.hidden || phase !== 'paused') return;
     session = new AbortController();
     const { signal } = session;
+    if (countIn) {
+      deaf = false;
+      renew();
+    }
     const fromA = hasRange() && (!started || video.currentTime < loop.a || video.currentTime >= loop.b);
     const prepSec = started ? 0 : loop.prepSec;
     started = true;
