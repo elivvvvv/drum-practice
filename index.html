@@ -193,7 +193,10 @@
     <main class="screen play" id="practice" hidden>
       <header class="bar">
         <button type="button" class="plain" id="back-to-songs">‹ 곡 목록</button>
-        <h2 id="practice-title" tabindex="-1"></h2>
+        <div class="practice-name">
+          <h2 id="practice-title" tabindex="-1"></h2>
+          <small class="best" id="practice-best" hidden></small>
+        </div>
         <div class="seg" role="group" aria-label="보기">
           <button type="button" id="view-page">악보</button>
           <button type="button" id="view-weak">약한 부분</button>
@@ -211,6 +214,9 @@
             <output id="sheet-number"></output>
             <button type="button" id="sheet-next" aria-label="다음 쪽">›</button>
           </div>
+        </div>
+        <div id="loop-options" hidden>
+          <label class="switch-row"><span>앞뒤 한 마디 함께</span><input type="checkbox" role="switch" id="loop-neighbors"></label>
         </div>
         <div class="r">
           <div class="count speed" role="group" aria-label="빠르기">
@@ -296,13 +302,27 @@
         <button type="button" data-split="4"><svg viewBox="0 0 40 24" aria-hidden="true"><ellipse cx="4" cy="19" rx="3.6" ry="2.8"/><ellipse cx="14" cy="19" rx="3.6" ry="2.8"/><ellipse cx="24" cy="19" rx="3.6" ry="2.8"/><ellipse cx="34" cy="19" rx="3.6" ry="2.8"/><path d="M7 19V4M17 19V4M27 19V4M37 19V4M7 5H37M7 9H37"/></svg>16분</button>
       </div>
     </div>
-    <label class="click-row" id="click-accent-row"><span>첫 박 강조</span><input type="checkbox" role="switch" id="click-accent"></label>
+    <div id="click-pattern">
+      <label class="switch-row" id="click-accent-row"><span>첫 박 강조</span><input type="checkbox" role="switch" id="click-accent"></label>
+      <label class="switch-row"><span>빠졌다 들어오기</span><input type="checkbox" role="switch" id="click-rest"></label>
+      <div class="option-numbers" id="click-rest-counts" hidden>
+        <span><label class="num-unit"><input class="num" id="click-rest-on" type="number" inputmode="numeric" min="1" max="8" autocomplete="off" aria-label="치는 마디 수"></label>마디 치고</span>
+        <span><label class="num-unit"><input class="num" id="click-rest-off" type="number" inputmode="numeric" min="1" max="8" autocomplete="off" aria-label="쉬는 마디 수"></label>마디 쉬기</span>
+      </div>
+    </div>
     <div id="click-run">
       <button type="button" class="go" id="click-start">시작</button>
     </div>
     <div id="click-options">
       <h3 id="click-sounds-label">소리 종류</h3>
       <div id="click-sounds" role="group" aria-labelledby="click-sounds-label"></div>
+    </div>
+    <div id="click-delay-options">
+      <label class="switch-row"><span>소리 늦음 맞추기</span><input type="checkbox" role="switch" id="click-delay"></label>
+      <div id="click-delay-value" hidden>
+        <div class="option-numbers"><span>화면을 <label class="num-unit"><input class="num" id="click-delay-ms" type="number" inputmode="numeric" min="0" max="500" autocomplete="off" aria-label="화면을 늦출 시간" aria-describedby="click-delay-help"></label>ms 늦춥니다</span></div>
+        <p id="click-delay-help">블루투스에서 화면이 소리보다 먼저 가면 켜고, 맞을 때까지 숫자를 좌우로 끄세요.</p>
+      </div>
     </div>
     </div>
     <p id="click-state" role="status"></p>

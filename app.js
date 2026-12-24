@@ -141,6 +141,41 @@ function showStatus(node, message = '', tone = '') {
 }
 const say = (message, tone) => showStatus($('#step-state'), message, tone);
 
+function readLocal(key) {
+  try {
+    return JSON.parse(localStorage.getItem(key));
+  } catch { /* 처음이면 기본값을 쓴다. */ }
+}
+
+function saveLocal(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch { /* 이번에만 쓴다. */ }
+}
+
+const bestKey = 'drum-practice.best';
+const best = Object.create(null);
+const savedBest = readLocal(bestKey);
+if (savedBest && typeof savedBest === 'object' && !Array.isArray(savedBest)) {
+  for (const [id, entry] of Object.entries(savedBest)) {
+    const { whole, loop } = entry ?? {};
+    if (Number.isInteger(whole) && whole > 0 || Number.isInteger(loop) && loop > 0) {
+      best[id] = { whole: Number.isInteger(whole) && whole > 0 ? whole : undefined, loop: Number.isInteger(loop) && loop > 0 ? loop : undefined };
+    }
+  }
+}
+
+function bestText(id) {
+  const { whole, loop } = best[id] ?? {};
+  return [whole && `전곡 ${whole}%`, loop && `반복 ${loop}%`].filter(Boolean).join(' · ');
+}
+
+function forgetBest(id) {
+  if (!Object.hasOwn(best, id)) return;
+  delete best[id];
+  saveLocal(bestKey, best);
+}
+
 /* 알림: 되돌릴 수 있는 동안에는 실제로 지우지 않는다. */
 let settle = null;
 let toastTimer;
@@ -181,8 +216,11 @@ function renderSongs() {
   songs.sort((a, b) => a.song.title.localeCompare(b.song.title, 'ko'));
   list.replaceChildren(...songs.map((item) => {
     const { song, ready } = item;
+    const title = element('div', { className: 'song-name' }, element('b', { textContent: song.title }));
+    const record = bestText(song.id);
+    if (record) title.append(element('small', { className: 'best', textContent: record }));
     const open = element('button', { type: 'button', className: 'song' },
-      element('b', { textContent: song.title }),
+      title,
       element('span', { className: ready ? '' : 'todo', textContent: ready ? '연습하기 ›' : '이어서 만들기 ›' }));
     const remove = element('button', { type: 'button', className: 'plain', textContent: '지우기', ariaLabel: `${song.title} 지우기` });
     open.addEventListener('click', () => openSong(item, open));
@@ -220,6 +258,7 @@ function removeSong(item) {
     saveSyncState();
     try {
       await repo.deleteSong(id);
+      forgetBest(id);
       scheduleSync();
     } catch {
       syncState.removed = syncState.removed.filter((removed) => removed !== id);
@@ -236,6 +275,7 @@ function goHome() {
   medleyResume = false;
   abortMusic();
   player?.destroy();
+  clearDisplay();
   player = mounted = null;
   clickMode = 'music';
   keepAwake();
@@ -291,6 +331,8 @@ async function loadSongs() {
   const list = await repo.list();
   const counts = await repo.countBars(list.map(({ id }) => id));
   if (cur || medley) return;
+  const ids = new Set(list.map(({ id }) => id));
+  for (const id of Object.keys(best)) if (!ids.has(id)) forgetBest(id);
   songsStale = false;
   const next = list.map((song, index) => ({ song, ready: counts[index] > 0 }))
     .filter(({ song: { id } }) => id !== deleting && !syncState.removed.includes(id));
@@ -498,6 +540,24 @@ function bindDial(prefix, pad, { get, limits, show, done = () => {}, reset }) {
   }
 }
 
+// 버튼 없는 숫자. 끌 때의 단위와 직접 적을 때의 범위는 따로 정한다.
+function bindNumber(id, { get, set, min, max, step = 1, first }) {
+  const input = $(id);
+  const pad = $(`.num-unit:has(${id})`);
+  const apply = (value) => {
+    const next = Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : get();
+    if (next !== get()) set(next);
+    setNum(input, next);
+  };
+  bindReset(pad, () => apply(first));
+  bindDrag(pad, { get: () => get() / step, set: (value) => apply(value * step), done() {} });
+  input.addEventListener('input', () => fitNum(input));
+  input.addEventListener('change', () => apply(input.valueAsNumber));
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.isComposing) input.blur();
+  });
+}
+
 // 배속은 바꿀 때마다 저장하고 음악을 다시 늘이므로, 누르는 동안에는 숫자만 바꾸고 손을 떼면 한 번 적용한다.
 function bindRate(prefix, pad, { rate, bpm, max, apply }) {
   const shown = (value = rate()) => Math.round(value * (bpm() ?? 100));
@@ -621,17 +681,32 @@ function mountMedia() {
       }
     },
     onCount(count) {
-      if (medleyLoad || !cur || $('#practice').hidden || !weakView()) return;
+      if (medleyLoad || !cur || practice.hidden) return;
+      if (count && practiceRange) {
+        saveBest('loop', lapRate);
+        lapRate = cur.loop.rate;
+      }
+      if (!weakView()) return;
       weakRound = medley ? count % 4 : count;
       if (count === 4 && medley?.ids.length > 1 && weakAt === weakParts.length - 1) void nextMedley();
       else if (count === 4 && weakParts.length > 1) moveWeak((weakAt + 1) % weakParts.length);
       else updateControls();
     },
     onLead(beat) {
-      $('#lead').textContent = beat || '';
-      $('#lead').hidden = !beat;
+      if (player.playing) delayCue(leadTimers, showLead, beat);
+      else clearLead();
+    },
+    onStart: startRecord,
+    onSeek() {
+      displayHistory.length = 0;
+      wholeRate = lapRate = null;
+    },
+    onEnd() {
+      if (cur && !practice.hidden && !medley && !practiceRange) saveBest('whole', wholeRate);
+      wholeRate = null;
     },
     onError(message) {
+      wholeRate = lapRate = null;
       if (medleyLoad) return;
       if (medley && video.error) return skipMedleySong();
       medleyResume = false;
@@ -646,6 +721,7 @@ function mountMedia() {
       refresh();
     },
   });
+  clearDisplay();
   mounted = cur.media;
   const [playback, original] = playbacks.get(mounted);
   player.load(playback, original, mounted.mime.startsWith('video/') ? null : original ?? playback);
@@ -661,7 +737,7 @@ function refresh(event) {
         return end <= cur.bars[first].start || end > video.duration;
       })) return skipMedleySong();
       const loop = playerLoop();
-      player.setLoop(loop);
+      setPracticeLoop(loop);
       if (!player.playing && (player.time < loop.a || player.time >= loop.b)) player.seek(loop.a);
       resumeMedley();
     }
@@ -2878,6 +2954,100 @@ const playToggle = $('#play-toggle');
 const speed = $('#speed');
 let speedEdit = null;
 const views = [['#view-page', 'page'], ['#view-weak', 'weak']];
+const loopOptionsKey = 'drum-practice.loop-options';
+let neighbors = readLocal(loopOptionsKey)?.neighbors === true;
+$('#loop-neighbors').checked = neighbors;
+const delayKey = 'drum-practice.delay';
+const delayFirst = 150;
+const savedDelay = readLocal(delayKey);
+const delay = { on: savedDelay?.on === true, ms: delayFirst };
+if (Number.isInteger(savedDelay?.ms) && savedDelay.ms >= 0 && savedDelay.ms <= 500) delay.ms = savedDelay.ms;
+const displayHistory = [];
+const leadTimers = new Map();
+const dotTimers = new Map();
+let practiceRange = null;
+let wholeRate = null;
+let lapRate = null;
+
+function renderBest() {
+  const record = $('#practice-best');
+  record.textContent = bestText(cur.id);
+  record.hidden = !record.textContent;
+}
+
+function saveBest(kind, rate) {
+  if (rate === null) return;
+  const percent = Math.round(rate * 100);
+  const record = best[cur.id] ??= {};
+  if (percent <= (record[kind] ?? 0)) return;
+  record[kind] = percent;
+  saveLocal(bestKey, best);
+  renderBest();
+}
+
+function startRecord(from) {
+  if (!cur || practice.hidden || medleyLoad) return;
+  const { rate } = cur.loop;
+  if (practiceRange) {
+    if (lapRate !== null || Math.abs(from - practiceRange.a) <= 0.02) lapRate = Math.min(lapRate ?? rate, rate);
+  } else if (!medley && (wholeRate !== null || from <= cur.bars[0].start + 1e-6)) {
+    wholeRate = Math.min(wholeRate ?? rate, rate);
+  }
+}
+
+function setPracticeLoop(loop) {
+  const range = loop.a !== null && loop.b !== null && loop.a < loop.b ? loop : null;
+  if (range?.a !== practiceRange?.a || range?.b !== practiceRange?.b) lapRate = null;
+  if (range || medley) wholeRate = null;
+  practiceRange = range;
+  if (player.playing) {
+    if (lapRate !== null) lapRate = Math.min(lapRate, loop.rate);
+    if (wholeRate !== null) wholeRate = Math.min(wholeRate, loop.rate);
+  }
+  player.setLoop(loop);
+}
+
+function showLead(beat) {
+  $('#lead').textContent = beat || '';
+  $('#lead').hidden = !beat;
+}
+
+function clearCues(pending, showLatest = false) {
+  const latest = [...pending.values()].at(-1);
+  for (const timer of pending.keys()) clearTimeout(timer);
+  pending.clear();
+  if (showLatest) latest?.();
+}
+
+function delayCue(pending, show, value) {
+  if (!delay.on || !delay.ms) return show(value);
+  const paint = () => show(value);
+  const timer = setTimeout(() => {
+    pending.delete(timer);
+    paint();
+  }, delay.ms);
+  pending.set(timer, paint);
+}
+
+function clearLead() {
+  clearCues(leadTimers);
+  if (!$('#lead').hidden) showLead(0);
+}
+
+function clearDisplay() {
+  displayHistory.length = 0;
+  clearLead();
+}
+
+function displayTime() {
+  const time = player.time;
+  if (!player.playing) clearDisplay();
+  if (!delay.on || !player.playing) return time;
+  const at = performance.now();
+  displayHistory.push({ at, time });
+  while (displayHistory[0].at < at - 1000) displayHistory.shift();
+  return (displayHistory.findLast((sample) => sample.at <= at - delay.ms) ?? displayHistory[0]).time;
+}
 
 const viewOf = () => (medley || cur.loop.view === 'weak') ? 'weak' : 'page';
 const weakView = () => viewOf() === 'weak' && !choosing;
@@ -2889,6 +3059,9 @@ const hasLoop = () => {
 };
 const loopRange = () => picking ? (picking.first === null ? null : picking)
   : hasLoop() ? barsForRange(cur.bars, cur.loop.a, cur.loop.b, video.duration) : null;
+const pickedRange = ({ first, last }) => neighbors
+  ? { first: Math.max(0, first - 1), last: Math.min(cur.bars.length - 1, last + 1) }
+  : { first, last };
 
 function playerLoop() {
   const loop = { ...cur.loop, prepSec: 0 };
@@ -2976,11 +3149,14 @@ function showPractice() {
   choosing = viewOf() === 'weak' && !weakParts.length;
   $('#practice .seg').hidden = $('#open-fix').hidden = Boolean(medley);
   $('#practice-title').textContent = cur.title;
+  renderBest();
+  practiceRange = wholeRate = lapRate = null;
+  clearDisplay();
   showScreen('practice');
   layoutPractice();
   applyClick();
   const loop = playerLoop();
-  player.setLoop(loop);
+  setPracticeLoop(loop);
   player.seek(weakView() || hasLoop() ? loop.a : 0);
   sheetPage = pageAtTime();
   updateControls();
@@ -3221,7 +3397,7 @@ function markLoop() {
 }
 
 function updateTime() {
-  const time = player.time;
+  const time = displayTime();
   const { index, x } = headAt(cur.bars, time);
   const paper = viewOf() === 'page' && player.playing;
   if (shown === 'paper' && !paper) sheetPage = pageAtTime();
@@ -3272,6 +3448,7 @@ function updateControls() {
   playToggle.disabled = !ready && !medleyResume;
   playToggle.textContent = player.playing || medleyResume ? '멈추기' : '재생';
   const full = player.playing && !picking && !choosing;
+  $('#loop-options').hidden = !picking || viewOf() === 'weak' || player.playing;
   const focused = document.activeElement;
   if (full && (practiceHeader.contains(focused) || focused === scrub || sheetPager.contains(focused))) playToggle.focus();
   practice.classList.toggle('playing-full', full);
@@ -3306,14 +3483,15 @@ function updateControls() {
   const range = ready ? loopRange() : null;
   const name = range && rangeName(range);
   tip.textContent = picking
-    ? name ? `${name}를 골랐습니다. 더 누르면 넓어집니다.` : '반복할 마디를 누르거나 쭉 끄세요.'
+    ? name ? `${name}를 골랐습니다. ${neighbors ? `${rangeName(pickedRange(range))}를 반복합니다.` : '더 누르면 넓어집니다.'}`
+      : '반복할 마디를 누르거나 쭉 끄세요.'
     : name ? `${name} 반복 중` : hasLoop() ? `${cur.loop.a.toFixed(1)}–${cur.loop.b.toFixed(1)}초 반복 중` : '';
 }
 
 async function setLoop(changes) {
   const song = cur;
   const loop = song.loop = { ...song.loop, prepSec: 0, ...changes };
-  player.setLoop(playerLoop());
+  setPracticeLoop(playerLoop());
   if ('view' in changes) shown = null;
   updateControls();
   updateTime();
@@ -3333,7 +3511,7 @@ async function setLoop(changes) {
       choosing = viewOf() === 'weak' && (choosing || !weakParts.length);
       if (shown === -1) sheetPage = pageAtTime();
       shown = null;
-      player.setLoop(playerLoop());
+      setPracticeLoop(playerLoop());
       updateControls();
       updateTime();
     }
@@ -3351,13 +3529,14 @@ function seek(time) {
 }
 
 function finishPicking() {
-  const { first, last } = picking;
+  const range = picking;
   picking = null;
-  if (first === null) {
+  if (range.first === null) {
     updateControls();
     markLoop();
     return;
   }
+  const { first, last } = pickedRange(range);
   const a = cur.bars[first].start;
   sheetPage = pageAtTime(a);
   void setLoop({ a, b: endSec(cur.bars, last, video.duration) });
@@ -3400,7 +3579,7 @@ function moveWeak(at) {
   weakAt = at;
   const loop = playerLoop();
   const playing = player.playing;
-  player.setLoop(loop);
+  setPracticeLoop(loop);
   if (!playing) player.seek(loop.a);
   updateControls();
   updateTime();
@@ -3490,7 +3669,7 @@ on('#loop-toggle', 'click', () => {
   if (choosing) return finishChoosing();
   if (weakView()) {
     startChoosing();
-    player.setLoop(playerLoop());
+    setPracticeLoop(playerLoop());
     shown = null;
     updateControls();
     return updateTime();
@@ -3503,6 +3682,11 @@ on('#loop-toggle', 'click', () => {
   updateControls();
   updateTime();
   markLoop();
+});
+on('#loop-neighbors', 'change', ({ target }) => {
+  neighbors = target.checked;
+  saveLocal(loopOptionsKey, { neighbors });
+  updateControls();
 });
 // 도돌이표로 여러 번 치는 마디는 지금(또는 먼저 고른 마디)에서 가장 가까운 차례를 고른다.
 function nearestBar(num, from = picking?.first ?? Math.max(0, barAt(player.time))) {
@@ -3756,15 +3940,17 @@ let mixWhy = ''; // 이 곡을 메트로놈과 함께 들을 수 없는 까닭
 let awake = null;
 const clickDialog = $('#click-dialog');
 const clickKey = 'drum-practice.click';
-const clickFirst = { sound: CLICKS[0].id, bpm: 100, beats: 4, split: 1, accent: true, music: 1, click: 1 }; // music, click은 함께 들을 때의 크기 0~1
-const click = { ...clickFirst };
-try {
-  Object.assign(click, JSON.parse(localStorage.getItem(clickKey)));
-  if (!CLICKS.some(({ id }) => id === click.sound)) click.sound = CLICKS[0].id;
-  for (const key of ['music', 'click']) {
-    if (!Number.isFinite(click[key]) || click[key] < 0 || click[key] > 1) click[key] = clickFirst[key];
-  }
-} catch { /* 처음이면 기본값을 쓴다. */ }
+const clickFirst = { sound: CLICKS[0].id, bpm: 100, beats: 4, split: 1, accent: true, music: 1, click: 1,
+  rest: false, restOn: 2, restOff: 2 };
+const click = { ...clickFirst, ...readLocal(clickKey) };
+if (!CLICKS.some(({ id }) => id === click.sound)) click.sound = clickFirst.sound;
+for (const key of ['music', 'click']) {
+  if (!Number.isFinite(click[key]) || click[key] < 0 || click[key] > 1) click[key] = clickFirst[key];
+}
+for (const [key, min, max] of [['bpm', 20, 400], ['beats', 1, 12], ['split', 1, 4], ['restOn', 1, 8], ['restOff', 1, 8]]) {
+  if (!Number.isInteger(click[key]) || click[key] < min || click[key] > max) click[key] = clickFirst[key];
+}
+click.rest = click.rest === true;
 
 // 소리가 나는 동안 화면이 꺼지지 않게 한다. 안 되는 기기에서는 그냥 둔다.
 function keepAwake() {
@@ -3779,9 +3965,7 @@ function keepAwake() {
 
 function saveClick(changes) {
   Object.assign(click, changes);
-  try {
-    localStorage.setItem(clickKey, JSON.stringify(click));
-  } catch { /* 이번에만 쓴다. */ }
+  saveLocal(clickKey, click);
 }
 
 // BPM을 모르는 곡은 마디 길이의 가운데 값으로 정한다.
@@ -3794,11 +3978,13 @@ function clickBpm({ tempo, lines, bars }, beats) {
 
 // 강조를 끄면 첫 박도 다른 박과 똑같이 난다.
 const clickLevel = (beat, part) => (part ? 0.25 : beat || !click.accent ? 0.5 : 1);
+const applyRest = (target) => target.setRest(click.restOn, click.rest ? click.restOff : 0);
 
 function applyClick() {
   const video = cur.media.mime.startsWith('video/');
   if (clickMode === 'mixed' && video) toast('영상 곡은 음악만 들려줍니다.');
   player.setLevels(clickLevel); // 음악만 들을 때도 들어가기 전 한 마디에 쓴다.
+  applyRest(player);
   player.setVolumes(click);
   player.setSound(click.sound).catch(() => {}); // 못 읽으면 재생할 때 알린다.
   if (clickMode === 'music' || (clickMode === 'mixed' && video)) return player.setMetronome(null);
@@ -3822,7 +4008,8 @@ function renderClick() {
     $(id).ariaValueText = click[key] ? `20단계 중 ${Math.round(click[key] * 20)}` : '소리 없음';
   }
   // 음악만 들을 때는 고를 것이 없다.
-  $('#click-notes').hidden = $('#click-accent-row').hidden = $('#click-options').hidden = Boolean(cur) && clickMode === 'music';
+  $('#click-notes').hidden = $('#click-pattern').hidden = $('#click-options').hidden = Boolean(cur) && clickMode === 'music';
+  $('#click-accent-row').hidden = $('#click-pattern').hidden;
   if (document.activeElement !== $('#click-bpm')) setNum($('#click-bpm'), click.bpm);
   $('#click-slower').disabled = click.bpm <= 20;
   $('#click-faster').disabled = click.bpm >= 400;
@@ -3833,6 +4020,13 @@ function renderClick() {
   if (dots.children.length !== click.beats) dots.replaceChildren(...Array.from({ length: click.beats }, () => element('i')));
   dots.classList.toggle('accent', click.accent);
   $('#click-accent').checked = click.accent;
+  $('#click-rest').checked = click.rest;
+  $('#click-rest-counts').hidden = !click.rest;
+  for (const [id, value] of [['#click-rest-on', click.restOn], ['#click-rest-off', click.restOff], ['#click-delay-ms', delay.ms]]) {
+    if (document.activeElement !== $(id)) setNum($(id), value);
+  }
+  $('#click-delay').checked = delay.on;
+  $('#click-delay-value').hidden = !delay.on;
   $('#click-start').textContent = clicker?.running ? '멈추기' : '시작';
 }
 
@@ -3843,6 +4037,7 @@ function lightDot(at) {
 }
 
 function clickStopped() {
+  clearCues(dotTimers);
   lightDot(-1);
   renderClick();
   keepAwake();
@@ -3867,12 +4062,13 @@ function openClick() {
     }));
   }
   clicker ??= createMetronome({
-    onBeat: (n) => lightDot(n % click.beats),
+    onBeat: (n) => delayCue(dotTimers, lightDot, n % click.beats),
     onStop: clickStopped,
   });
   if (!cur) clicker.setSound(click.sound).catch(() => {}); // 못 읽으면 시작할 때 알린다.
   taster ??= createMetronome({ onBeat: (n) => { if (n >= tasteEnd) taster.stop(); } });
   clicker.setLevels(clickLevel);
+  applyRest(clicker);
   $('#click-practice').hidden = !cur;
   $('#click-home').hidden = $('#click-run').hidden = Boolean(cur);
   clickDialog.classList.toggle('practice', Boolean(cur));
@@ -3981,6 +4177,30 @@ on('#click-accent', 'change', () => {
   renderClick();
   taste(2);
 });
+function changeRest(changes) {
+  saveClick(changes);
+  applyRest(cur ? player : clicker);
+  renderClick();
+}
+on('#click-rest', 'change', ({ target }) => changeRest({ rest: target.checked }));
+for (const [id, key] of [['#click-rest-on', 'restOn'], ['#click-rest-off', 'restOff']]) {
+  bindNumber(id, { get: () => click[key], set: (value) => changeRest({ [key]: value }), min: 1, max: 8, first: clickFirst[key] });
+}
+
+function changeDelay(changes) {
+  Object.assign(delay, changes);
+  saveLocal(delayKey, delay);
+  if (!delay.on || !delay.ms) {
+    if (!delay.on) displayHistory.length = 0;
+    clearCues(leadTimers, true);
+    clearCues(dotTimers, true);
+  }
+  renderClick();
+  if (cur && !practice.hidden) updateTime();
+}
+on('#click-delay', 'change', ({ target }) => changeDelay({ on: target.checked }));
+bindNumber('#click-delay-ms', { get: () => delay.ms, set: (ms) => changeDelay({ ms }), min: 0, max: 500, step: 10, first: delayFirst });
+
 bindDial('click-', $('#click-tempo .num-unit'), {
   get: () => click.bpm, limits: () => [20, 400, 400], show: (bpm) => setTempo({ bpm }),
   reset() { if (click.bpm !== clickFirst.bpm) setTempo({ bpm: clickFirst.bpm }); },

@@ -56,6 +56,8 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
   let split = 1; // 한 박을 몇으로 쪼갤지
   let loop = null;
   let rest = 0; // 멈춰 있을 때의 자리
+  let restOn = 0;
+  let restOff = 0;
   let next = 0; // 다음에 예약할 소리. 박 = next / split
   let pieces = []; // 간격이 바뀌거나 처음으로 돌아갈 때마다 하나. n박의 시각 = base + (n + shift) × gap
   let song = null; // 음악을 따라갈 때 { clicks, anchor }. 이때 next = 바퀴 × 개수 + 순서
@@ -74,6 +76,8 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
     const piece = pieces.findLast(({ at }) => at <= now) ?? pieces[0];
     return Math.max(piece.first, (now - piece.base) / piece.gap - piece.shift);
   }
+
+  const barOf = (n, piece) => piece.bars + Math.floor(n / piece.beats) - Math.floor(piece.first / piece.beats);
 
   // 가장 큰 소리(1)만 센 소리로 내고 나머지는 여린 소리로 낸다.
   // 모두 1로 400 BPM 16분을 쳐도 합은 실측 0.98 이하(하이햇)라 깨지지 않는다.
@@ -97,18 +101,22 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
       let n = song ? next % song.clicks.length : next / piece.split;
       const part = song ? song.clicks[n].part : next % piece.split;
       const sub = part !== 0;
+      let bar = song ? Math.floor(next / song.clicks.length) * song.bars + (song.clicks[n].bar ?? 0) - song.origin : barOf(n, piece);
       let wrap = false;
       if (!song && !sub) { // 되돌아가기와 새 간격·쪼개기는 박에서만
         wrap = Boolean(loop && n >= loop.to);
         const to = wrap ? loop.from : n;
-        if (piece.gap !== gap) pieces.push({ at: time, base: time, first: to, shift: -to, gap, split });
-        else if (wrap || piece.split !== split) pieces.push({ ...piece, at: time, first: to, shift: piece.shift + n - to, split });
+        if (wrap) bar = barOf(n - 1, piece) + 1;
+        if (piece.gap !== gap) pieces.push({ at: time, base: time, first: to, shift: -to, gap, split, beats, bars: bar });
+        else if (wrap || piece.split !== split || piece.beats !== beats) {
+          pieces.push({ ...piece, at: time, first: to, shift: piece.shift + n - to, split, beats, bars: bar });
+        }
         n = to;
         next = n * split;
       }
       const level = song ? levelOf(song.clicks[n].beat, part, song.clicks[n].split) : levelOf(Math.floor(n) % beats, part, piece.split);
       let source;
-      if (level && time >= context.currentTime - LATE) source = play(time, level);
+      if (level && (!restOff || bar % (restOn + restOff) < restOn) && time >= context.currentTime - LATE) source = play(time, level);
       queue.push({ n, time, wrap, sub, source });
       next++;
     }
@@ -135,6 +143,7 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
   function skipTo(cut) {
     const { clicks, anchor: { at, a, b, rate, loop: repeats } } = song;
     next = repeats ? Math.max(0, Math.floor((cut - at) * rate / (b - a))) * clicks.length : 0;
+    next = Math.max(next, song.first);
     while (timeOf(next) <= cut) next++;
   }
 
@@ -224,6 +233,12 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
       levelOf = level;
       replan();
     },
+    // 몇 마디 치고 몇 마디 쉴지. 쉬는 마디에도 박과 자리는 그대로 간다.
+    setRest(on, off) {
+      restOn = on;
+      restOff = off;
+      replan();
+    },
     // 전체 크기 0~1. 멈춰도 남는다.
     setVolume(value) {
       volume = value;
@@ -235,20 +250,28 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
       setTempo({ bpm, beats: count, split: parts });
       const started = begin(() => {
         const at = Math.max(when, context.currentTime + 0.06);
-        pieces = [{ at, base: at, first: from, shift: -from, gap, split }];
+        pieces = [{ at, base: at, first: from, shift: -from, gap, split, beats, bars: 0 }];
         next = firstIn(pieces[0]);
       });
       if (!pieces.length) rest = from;
       return started;
     },
-    // 음악(loop.js의 anchor)과 같은 시계로 곡 시각마다 소리를 낸다. clicks: { time, beat, part, split }
+    // 음악(loop.js의 anchor)과 같은 시계로 곡 시각마다 소리를 낸다. clicks: { time, beat, part, split, bar }
     // onBeat는 구간 안 clicks의 몇 번째인지 주고(쪼갠 박도 센다), 쪼갠 박에는 부르지 않는다.
-    follow({ clicks, anchor }) {
+    follow({ clicks, anchor, from = anchor.a, keepBars = false }) {
+      const previous = keepBars && song;
+      const laps = previous ? Math.max(0, Math.floor((heardAt() - previous.anchor.at) * previous.anchor.rate /
+        (previous.anchor.b - previous.anchor.a))) : 0;
       return begin(() => {
         const { a, b } = anchor;
         // 소수 오차로 구간 첫 박이 빠지거나 끝 박(다음 바퀴의 첫 박)이 끼지 않게 1ms 당겨 자른다.
         const inside = clicks.filter(({ time }) => time >= a - 0.001 && time < b - 0.001).sort((x, y) => x.time - y.time);
-        song = { clicks: inside, anchor };
+        const bars = (inside.at(-1)?.bar ?? 0) - (inside[0]?.bar ?? 0) + 1;
+        const start = inside.findIndex(({ time }) => time >= from - 0.001);
+        const first = start < 0 ? inside.length : start;
+        const origin = previous ? previous.origin - laps * previous.bars
+          : (inside.findLast(({ time }) => time <= from + 0.001) ?? inside[0])?.bar ?? 0;
+        song = { clicks: inside, anchor, bars, first, origin };
         skipTo(context.currentTime - LATE);
       });
     },

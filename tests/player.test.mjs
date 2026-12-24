@@ -316,14 +316,16 @@ test('메트로놈의 박과 곡 시각을 마디로 잇는다', () => {
   const times = clickTimes(bars, 2, 20);
   assert.deepEqual(times.map(({ time }) => time), [1, 1.5, 2, 2.75, 3.5, 4.25]);
   assert.deepEqual(times.map(({ beat }) => beat), [0, 1, 0, 1, 0, 1]);
+  assert.deepEqual(times.map(({ bar }) => bar), [0, 0, 1, 1, 2, 2]);
   // BPM을 아는 곡은 전주에도 같은 간격으로 이어 친다.
   const late = [5, 7, 9].map((start) => ({ start, end: null, joinsNext: true }));
   const intro = clickTimes(late, 4, 20, 1, true).filter(({ time }) => time < 5);
   assert.deepEqual(intro.map(({ time }) => time), [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5]);
   assert.deepEqual(intro.map(({ beat }) => beat), [2, 3, 0, 1, 2, 3, 0, 1, 2, 3]);
+  assert.deepEqual(intro.map(({ bar }) => bar), [-3, -3, -2, -2, -2, -2, -1, -1, -1, -1]);
   assert.equal(clickTimes(late, 4, 20)[0].time, 5);
   const split = clickTimes(bars, 2, 20, 2);
-  assert.deepEqual(split.slice(4, 8), [2, 2.375, 2.75, 3.125].map((time, i) => ({ time, beat: i >> 1, part: i % 2, split: 2 })));
+  assert.deepEqual(split.slice(4, 8), [2, 2.375, 2.75, 3.125].map((time, i) => ({ time, beat: i >> 1, part: i % 2, split: 2, bar: 1 })));
 });
 
 function loopParts(t, loads = true, slow = false) {
@@ -347,6 +349,58 @@ function loopParts(t, loads = true, slow = false) {
     createLooper: (given) => { hooks = given; return looper; },
   } };
 }
+
+test('쉬는 마디 설정은 재생용 메트로놈에만 가고 들어가기 전에는 네 박을 다 친다', async (t) => {
+  loopParts(t); // 손으로 돌리는 소리 장치
+  const rests = [];
+  const leads = [];
+  let made = 0;
+  const { player, timers, fireTimer } = setup(t, undefined, {
+    onLead: (beat) => leads.push(beat),
+    createMetronome({ onBeat }) {
+      const id = made++;
+      let quiet = false;
+      return {
+        setRest(on, off) { rests.push([id, on, off]); quiet = Boolean(off); },
+        setVolume() {},
+        stop() {},
+        follow({ clicks }) {
+          if (!quiet) clicks.forEach((_, i) => onBeat(i));
+        },
+      };
+    },
+  });
+  player.setRest(2, 2);
+  const playing = player.play(() => ({ from: 0, length: 2, times: [0, 0.5, 1, 1.5] }));
+  await flushEvents();
+  if ([...timers.values()].some(({ ms }) => ms === 10)) fireTimer();
+  await flushEvents();
+  assert.equal(made, 2);
+  player.setRest(3, 1);
+  assert.deepEqual(rests, [[0, 2, 2], [0, 3, 1]]);
+  assert.deepEqual(leads, [1, 2, 3, 4]);
+  assert.equal(player.playing, true);
+  player.pause();
+  await playing;
+});
+
+test('연습 기록은 재생 시작, 직접 옮긴 자리, 저절로 끝난 때를 구분한다', async (t) => {
+  const events = [];
+  const { player, video } = setup(t, undefined, {
+    onStart: (from) => events.push(['시작', from]),
+    onSeek: () => events.push(['옮김']),
+    onEnd: () => events.push(['끝']),
+  });
+  await player.play();
+  video.current = 2;
+  player.pause();
+  await player.play();
+  player.seek(5);
+  video.current = video.duration;
+  video.ended = true;
+  video.dispatchEvent(new Event('ended'));
+  assert.deepEqual(events, [['시작', 0], ['시작', 2], ['옮김'], ['끝']]);
+});
 
 test('음악이 준비되면 첫 바퀴부터 틈 없는 반복으로 낸다', async (t) => {
   const { calls, parts } = loopParts(t);

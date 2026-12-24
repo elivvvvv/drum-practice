@@ -68,7 +68,9 @@ fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .songs { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; min-height: 0; margin: 0; padding: 0; overflow: auto; overscroll-behavior: none; list-style: none; }
 .songs li { display: flex; align-items: center; padding-right: 8px; border-radius: 16px; background: var(--card); }
 .song { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 0; min-height: 84px; border: 0; border-radius: 16px; background: none; text-align: start; }
-.song b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 20px; }
+.song-name { min-width: 0; }
+.song b { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 20px; }
+.best { display: block; color: var(--sub); font-size: 13px; font-weight: 500; white-space: nowrap; }
 .song span { flex: none; color: var(--sub); font-weight: 500; }
 .song .todo { color: var(--red); font-weight: 650; }
 .home-foot { margin-top: auto; display: flex; align-items: center; justify-content: end; flex-wrap: wrap; gap: 8px 16px; font-size: 15px; }
@@ -313,7 +315,8 @@ input.num[type='number'] {
 
 /* 연습 */
 .play { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: 12px; }
-.play .bar h2 { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 20px; }
+.practice-name { flex: 1; min-width: 0; }
+.play .bar h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 20px; }
 .seg { flex: none; display: flex; padding: 2px; border-radius: 12px; background: var(--line); }
 .seg button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 10px; background: none; white-space: nowrap; }
 .seg [aria-pressed='true'] { background: var(--card); box-shadow: 0 1px 4px rgb(20 24 31 / 22%); }
@@ -372,6 +375,7 @@ input.num[type='number'] {
 .tip-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 8px; }
 .tip:has(+ [hidden]) { grid-column: 1 / -1; }
 .tip, .tip:empty { display: block; min-height: 1.5em; color: #174f9f; font-weight: 650; text-align: center; }
+#loop-options { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 16px; }
 #video { width: 100%; height: 16vh; border-radius: 12px; background: #000; object-fit: contain; }
 .playing-full { grid-template-rows: minmax(0, 1fr) auto; gap: 4px; }
 .playing-full > .bar, .playing-full #scrub, .playing-full:not(:has(> .weak)) .tip-row { display: none; }
@@ -469,16 +473,20 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
 #click-split svg { display: block; width: 40px; height: 24px; margin: auto; fill: currentColor; }
 #click-split path { fill: none; stroke: currentColor; stroke-width: 1.6; }
 #click-split text { font-size: 8px; text-anchor: middle; }
-.click-row > span { white-space: nowrap; }
-.click-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-#click-accent-row { min-height: 44px; font-size: 16px; font-weight: 650; cursor: pointer; }
-#click-accent {
+:is(.click-row, .switch-row) > span { white-space: nowrap; }
+.click-row, .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.switch-row { min-height: 44px; font-size: 16px; font-weight: 650; cursor: pointer; }
+.switch-row input {
   -webkit-appearance: none; appearance: none; flex: none; width: 52px; height: 32px; margin: 0; padding: 2px;
   border-radius: 16px; background: var(--control); cursor: pointer; transition: background 0.15s;
 }
-#click-accent::before { content: ''; display: block; width: 28px; height: 28px; border-radius: 50%; background: #fff; transition: transform 0.15s; }
-#click-accent:checked { background: var(--blue); }
-#click-accent:checked::before { transform: translateX(20px); }
+.switch-row input::before { content: ''; display: block; width: 28px; height: 28px; border-radius: 50%; background: #fff; transition: transform 0.15s; }
+.switch-row input:checked { background: var(--blue); }
+.switch-row input:checked::before { transform: translateX(20px); }
+.option-numbers { display: flex; flex-wrap: wrap; gap: 0 8px; }
+.option-numbers > span { white-space: nowrap; }
+.option-numbers .num-unit { touch-action: pan-y; cursor: ew-resize; }
+#click-delay-help { font-size: 15px; }
 #click-tempo { justify-content: space-between; }
 #click-tempo .num-unit { gap: 4px; align-items: baseline; }
 #click-tempo input.num { min-height: 72px; font-size: 56px; }
@@ -585,8 +593,9 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
   #video { width: 24vw; height: auto; align-self: center; aspect-ratio: 4 / 3; }
   #scan-dialog { width: min(68rem, 100% - 40px); }
   #click-dialog:not(.practice) { width: min(800px, 100% - 40px); }
-  #click-dialog:not(.practice) #click-body { grid-template: auto auto auto 1fr / minmax(0, 1fr) minmax(0, 1fr); gap: 16px 32px; }
-  #click-dialog:not(.practice) #click-options { grid-area: 1 / 2 / -1; }
+  #click-dialog:not(.practice) #click-body { grid-template: auto auto auto 1fr auto / minmax(0, 1fr) minmax(0, 1fr); gap: 16px 32px; }
+  #click-dialog:not(.practice) #click-options { grid-area: 1 / 2 / 5; }
+  #click-dialog:not(.practice) #click-delay-options { grid-column: 1 / -1; }
   #click-dialog:not(.practice) #click-sounds { grid-template-columns: 1fr 1fr; }
   .scan-body { grid-template-columns: minmax(0, 1fr) minmax(0, 28%); }
   .scan-controls { align-self: center; }
@@ -647,6 +656,7 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
   .ctl .speed small { grid-area: 2 / 3; font-size: 12px; }
 }
 @media (max-width: 500px) {
+  #practice-best { display: none; }
   .ctl { padding-inline: 5px; }
   .ctl .r { grid-template-columns: minmax(0, 1fr) 54px 44px 85px; }
   .ctl .speed { grid-template-columns: 44px 50px 44px; }

@@ -167,6 +167,53 @@ test('구간 반복은 이음매도 같은 간격이고 바퀴마다 onWrap이 �
   metro.stop();
 });
 
+test('한 마디를 반복하면 쪼갠 박까지 두 마디 치고 두 마디 쉰다', async () => {
+  const beats = [];
+  let laps = 0;
+  const metro = createMetronome({ onBeat: (n) => beats.push(n), onWrap: () => laps++ });
+  metro.setLoop(4, 8);
+  metro.setRest(2, 2);
+  await metro.start({ bpm: 240, beats: 4, split: 2, from: 4 });
+  const start = context.currentTime + 0.06;
+  run(4.97);
+  assert.deepEqual(beats, Array.from({ length: 20 }, (_, i) => 4 + i % 4));
+  assert.equal(laps, 4);
+  const played = times();
+  assert.equal(played.length, 24);
+  evenly(played.slice(0, 16), start, 0.125);
+  evenly(played.slice(16), start + 4, 0.125);
+  assert.ok(metro.beat >= 4 && metro.beat < 8);
+  metro.stop();
+
+  sources = [];
+  await metro.start({ bpm: 240, beats: 4, from: 4 });
+  run(2.8);
+  assert.equal(times().length, 8, '쉼 설정은 남고 마디 순번은 처음부터 센다');
+  metro.stop();
+});
+
+test('재생 중 쉼과 간격을 바꿔도 시작한 마디와 누적 순번을 지킨다', async () => {
+  const beats = [];
+  const metro = createMetronome({ onBeat: (n) => beats.push(n) });
+  await metro.start({ bpm: 240, beats: 4, from: 5.5 });
+  const start = context.currentTime + 0.06;
+  run(0.98);
+  const before = metro.beat;
+  metro.setRest(1, 1);
+  metro.change({ bpm: 120 });
+  assert.equal(metro.running, true);
+  near(metro.beat, before);
+  run(2);
+  assert.deepEqual(beats, [6, 7, 8, 9, 10, 11, 12, 13]);
+  const played = times();
+  assert.equal(played.length, 6);
+  [0.125, 0.375, 0.625, 0.875, 2.125, 2.625].forEach((sec, i) => near(played[i], start + sec));
+  metro.setRest(1, null);
+  run(2);
+  near(times().at(-1), start + 4.625);
+  metro.stop();
+});
+
 test('되돌아가기 직전에 BPM을 바꿔도 이음매가 맞는다', async () => {
   const beats = [];
   let laps = 0;
@@ -368,6 +415,24 @@ test('follow: 반복하는 음악의 박을 같은 식의 시각에 바퀴마다
   times().forEach((time, i) => near(time, due[i]));
   assert.deepEqual(beats.slice(0, 5), [2, 3, 0, 1, 2]);
   assert.ok(heard().every((source) => strong(source) === expected.some((x, i) => i % 4 === 0 && Math.abs(x - source.time) < 1e-6)));
+  metro.stop();
+});
+
+test('follow: 구간 가운데에서 시작해도 쉬는 마디 순번은 바퀴를 넘어 이어진다', async () => {
+  const beats = [];
+  const metro = createMetronome({ onBeat: (n) => beats.push(n) });
+  await metro.setSound(CLICKS[0].id);
+  metro.setRest(1, 2);
+  const clicks = [2, 2.25, 3, 3.5, 4.25, 4.375].map((time, i) => ({
+    time, beat: 0, part: i % 2, split: 2, bar: 2 + (i >> 1),
+  }));
+  const start = context.currentTime + 0.08;
+  await metro.follow({ clicks, from: 3.5, anchor: { at: start - 1.5, a: 2, b: 5, rate: 1, loop: true } });
+  run(4.1);
+  const played = times();
+  assert.equal(played.length, 3);
+  [0, 2.5, 3].forEach((sec, i) => near(played[i], start + sec));
+  assert.deepEqual(beats, [4, 0, 2, 4]);
   metro.stop();
 });
 

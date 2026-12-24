@@ -33,7 +33,7 @@ export function clickTimes(bars, beats, duration, split = 1, tempo = false) {
   const gap = tempo && bars[1] ? (bars[1].start - bars[0].start) / count : Infinity;
   const intro = Array.from({ length: Math.floor((bars[0].start + 1e-6) / gap) }, (_, i) => {
     const n = (count - 1 - i % count);
-    return { time: bars[0].start - (i + 1) * gap, beat: Math.floor(n / split), part: n % split, split };
+    return { time: bars[0].start - (i + 1) * gap, beat: Math.floor(n / split), part: n % split, split, bar: -1 - Math.floor(i / count) };
   }).reverse();
   return intro.concat(bars.flatMap(({ start }, i) => {
     const end = bars[i + 1]?.start ?? endSec(bars, i, duration);
@@ -41,7 +41,7 @@ export function clickTimes(bars, beats, duration, split = 1, tempo = false) {
     // 0초에서 잘린 짧은 첫 마디는 다음 마디의 박 간격으로 뒤에서부터 센다.
     const length = end - start < next * 0.9 ? next : end - start;
     return Array.from({ length: count }, (_, n) => ({
-      time: end - length * (count - n) / count, beat: Math.floor(n / split), part: n % split, split,
+      time: end - length * (count - n) / count, beat: Math.floor(n / split), part: n % split, split, bar: i,
     })).filter(({ time }) => time >= start - 1e-6);
   }));
 }
@@ -53,7 +53,7 @@ export function mixVolumes({ music, click }) {
 }
 
 // 소리는 셋 중 하나가 낸다: video(engine null), 틈 없는 반복기('song'), 메트로놈('click').
-export function createPlayer(video, { onTime, onCount, onLead, onError, onStop, createLooper, createMetronome }) {
+export function createPlayer(video, { onTime, onCount, onLead, onStart, onSeek, onEnd, onError, onStop, createLooper, createMetronome }) {
   let loop = defaultLoop;
   let phase = 'paused';
   let started = false;
@@ -134,7 +134,7 @@ export function createPlayer(video, { onTime, onCount, onLead, onError, onStop, 
     if (plan && !ok && phase !== 'paused') fail(mixHelp);
     else if (plan && phase === 'waiting') launch('song', video.currentTime);
     else if (engine === 'song' && ['a', 'b', 'rate'].some((key) => heard[key] !== want[key])) {
-      if (ok) sound(looper.time);
+      if (ok) sound(looper.time, undefined, heard.a === want.a && heard.b === want.b);
       else {
         pause();
         void play();
@@ -150,13 +150,15 @@ export function createPlayer(video, { onTime, onCount, onLead, onError, onStop, 
 
   const tempo = () => Math.min(400, Math.max(20, plan.bpm * loop.rate));
 
-  function sound(sec, at) {
+  function sound(sec, at, keepBars = false) {
     const { signal } = session;
     let clicks;
     if (engine === 'song') {
       heard = wanted();
       looper.start(sec, at);
-      if (plan) clicks = metronome.follow({ clicks: clickTimes(plan.bars, plan.beats, video.duration, plan.split, plan.tempo), anchor: looper.anchor });
+      if (plan) clicks = metronome.follow({
+        clicks: clickTimes(plan.bars, plan.beats, video.duration, plan.split, plan.tempo), anchor: looper.anchor, from: sec, keepBars,
+      });
     } else {
       map = beatMap(plan.bars, plan.beats, video.duration);
       if (hasRange()) metronome.setLoop(map.beat(loop.a), map.beat(loop.b));
@@ -189,6 +191,7 @@ export function createPlayer(video, { onTime, onCount, onLead, onError, onStop, 
     pause();
     video.currentTime = Math.min(sec, video.duration);
     reportTime();
+    onEnd?.();
     onStop?.();
   }
 
@@ -319,6 +322,7 @@ export function createPlayer(video, { onTime, onCount, onLead, onError, onStop, 
     else {
       pause();
       reportTime();
+      onEnd?.();
       onStop?.();
     }
   }
@@ -416,7 +420,7 @@ export function createPlayer(video, { onTime, onCount, onLead, onError, onStop, 
   }
 
   // countIn(곡 시각)이 있으면 한 마디를 먼저 친다(timing.js countIn).
-  async function play(countIn) {
+  async function play(countIn, afterSeek = false) {
     if (!mediaUrl || document.hidden || phase !== 'paused') return;
     session = new AbortController();
     const { signal } = session;
@@ -424,11 +428,13 @@ export function createPlayer(video, { onTime, onCount, onLead, onError, onStop, 
     const prepSec = started ? 0 : loop.prepSec;
     started = true;
     const mixed = Boolean(plan?.mixed);
-    if (countIn && createMetronome && Number.isFinite(video.duration)) {
-      const last = plan && !mixed ? beatMap(plan.bars, plan.beats, video.duration).end : video.duration;
-      const lead = countIn(fromA ? loop.a : !hasRange() && video.currentTime > last - 0.05 ? 0 : video.currentTime);
-      if (lead) return leadIn(countIn, lead);
-    }
+    const last = plan && !mixed ? beatMap(plan.bars, plan.beats, video.duration).end : video.duration;
+    const nearEnd = !hasRange() && video.currentTime > last - 0.05;
+    const from = fromA ? loop.a : (plan ? nearEnd : video.ended) ? 0 : video.currentTime;
+    const lead = countIn && createMetronome && Number.isFinite(video.duration)
+      ? countIn(nearEnd ? 0 : from) : null;
+    if (!afterSeek) onStart?.(lead && nearEnd ? 0 : from);
+    if (lead) return leadIn(countIn, lead);
     if ((plan && !mixed) || wanted()) {
       audio(); // 누르는 동작 안에서 소리 장치를 켠다.
       const ready = songReady();
@@ -437,8 +443,6 @@ export function createPlayer(video, { onTime, onCount, onLead, onError, onStop, 
         if (!primed) video.play().catch(() => {});
         primed = true;
         video.pause();
-        const end = mixed ? video.duration : plan && beatMap(plan.bars, plan.beats, video.duration).end;
-        const from = fromA ? loop.a : !hasRange() && video.currentTime > end - 0.05 ? 0 : video.currentTime;
         if (!mixed || ready) return launch(ready ? 'song' : 'click', from);
         phase = 'waiting';
         if (video.currentTime !== from) video.currentTime = from;
@@ -501,7 +505,7 @@ export function createPlayer(video, { onTime, onCount, onLead, onError, onStop, 
           started = false;
           resetCount();
         }
-        return void play(countIn);
+        return void play(countIn, !changed);
       }
       if (!changed) {
         if (engine === 'click') metronome.change({ bpm: tempo(), beats: plan.beats });
@@ -531,6 +535,9 @@ export function createPlayer(video, { onTime, onCount, onLead, onError, onStop, 
       chosen.level = level;
       metronome.setLevels(level);
     },
+    setRest(on, off) {
+      metronome.setRest(on, off);
+    },
     // 함께 들을 때만 쓴다. 하나만 들을 때는 언제나 원래 크기다.
     setVolumes(volumes) {
       chosen.volumes = volumes;
@@ -547,11 +554,12 @@ export function createPlayer(video, { onTime, onCount, onLead, onError, onStop, 
     seek(sec) {
       if (!Number.isFinite(sec) || !Number.isFinite(video.duration) || video.error) return;
       const time = Math.max(0, Math.min(sec, video.duration));
+      onSeek?.();
       if (phase === 'counting') {
         const countIn = leading;
         pause();
         video.currentTime = time;
-        void play(countIn);
+        void play(countIn, true);
         return reportTime();
       }
       if ((phase === 'waiting' && !plan) || (hasRange() && (time < loop.a || time >= loop.b))) pause();
@@ -559,7 +567,7 @@ export function createPlayer(video, { onTime, onCount, onLead, onError, onStop, 
         // 다른 구간을 준비하던 중이면 지금 구간부터 다시 준비한다.
         pause();
         video.currentTime = time;
-        void play();
+        void play(undefined, true);
       } else if (engine) sound(time);
       else if (video.currentTime !== time) video.currentTime = time;
       reportTime();
