@@ -2,6 +2,7 @@ import { audio, heardAt, wake } from './sound.js';
 import { endSec } from './timing.js';
 
 const defaultLoop = { a: null, b: null, rate: 1, prepSec: 0 };
+const READY = 3; // 틈 없는 반복이 준비되기를 기다리는 가장 긴 시간(초)
 const formatHelp = '미디어를 재생할 수 없습니다. MP3 또는 MP4(H.264 영상, AAC 음성)를 사용해 주세요.';
 const clickHelp = '소리를 내지 못했습니다. 다시 누르거나 다른 메트로놈 소리를 골라 주세요.';
 const mixHelp = '이 음악은 메트로놈과 함께 들을 수 없습니다.';
@@ -139,6 +140,12 @@ export function createPlayer(video, { onTime, onCount, onLead, onError, onStop, 
         void play();
       }
     }
+  }
+
+  // 반복기가 지금 구간을 낼 수 있을 때까지. 못 내거나 READY초가 지나면 그냥 끝난다.
+  async function loopReady(signal) {
+    const want = wanted();
+    if (want) await Promise.race([loadMusic().then((ok) => ok && looper.prepare(want)), wait(READY, signal)]);
   }
 
   const tempo = () => Math.min(400, Math.max(20, plan.bpm * loop.rate));
@@ -379,7 +386,9 @@ export function createPlayer(video, { onTime, onCount, onLead, onError, onStop, 
     if (video.currentTime !== from) video.currentTime = from;
     reportTime();
     const preparing = prepare();
-    if (plan?.mixed) await preparing; // 함께 낼 음악이 준비된 뒤에 센다.
+    // 음악이 준비된 뒤에 센다. 반복은 오래 걸리면 video로 들어간다.
+    if (plan?.mixed) await preparing;
+    else if (!plan) await loopReady(signal);
     if (signal.aborted) return;
     const at = await countOff(lead, signal);
     // 소리 장치로 내는 것은 조금 일찍 예약하고, video는 늦게 나는 만큼 앞당겨 누른다.
@@ -411,7 +420,7 @@ export function createPlayer(video, { onTime, onCount, onLead, onError, onStop, 
     if (!mediaUrl || document.hidden || phase !== 'paused') return;
     session = new AbortController();
     const { signal } = session;
-    const fromA = hasRange() && (!started || video.currentTime < loop.a || video.currentTime >= loop.b);
+    let fromA = hasRange() && (!started || video.currentTime < loop.a || video.currentTime >= loop.b);
     const prepSec = started ? 0 : loop.prepSec;
     started = true;
     const mixed = Boolean(plan?.mixed);
@@ -435,7 +444,17 @@ export function createPlayer(video, { onTime, onCount, onLead, onError, onStop, 
         if (video.currentTime !== from) video.currentTime = from;
         return void prepare();
       }
-      void prepare();
+      // 준비되면 첫 바퀴부터 틈 없이 낸다. 못 하거나 오래 걸리면 video로 낸다.
+      if (!primed) video.play().catch(() => {});
+      primed = true;
+      video.pause();
+      phase = 'loading';
+      if (fromA && video.currentTime !== loop.a) video.currentTime = loop.a;
+      reportTime();
+      await loopReady(signal);
+      if (signal.aborted) return;
+      if (songReady()) return launch('song', video.currentTime);
+      fromA &&= video.currentTime === loop.a; // 기다리는 동안 자리를 옮겼으면 거기서 낸다.
     }
     if (fromA && (prepSec || video.currentTime !== loop.a || video.seeking)) {
       // Safari needs play() in the tap handler, even when playback starts later.
@@ -488,7 +507,7 @@ export function createPlayer(video, { onTime, onCount, onLead, onError, onStop, 
         if (engine === 'click') metronome.change({ bpm: tempo(), beats: plan.beats });
         return void prepare();
       }
-      const restart = phase === 'waiting' || (phase === 'playing' && hasRange());
+      const restart = phase === 'waiting' || phase === 'loading' || (phase === 'playing' && hasRange());
       started = false;
       resetCount();
       if (restart || (engine === 'song' && !plan)) {

@@ -2296,7 +2296,7 @@ const spySounds = `(() => {
   AudioBufferSourceNode.prototype.start = function (when = 0, ...rest) {
     let out = this;
     while (out.to instanceof GainNode) out = out.to; // 전체 크기를 정하는 마지막 gain
-    this.record = { when, context: this.context, short: this.buffer.duration < 0.3, on: true, out };
+    this.record = { when, context: this.context, short: this.buffer.duration < 0.3, loops: this.loop, on: true, out };
     sounds.push(this.record);
     return start.call(this, when, ...rest);
   };
@@ -4460,8 +4460,8 @@ async function leadBar() {
   await wait(2600);
   assert.equal((await clicks()).length, 4);
   assert.ok(await playing());
-  const song = await run(`sounds.find(({ short }) => !short)?.when ?? null`);
-  if (song !== null) near([song], [(await clicks())[0] + 1], 0.002);
+  // 첫 바퀴부터 틈 없는 반복으로, 다섯째 박 자리에 들어간다.
+  near([await run(`sounds.find(({ loops }) => loops).when`)], [(await clicks())[0] + 1], 0.002);
   await tap('#play-toggle');
   await tap('#loop-toggle');
 

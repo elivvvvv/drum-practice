@@ -223,3 +223,23 @@ test('한 번 재생: 조각을 앞서 붙이고 끝나면 알린다', async t =
   assert.equal(looper.running, false);
   near(looper.time, 10);
 });
+
+test('처음부터 낼 때는 바로 앞 소리를 붙여 첫 음의 앞머리를 살리고, 반복 시각은 그대로다', async () => {
+  context.state = 'running';
+  const looper = createLooper({});
+  await looper.load(media);
+  await looper.prepare({ a: 2, b: 4, rate: 1 });
+  looper.start(2, context.currentTime + 1);
+  const [head, ring] = context.started.slice(-2);
+  const { at } = looper.anchor;
+  near(at, context.currentTime + 1);
+  assert.equal(head.loop, undefined);
+  [at - 0.03, 1.97, 0.03].forEach((wanted, i) => near(head.args[i], wanted));
+  near(ring.args[0], at);
+  near(ring.args[1], 0);
+  // 구간 안에서 시작하면 붙이지 않는다.
+  const before = context.started.length;
+  looper.start(3);
+  assert.equal(context.started.length, before + 1);
+  looper.stop();
+});

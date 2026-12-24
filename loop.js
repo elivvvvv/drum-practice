@@ -3,6 +3,7 @@ import { PAD, TAIL } from './stretch.js';
 
 const RATE = 48000;
 const LIMIT = 200e6; // 한 구간이 쥘 수 있는 바이트
+const EARLY = 0.03; // 첫 바퀴에 앞서 들려줄 a 바로 앞의 소리(초)
 const SEAM = 240; // 이음매를 잇는 길이(5ms)
 const PART = 10; // 곡 전체를 늘일 때 한 조각의 길이(초)
 const AHEAD = 12; // 이만큼(초)은 미리 늘여 둔다
@@ -208,7 +209,17 @@ export function createLooper({ onWrap, onStop, onEnd }) {
       gain.gain.setValueAtTime(0, when);
       gain.gain.linearRampToValueAtTime(1, when + 0.003);
     }
-    if (loop) play(buffer, when, (from - a) / rate);
+    if (loop) {
+      // 마디 시작이 북소리보다 조금 늦게 적혀 있어도 첫 음의 앞머리가 잘리지 않게 한다.
+      const head = Math.round(a * song.sampleRate) / song.sampleRate;
+      const early = from > a ? 0 : Math.min(EARLY, head, when - context.currentTime - 0.005);
+      if (early > 0.003) {
+        gain.gain.setValueAtTime(0, when - early);
+        gain.gain.linearRampToValueAtTime(1, when - early + 0.003);
+        play(song, when - early, head - early, early);
+      }
+      play(buffer, when, (from - a) / rate);
+    }
     else if (!stream) play(song, when, from, b - from);
     else {
       now.worker = want.worker || newWorker();

@@ -3499,6 +3499,7 @@ on('#loop-toggle', 'click', () => {
   if (hasLoop()) return setLoop({ a: null, b: null });
   player.pause();
   picking = { first: null, last: null };
+  void player.loadMusic(); // 고르는 동안 미리 풀어 둔다.
   updateControls();
   updateTime();
   markLoop();

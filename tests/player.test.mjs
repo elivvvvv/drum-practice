@@ -326,34 +326,81 @@ test('메트로놈의 박과 곡 시각을 마디로 잇는다', () => {
   assert.deepEqual(split.slice(4, 8), [2, 2.375, 2.75, 3.125].map((time, i) => ({ time, beat: i >> 1, part: i % 2, split: 2 })));
 });
 
-function loopParts(t, loads = true) {
+function loopParts(t, loads = true, slow = false) {
   class FakeContext { state = 'running'; currentTime = 0; baseLatency = 0; async resume() { this.currentTime += 0.001; } async close() {} }
   globalThis.AudioContext ??= FakeContext;
   const calls = [];
   let hooks;
   let ready;
+  let finish;
+  const gate = new Promise((resolve) => { finish = resolve; });
   let at = 0;
   const looper = {
     load: async () => loads, unload() {},
-    prepare: async (range) => { ready = range; calls.push(['prepare', range.rate]); return true; },
+    prepare: async (range) => { if (slow) await gate; ready = range; calls.push(['prepare', range.rate]); return true; },
     ready: (range) => ready?.a === range.a && ready.b === range.b && ready.rate === range.rate,
     start(from) { at = from; calls.push(['start', from]); },
     stop() { calls.push(['stop']); },
     get time() { return at; },
   };
-  return { calls, wrap: () => hooks.onWrap(), move: (sec) => { at = sec; }, parts: {
+  return { calls, finish, wrap: () => hooks.onWrap(), move: (sec) => { at = sec; }, parts: {
     createLooper: (given) => { hooks = given; return looper; },
   } };
 }
 
-test('준비가 끝나면 다음 바퀴부터 틈 없는 반복으로 갈아타고 멈춘 자리는 video가 기억한다', async (t) => {
-  const { calls, wrap, move, parts } = loopParts(t);
-  const { player, video, counts, times, frame, media } = setup(t, undefined, parts);
+test('음악이 준비되면 첫 바퀴부터 틈 없는 반복으로 낸다', async (t) => {
+  const { calls, parts } = loopParts(t);
+  const { player, video, media } = setup(t, undefined, parts);
+  player.load(media, null, media);
+  void player.setLoop({ ...loop, b: 10 });
+  void player.play();
+  assert.equal(player.playing, true, '기다리는 동안에도 멈추기를 누를 수 있다');
+  await flushEvents();
+  assert.deepEqual(calls.at(-1), ['start', 2]);
+  assert.equal(video.currentTime, 2);
+});
+
+test('준비를 기다리는 중에 자리를 옮기면 멈추지 않고 거기서 낸다', async (t) => {
+  const { calls, parts, finish } = loopParts(t, true, true);
+  const { player, media } = setup(t, undefined, parts);
+  player.load(media, null, media);
+  player.setLoop({ ...loop, b: 10 });
+  void player.play();
+  await flushEvents();
+  player.seek(6);
+  assert.equal(player.playing, true);
+  finish();
+  await flushEvents();
+  assert.deepEqual(calls.at(-1), ['start', 6]);
+});
+
+test('준비를 기다리는 중에 멈추면 소리를 내지 않는다', async (t) => {
+  const { calls, parts, finish } = loopParts(t, true, true);
+  const { player, media } = setup(t, undefined, parts);
+  player.load(media, null, media);
+  player.setLoop({ ...loop, b: 10 });
+  void player.play();
+  await flushEvents();
+  player.pause();
+  finish();
+  await flushEvents();
+  assert.equal(player.playing, false);
+  assert.equal(calls.some(([name]) => name === 'start'), false);
+});
+
+test('준비가 늦으면 video로 들어가 다음 바퀴부터 틈 없는 반복으로 갈아타고 멈춘 자리는 video가 기억한다', async (t) => {
+  const { calls, wrap, move, parts, finish } = loopParts(t, true, true);
+  const { player, video, counts, times, frame, media, timers } = setup(t, undefined, parts);
   player.load(media, null, media);
   player.setLoop({ ...loop, b: 10 });
   const playing = player.play();
+  await flushEvents();
+  assert.equal(calls.filter(([name]) => name === 'start').length, 0);
+  [...timers.values()].find(({ ms }) => ms === 3000).callback();
+  await flushEvents();
   video.finishSeek();
   await playing;
+  finish();
   await flushEvents();
   assert.equal(calls.filter(([name]) => name === 'start').length, 0, '이번 바퀴는 video로 마친다');
   frame(10);
