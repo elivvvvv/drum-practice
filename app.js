@@ -8,7 +8,7 @@ import { createPlayer, mixVolumes } from './player.js';
 import { seekable } from './mp3.js';
 import { editScan } from './scan-ui.js';
 import { cellsOf, expand, hasMarks, orderText, problemOf } from './repeats.js';
-import { boxFrom, insertLine, lineAt, MIN_LINE_HEIGHT, MIN_LINE_WIDTH, overlaps, paperLayout, paperScroll, pointAt, resizeBox, resizeLines } from './score.js';
+import { boxFrom, insertLine, lineAt, MIN_LINE_HEIGHT, MIN_LINE_WIDTH, moveBox, moveLines, overlaps, paperLayout, paperScroll, pointAt, resizeBox, resizeLines } from './score.js';
 import { syncSongs, SyncError } from './sync.js';
 import { barsForRange, buildBars, countIn, endSec, fillBefore, fillStarts, lateBy, linesOf, measuredBpm, medianBpm, nextUntimedLine, originalBpm, rateForSpeed, shiftLines, stepTen, timeLines, validFirst, weakBars, weakSections } from './timing.js';
 import { ANALYSIS_FPS, analyzeAudio, createWaveform } from './waveform.js';
@@ -1146,15 +1146,16 @@ function place(node, { x, y, w, h }) {
 }
 
 function renderLines() {
+  endDrag();
   const { written: lines, pages } = cur;
   const page = pages[pageIndex];
   const last = pageIndex === pages.length - 1;
   const picked = lines[pickedLine];
   const markAction = hasMarks(lines) ? '반복 기호 고치기' : '반복 기호 넣기';
   describe(picked ? `${pickedLine + 1}번째 줄을 골랐습니다` : cur.edit ? '틀린 줄을 고쳐 주세요' : lines.length ? '다음 줄도 톡 치세요' : '1번째 줄을 손가락으로 감싸 주세요',
-    picked ? '아래에 이 줄의 마디 수를 적으세요. 쉬는 줄이면 쉬는 마디 수입니다. ✕를 누르면 지워집니다. 두 번 누르면 크기를 바꿀 수 있습니다.'
-      : cur.edit ? '마디 수가 틀린 줄은 눌러서 고치세요. 숫자가 적힌 긴 쉼표는 그 숫자가 마디 수입니다. 잘못 표시한 줄은 ✕로 지우고, 빠진 줄은 톡 쳐서 넣으세요.'
-        : lines.length ? `숫자가 적힌 긴 쉼표는 그 줄을 누르고 숫자를 그대로 적으세요. 잘못 표시한 줄은 ✕로 지웁니다.${last ? ` 기호를 넣거나 고치려면 아래 [${markAction}]를 누르세요.` : ''}`
+    picked ? '아래에 이 줄의 마디 수를 적으세요. 쉬는 줄이면 쉬는 마디 수입니다. ✕를 누르면 지워집니다. 두 번 누르면 크기를 바꿀 수 있습니다. 상자를 끌면 옮겨집니다.'
+      : cur.edit ? '마디 수가 틀린 줄은 눌러서 고치세요. 숫자가 적힌 긴 쉼표는 그 숫자가 마디 수입니다. 잘못 표시한 줄은 ✕로 지우고, 빠진 줄은 톡 쳐서 넣으세요. 상자를 끌면 옮겨집니다.'
+        : lines.length ? `숫자가 적힌 긴 쉼표는 그 줄을 누르고 숫자를 그대로 적으세요. 잘못 표시한 줄은 ✕로 지웁니다. 상자를 끌면 옮겨집니다.${last ? ` 기호를 넣거나 고치려면 아래 [${markAction}]를 누르세요.` : ''}`
           : '악보 한 줄이 프레이즈 하나입니다. 줄의 왼쪽 위에서 오른쪽 아래로 쭉 그으세요.');
   if (marking) describe('기호가 있는 마디를 누르세요', `연주 순서: ${orderText(cur.lines, lines)}`);
   if (resizing) describe(`${pickedLine + 1}번째 줄 크기를 바꿉니다`, '파란 손잡이를 끌어 맞추세요. 다 고쳤으면 상자 밖을 한 번 누르세요.');
@@ -1174,6 +1175,7 @@ function renderLines() {
         edge.style.left = `${left * 100}%`;
         return edge;
       }), element('b', { textContent: index + 1 })), line);
+    box.dataset.line = index;
     if (resizing && index === pickedLine) {
       box.classList.add('resizing');
       box.append(...Object.entries(RESIZE_EDGES).map(([edge, label]) => resizeHandle(box, index, edge, label)));
@@ -1219,11 +1221,13 @@ function changeLines(lines, options) {
   void saveDraft();
 }
 
-function undoLines(message, song, old, each = perLine) {
+function undoLines(message, song, old, each = perLine, box) {
   toast(message, () => {
     if (cur !== song || step !== 'lines' || $('#step').hidden) return;
+    if (cur.written[pickedLine]?.id !== old.written[pickedLine]?.id) clearLinePick();
     Object.assign(cur, old);
     perLine = each;
+    if (box) lastBox = box;
     renderLines();
     void saveDraft();
   });
@@ -1330,42 +1334,96 @@ const clampPoint = (event) => {
   return pointAt(clamp(event.clientX, rect.left, rect.width), clamp(event.clientY, rect.top, rect.height), rect);
 };
 function endDrag() {
-  drag?.ghost.remove();
+  if (!drag) return;
+  drag.ghost?.remove();
+  if (drag.moving) {
+    place(drag.node, drag.line);
+    drag.node.classList.toggle('picked', pickedLine === drag.index);
+  }
   drag = null;
 }
+
+function previewMove({ clientX, clientY }) {
+  const dx = clientX - drag.x;
+  const dy = clientY - drag.y;
+  if (!drag.moving && Math.hypot(dx, dy) <= 8) return null;
+  drag.moving = true;
+  lastLineTap = null;
+  const { width, height } = paper.getBoundingClientRect();
+  return moveBox(drag.line, dx / width, dy / height);
+}
+
+function applyMove(index, line, box) {
+  if (cur.written[index] !== line) return;
+  clearLinePick();
+  if (box.x === line.x && box.y === line.y) return renderLines();
+  const changed = moveLines(cur.written, cur.lines, index, box, cur.pages.map(({ id }) => id));
+  if (!changed) {
+    renderLines();
+    return toast('다른 줄과 겹쳐서 위치를 그대로 두었습니다.');
+  }
+  const old = linesState(cur);
+  cur.lines = changed.lines;
+  if (changed.reordered) setWritten(cur, changed.written);
+  else cur.written = changed.written;
+  cur.changed = true;
+  renderLines();
+  void saveDraft();
+  undoLines(`${index + 1}번째 줄을 옮겼습니다.`, cur, old);
+}
+
 paper.addEventListener('pointerdown', (event) => {
   if (marking || resizing || drag || !event.isPrimary || event.button !== 0) return;
+  $('#count').blur();
   const start = clampPoint(event);
   if (!start) return;
-  drag = { id: event.pointerId, start, ghost: element('div', { className: 'box ghost' }) };
+  const index = lineAt(cur.written, cur.pages[pageIndex].id, start);
+  drag = { id: event.pointerId, start, index };
+  if (index >= 0) Object.assign(drag, {
+    line: cur.written[index], node: $(`.box[data-line="${index}"]`), x: event.clientX, y: event.clientY,
+  });
+  else {
+    drag.ghost = element('div', { className: 'box ghost' });
+    $('#boxes').append(place(drag.ghost, boxFrom(start, start)));
+  }
   paper.setPointerCapture(event.pointerId);
-  $('#boxes').append(place(drag.ghost, boxFrom(start, start)));
 });
 paper.addEventListener('pointermove', (event) => {
-  if (drag?.id === event.pointerId) place(drag.ghost, boxFrom(drag.start, clampPoint(event)));
+  if (drag?.id !== event.pointerId) return;
+  if (drag.ghost) place(drag.ghost, boxFrom(drag.start, clampPoint(event)));
+  else {
+    const box = previewMove(event);
+    if (box) place(drag.node, box).classList.add('picked');
+  }
 });
 paper.addEventListener('pointerup', (event) => {
   if (drag?.id !== event.pointerId) return;
-  const point = clampPoint(event);
-  const box = boxFrom(drag.start, point);
-  endDrag();
-  if (box.w >= MIN_LINE_WIDTH && box.h >= MIN_LINE_HEIGHT) {
-    lastLineTap = null;
-    return addLine(box);
-  }
-  const hit = lineAt(cur.written, cur.pages[pageIndex].id, point);
+  if (step !== 'lines' || $('#step').hidden) return endDrag();
+  const { index: hit, line, start } = drag;
   if (hit >= 0) {
+    const box = previewMove(event);
+    endDrag();
+    if (box) return applyMove(hit, line, box);
     const now = performance.now();
     resizing = lastLineTap?.index === hit && now - lastLineTap.at <= 400;
     pickedLine = resizing || pickedLine !== hit ? hit : null;
     lastLineTap = resizing ? null : { index: hit, at: now };
     return renderLines();
   }
+  const point = clampPoint(event);
+  endDrag();
+  if (!point) return;
+  const box = boxFrom(start, point);
+  if (box.w >= MIN_LINE_WIDTH && box.h >= MIN_LINE_HEIGHT) {
+    lastLineTap = null;
+    return addLine(box);
+  }
   const { x, w, h } = lastBox;
   addLine({ x, w, h, y: Math.max(0, Math.min(1 - h, point.y - h / 2)) });
 });
-paper.addEventListener('pointercancel', endDrag);
-paper.addEventListener('lostpointercapture', endDrag);
+for (const type of ['pointercancel', 'lostpointercapture']) {
+  paper.addEventListener(type, ({ pointerId }) => { if (drag?.id === pointerId) endDrag(); });
+}
 
 const RESIZE_EDGES = { left: '왼쪽', right: '오른쪽', top: '위쪽', bottom: '아래쪽' };
 
@@ -1378,10 +1436,13 @@ function applyResize(index, box) {
     return false;
   }
   const old = linesState(cur);
+  const previous = lastBox;
+  const { x, w, h } = box;
+  lastBox = { x, w, h };
   Object.assign(cur, changed, { changed: true });
   renderLines();
   void saveDraft();
-  undoLines('줄 크기를 바꿨습니다.', cur, old);
+  undoLines('줄 크기를 바꿨습니다.', cur, old, perLine, previous);
   return true;
 }
 

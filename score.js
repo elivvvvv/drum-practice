@@ -28,6 +28,14 @@ export function overlaps(lines, line) {
 export const MIN_LINE_WIDTH = 0.1;
 export const MIN_LINE_HEIGHT = 0.015;
 
+export function moveBox({ x, y, w, h }, dx, dy) {
+  return {
+    x: Math.max(0, Math.min(1 - w, x + dx)),
+    y: Math.max(0, Math.min(1 - h, y + dy)),
+    w, h,
+  };
+}
+
 export function resizeBox({ x, y, w, h }, side, by) {
   const box = { x, y, w, h };
   if (!by) return box;
@@ -79,6 +87,19 @@ export function insertLine(lines, line, pageIds) {
   };
   const index = lines.findIndex(after);
   return lines.toSpliced(index < 0 ? lines.length : index, 0, line);
+}
+
+export function moveLines(written, lines, index, { x, y }, pageIds) {
+  const original = written[index];
+  const { w, h } = original;
+  const changed = resizeLines(written, lines, index, { x, y, w, h });
+  if (!changed) return null;
+  const rest = written.toSpliced(index, 1);
+  const next = changed.written[index];
+  const inserted = insertLine(rest, next, pageIds);
+  // 이미 정한 순서는 읽는 자리가 달라질 때만 바꾼다.
+  const reordered = insertLine(rest, original, pageIds).indexOf(original) !== inserted.indexOf(next);
+  return { ...changed, written: reordered ? inserted : changed.written, reordered };
 }
 
 // 올라온 줄 위에 적힌 작은 기호가 잘리지 않게 띄우는 자리

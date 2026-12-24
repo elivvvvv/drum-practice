@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { boxFrom, insertLine, lineAt, overlaps, paperLayout, paperScroll, pointAt, resizeBox, resizeLines } from '../score.js';
+import { boxFrom, insertLine, lineAt, moveBox, moveLines, overlaps, paperLayout, paperScroll, pointAt, resizeBox, resizeLines } from '../score.js';
 import { buildBars } from '../timing.js';
 
 test('이미지 크기와 화면 위치가 바뀌어도 같은 비율 좌표를 구한다', () => {
@@ -95,6 +95,12 @@ test('줄의 한 변만 움직이고 악보 경계와 최소 크기에서 멈춘
   ]) assert.ok(Math.abs(resizeBox(box, side, by)[size] - min) < 1e-12);
 });
 
+test('상자는 크기를 유지한 채 악보의 네 변에서 멈춘다', () => {
+  const box = { x: 0.125, y: 0.25, w: 0.5, h: 0.125 };
+  assert.deepEqual(moveBox(box, -1, 1), { ...box, x: 0, y: 0.875 });
+  assert.deepEqual(moveBox(box, 1, -1), { ...box, x: 0.5, y: 0 });
+});
+
 test('줄 크기를 바꾸면 모든 반복의 마디 좌표만 옮기고 다른 줄과 겹치면 거부한다', () => {
   const box = { x: 0.125, y: 0.125, w: 0.5, h: 0.125 };
   const cells = [
@@ -129,4 +135,35 @@ test('줄 크기를 바꾸면 모든 반복의 마디 좌표만 옮기고 다른
     { ...first.bars[0], ...scaled[0] }, { ...first.bars[1], ...scaled[1] }, { ...repeat.bars[0], ...scaled[1] },
   ]);
   assert.equal(resizeLines(written, lines, 0, { ...box, h: 0.5 }), null);
+
+  const moved = moveLines(written, lines, 0, moveBox(box, 0.125, 0.125), ['p']);
+  const shifted = cells.map((cell) => ({ ...cell, x: cell.x + 0.125, y: cell.y + 0.125 }));
+  assert.equal(moved.reordered, false);
+  assert.deepEqual(moved.written[0], { ...written[0], x: 0.25, y: 0.25, cells: shifted });
+  assert.deepEqual(moved.lines[0].cells, shifted);
+  assert.deepEqual(moved.lines[1], { ...repeat, ...shifted[1], cells: shifted.slice(1),
+    bars: [{ ...repeat.bars[0], ...shifted[1] }] });
+  assert.equal(moved.lines[2], other);
+  assert.deepEqual(moved.lines.map(({ id, start, end }) => [id, start, end]), [[1, 1, 4.5], [1, 5, 7], [2, 8, 10]]);
+  assert.deepEqual(moved.lines[0].bars, first.bars.map((bar, i) => ({ ...bar, ...shifted[i] })));
+  assert.equal(moveLines(written, lines, 0, moveBox(box, 0, 0.375), ['p']), null);
+  const otherPage = { ...written[1], pageId: 'q' };
+  assert.ok(moveLines([written[0], otherPage], lines, 0, moveBox(box, 0, 0.375), ['p', 'q']));
+});
+
+test('상자가 읽는 순서에서 다른 줄을 넘을 때만 새 자리에 끼운다', () => {
+  const line = (id, x, y) => ({ id, pageId: 'p', x, y, w: 0.25, h: 0.125 });
+  const top = line(1, 0, 0.125);
+  const right = line(2, 0.5, 0.125);
+  const bottom = line(3, 0, 0.5);
+  const written = [right, bottom, top];
+  const moved = (dx, dy) => moveLines(written, written, 2, moveBox(top, dx, dy), ['p']);
+  const small = moved(0, 0.03125);
+  assert.equal(small.reordered, false);
+  assert.deepEqual(small.written.map(({ id }) => id), [2, 3, 1]);
+  for (const [dx, dy, order] of [[0, 0.625, [2, 3, 1]], [0.75, 0, [2, 1, 3]]]) {
+    const crossed = moved(dx, dy);
+    assert.equal(crossed.reordered, true);
+    assert.deepEqual(crossed.written.map(({ id }) => id), order);
+  }
 });

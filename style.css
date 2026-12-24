@@ -382,6 +382,9 @@ input.num[type='number'] {
 body:has(#practice:not([hidden])) #toast { bottom: calc(var(--inset-bottom) + 192px); }
 /* 치는 동안에는 톡! 판과 아래 버튼을 덮지 않게 위에 띄운다. */
 body:has(#step[data-step='sync']:not([hidden], .sync-review)) #toast { top: calc(var(--inset-top) + 52px); bottom: auto; }
+/* 줄 표시에서는 악보와 아래 버튼을 덮지 않게 머리말에 띄운다. */
+body:has(#step[data-step='lines']:not([hidden])) #toast { top: calc(var(--inset-top) + 52px); bottom: auto; }
+#step[data-step='lines'] .say { min-height: 76px; }
 #toast span { min-height: 48px; padding-block: 11px; padding-right: 12px; word-break: keep-all; }
 #toast button { flex: none; pointer-events: auto; padding: 0 12px; border: 0; background: none; color: #ffc9c4; }
 
@@ -534,6 +537,8 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
   body:has(.sync-review:not([hidden])) #toast { left: var(--inset-left); bottom: var(--inset-bottom); max-width: 320px; transform: none; }
   /* 가로에서는 왼쪽 버튼 위가 비어 있다. */
   body:has(#step[data-step='sync']:not([hidden], .sync-review)) #toast { top: auto; left: var(--inset-left); bottom: calc(var(--inset-bottom) + 184px); max-width: 320px; transform: none; }
+  body:has(#step[data-step='lines']:not([hidden])) #toast { top: auto; left: var(--inset-left); bottom: calc(var(--inset-bottom) + 188px); max-width: 320px; transform: none; }
+  body:has(#step[data-step='lines']:not([hidden]) #pager:not([hidden])) #toast { bottom: calc(var(--inset-bottom) + 244px); }
   #tuned-line { height: 72px; }
   #tuned-line .crop { max-width: calc(72px * var(--ratio)); }
   #sync-restart-controls button { line-height: 1.25; }
@@ -565,6 +570,7 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
   .steps span, .steps li + li::before { display: none; }
   h2 { font-size: 22px; }
   #toast { bottom: calc(var(--inset-bottom) + 200px); }
+  body:has(#step[data-step='lines']:not([hidden])) #toast { gap: 4px; padding-inline: 12px 4px; font-size: 15px; line-height: 1.4; }
   /* 맞추기 확인에서는 알림이 버튼을 덮지 않게 [연습하기] 왼쪽 빈자리에 둔다. */
   .sync-review #step-next { width: 108px; padding: 0; }
   body:has(.sync-review:not([hidden])) #toast {
