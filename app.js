@@ -10,7 +10,7 @@ import { editScan } from './scan-ui.js';
 import { cellsOf, expand, groupsOf, hasMarks, orderText, playedGroups, problemOf } from './repeats.js';
 import { boxFrom, defaultLineCount, insertLine, lineAt, MIN_LINE_HEIGHT, MIN_LINE_WIDTH, moveBox, moveLines, overlaps, paperLayout, paperScroll, pointAt, resizeBox, resizeLines } from './score.js';
 import { syncSongs, SyncError } from './sync.js';
-import { barsForRange, buildBars, countIn, endSec, fillBefore, fillStarts, firstFromTap, lateBy, linesOf, measuredBpm, medianBpm, nextUntimedLine, originalBpm, rateForSpeed, shiftLines, splitBox, stepTen, timeLines, validFirst, weakBars, weakSections } from './timing.js';
+import { barsForRange, buildBars, countIn, endSec, fillBefore, fillStarts, firstFromTap, firstOf, lateBy, linesOf, lowestFirst, measuredBpm, medianBpm, nextUntimedLine, originalBpm, rateForSpeed, shiftLines, splitBox, stepTen, timeLines, validFirst, weakBars, weakSections } from './timing.js';
 import { ANALYSIS_FPS, analyzeAudio, createWaveform } from './waveform.js';
 import { downloadBackingTrack, isYouTubeLink, parseConnectionCode } from './youtube.js';
 
@@ -575,7 +575,7 @@ async function openSong(item, button) {
       cur.written = asWritten(song.score?.lines ?? starts);
       const rows = perform(cur);
       cur.lines = rows.length === starts.length ? rows.map((row, i) => ({ ...row, start: starts[i].start })) : rows;
-      cur.first = starts[0]?.start ?? null;
+      cur.first = firstOf(starts, cur.tempo);
       cur.manual = !cur.tempo && cur.lines.some(({ start }) => start !== null);
       retime(cur);
       cur.origin = { first: cur.first, tempo: cur.tempo };
@@ -1071,7 +1071,7 @@ function layoutLines(song) {
   }
   const timed = read(rows.map(({ count }) => count));
   song.lines = rows.map((row, i) => ({ ...row, start: timed[i].start, end: known ? timed[i].end : null, first: timed[i].first, bars: timed[i].bars }));
-  song.first = song.lines[0]?.start ?? null;
+  song.first = firstOf(song.bars, song.tempo);
 }
 
 const draftOf = (lines) => ({
@@ -1909,7 +1909,9 @@ const atSyncStart = () => syncDone() && !player.playing &&
 
 // BPM을 적은 곡은 첫 박에서 모든 줄을 계산한다.
 function retime(song) {
-  if (song.tempo && song.first !== null) song.lines = timeLines(song.lines, song.first, song.tempo);
+  if (!song.tempo || song.first === null) return;
+  song.first = Math.max(song.first, lowestFirst(song.tempo));
+  song.lines = timeLines(song.lines, song.first, song.tempo);
 }
 
 function enterSync(rate = 1) {
@@ -2160,7 +2162,10 @@ function renderSync(followStart = false) {
   if (done) {
     if (toStart) player.seek(syncStartTime());
     if (document.activeElement !== $('#first')) setNum($('#first'), first.toFixed(2));
-    $('#first-less').disabled = first <= 0;
+    const low = tempo ? lowestFirst(tempo) : 0;
+    $('#first-less').disabled = first <= low + 0.001;
+    $('#first').min = low.toFixed(2);
+    $('#first-hint').textContent = first < -0.3 ? '첫 마디를 짧게 맞췄습니다' : '빨간 막대가 늦게 오면 앞당기세요';
     updateTuned();
   }
   renderSyncWave();
@@ -2204,7 +2209,8 @@ function waveLimits({ index, start }) {
   if (!durationKnown()) return [start, start];
   if (cur.tempo) {
     const last = cur.lines.at(-1).start;
-    return [start - cur.first, Math.max(start, start + video.duration - last - 0.001)];
+    if (index === 0 && cur.first < 0) return [start, start]; // 짧은 첫 마디는 다음 막대로 맞춘다.
+    return [Math.max(0, start - cur.first + lowestFirst(cur.tempo)), Math.max(start, start + video.duration - last - 0.001)];
   }
   const before = cur.lines.slice(0, index).findLast((line) => line.start !== null);
   const after = cur.lines.slice(index + 1).find((line) => line.start !== null);
@@ -2279,7 +2285,7 @@ function tapFirst(time) {
   cur.first = first;
   tune();
   void saveDraft();
-  toast('첫 박을 맞췄습니다.', restore);
+  toast(first < -0.3 ? '첫 마디를 짧게 맞췄습니다.' : '첫 박을 맞췄습니다.', restore);
 }
 
 function tapLine(start) {
@@ -2478,7 +2484,7 @@ on('#first', 'blur', () => {
   if (step !== 'sync' || $('#step').hidden || cur?.first == null) return;
   const input = $('#first');
   const first = input.valueAsNumber;
-  if (validFirst(first, video.duration) && first !== Number(cur.first.toFixed(2))) moveFirst(first);
+  if (validFirst(first, video.duration, cur.tempo ? lowestFirst(cur.tempo) : 0) && first !== Number(cur.first.toFixed(2))) moveFirst(first);
   setNum(input, cur.first.toFixed(2));
 });
 on('#first', 'keydown', (event) => {
@@ -2487,7 +2493,7 @@ on('#first', 'keydown', (event) => {
   $('#first').blur();
 });
 for (const [id, by] of [['#first-less', -0.05], ['#first-more', 0.05]]) {
-  on(id, 'click', () => moveFirst(Math.max(0, Math.round((cur.first + by) * 1000) / 1000)));
+  on(id, 'click', () => moveFirst(Math.max(cur.tempo ? lowestFirst(cur.tempo) : 0, Math.round((cur.first + by) * 1000) / 1000)));
 }
 bindReset($('.num-unit:has(#first)'), () => {
   const { first } = cur.origin;
@@ -3275,7 +3281,7 @@ function finishChoosing() {
 on('#back-to-songs', 'click', () => closeLoadedSong(goHome()));
 // 누를 때마다 한 마디를 치고 들어간다. 반복과 다음 곡으로 이어질 때는 치지 않는다.
 const leadBar = (time) => click.lead === false ? null // 브라우저 시험에서만 끈다.
-  : countIn(cur.bars, cur.tempo?.beats ?? 4, time, video.duration);
+  : countIn(cur.bars, cur.tempo?.beats ?? 4, time, video.duration, cur.tempo);
 on('#play-toggle', 'click', () => {
   if (medleyResume || player.playing) {
     medleyResume = false;

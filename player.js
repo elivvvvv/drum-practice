@@ -30,9 +30,12 @@ export function clickTimes(bars, beats, duration, split = 1) {
   const count = beats * split;
   return bars.flatMap(({ start }, i) => {
     const end = bars[i + 1]?.start ?? endSec(bars, i, duration);
+    const next = i === 0 && start === 0 && bars[1] ? endSec(bars, 1, duration) - end : 0;
+    // 0초에서 잘린 짧은 첫 마디는 다음 마디의 박 간격으로 뒤에서부터 센다.
+    const length = end - start < next * 0.9 ? next : end - start;
     return Array.from({ length: count }, (_, n) => ({
-      time: start + (end - start) * n / count, beat: Math.floor(n / split), part: n % split, split,
-    }));
+      time: end - length * (count - n) / count, beat: Math.floor(n / split), part: n % split, split,
+    })).filter(({ time }) => time >= start - 1e-6);
   });
 }
 

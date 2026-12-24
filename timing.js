@@ -38,11 +38,19 @@ export function endSec(bars, index, duration) {
 
 // 들어가기 전에 칠 한 마디. from에서 재생을 누르면 어디서(from), 얼마 동안(length), 언제(times) 치는지 곡 시각으로 준다.
 // 마디 가운데면 그 마디 처음부터 들어간다. 전주에서는 박이 이어지게 다음 박까지 남은 만큼 짧게 센다.
-export function countIn(bars, beats, from, duration) {
+export function countIn(bars, beats, from, duration, tempo = null) {
   const at = bars.findLastIndex(({ start }) => start <= from + 0.02);
   const { start } = bars[Math.max(0, at)];
-  const step = (endSec(bars, Math.max(0, at), duration) - start) / beats;
+  const length = endSec(bars, Math.max(0, at), duration) - start;
+  // 못갖춘마디는 다음 마디의 박으로 세고, 그 마디 첫 박에 맞게 들어간다.
+  const whole = at === 0 && tempo && bars[1] ? endSec(bars, 1, duration) - bars[1].start : length;
+  const step = Math.max(length, whole) / beats;
   if (!(step > 0)) return null;
+  if (at === 0 && length < whole - 1e-6) {
+    const wait = (step - length % step) % step;
+    return { from: from < start + length ? start : from, length: step * beats + (step - wait < 0.02 ? 0 : wait),
+      times: Array.from({ length: beats }, (_, i) => i * step) };
+  }
   let left = at < 0 ? (start - from) % step : 0;
   if (step - left < 0.02) left = 0;
   return { from: at >= 0 && from < start + step * beats ? start : from, length: step * beats - left,
@@ -214,21 +222,33 @@ export function fillStarts(lines, duration, beats, from = 0) {
   return filled;
 }
 
-// 처음 친 줄에서 앞의 마디를 빼고, 작은 손 오차는 0초로 맞춘다.
+// 못갖춘마디로 시작하는 곡은 첫 마디의 앞이 잘려 첫 박이 0초보다 앞에 있다. 한 박은 남긴다.
+export const lowestFirst = ({ bpm, beats }) => -((beats - 1) * 60) / bpm;
+
+// 저장된 시각에는 잘린 앞이 없으므로 다음 자리에서 거꾸로 구한다. 자리는 마디나 줄이다.
+export function firstOf([at, next], tempo) {
+  if (!at) return null;
+  if (!tempo || at.start !== 0 || next?.start == null) return at.start;
+  const first = next.start - (at.count ?? 1) * ((tempo.beats * 60) / tempo.bpm);
+  return first < -1e-6 && first >= lowestFirst(tempo) - 1e-6 ? first : 0;
+}
+
+// 처음 친 줄에서 앞의 마디를 뺀다.
 export function firstFromTap(lines, from, tap, { bpm, beats }, offset = 0) {
   const count = lines.slice(0, from).reduce((sum, line) => sum + line.count, offset);
-  const before = count * ((beats * 60) / bpm);
-  return tap < before - 0.3 ? null : Math.max(0, tap - before);
+  const first = tap - count * ((beats * 60) / bpm);
+  const lowest = lowestFirst({ bpm, beats });
+  return first < lowest - 0.3 ? null : Math.max(lowest, first);
 }
 
 // 첫 박과 빠르기로 모든 줄의 시작을 계산한다.
 export function timeLines(lines, first, { bpm, beats }) {
   const step = (beats * 60) / bpm;
   let count = 0;
-  return lines.map(({ bars, end, ...line }, index) => {
+  return lines.map(({ bars, end, lead, ...line }, index) => {
     const start = first + count * step;
     count += line.count;
-    return { ...line, start, ...index === lines.length - 1 && { end: first + count * step } };
+    return { ...line, start: Math.max(0, start), ...start < 0 && { lead: start }, ...index === lines.length - 1 && { end: first + count * step } };
   });
 }
 
@@ -238,8 +258,8 @@ export function shiftLines(lines, by) {
   return lines.map((line) => ({ ...move(line), ...line.bars && { bars: line.bars.map(move) } }));
 }
 
-export function validFirst(first, duration) {
-  return Number.isFinite(first) && first >= 0 && first < duration;
+export function validFirst(first, duration, lowest = 0) {
+  return Number.isFinite(first) && first >= lowest && first < duration;
 }
 
 // 마지막 마디가 음악이 끝난 뒤에 시작하면 몇 초 늦는지
@@ -264,11 +284,12 @@ export function buildBars(lines, duration, songId, newId) {
     const full = Math.min(next ?? Infinity, line.end ?? next ?? line.start + length * line.count);
     const end = Math.min(duration, full);
     // 끝을 알면 음악이 조금 먼저 끝나도 마디 간격을 줄이지 않는다.
-    const span = (line.end == null ? end : full) - line.start;
+    const from = line.lead ?? line.start;
+    const span = (line.end == null ? end : full) - from;
     const gap = next !== null && end < next;
     return (line.cells ?? splitBox(line, line.count)).map(({ x, y, w, h }, i) => ({
       id: newId(), songId, pageId: line.pageId, x, y, w, h,
-      start: line.start + (span * i) / line.count,
+      start: Math.max(line.start, from + (span * i) / line.count),
       end: (next === null || gap) && i === line.count - 1 ? end : null, joinsNext: true,
     }));
   });

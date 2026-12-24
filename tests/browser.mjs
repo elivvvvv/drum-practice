@@ -1289,7 +1289,7 @@ async function bpmEntryLine() {
   assert.equal(await text('#step-title'), '3번째 줄이 시작될 때 한 번 치세요');
   assert.equal(await text('#step-help'), '앞 줄은 듣기만 하세요.');
   assert.match(await text('#sync-target'), /^3번째 줄/);
-  await at(17);
+  await at(16);
   await tap('#pad');
   assert.equal(await text('#toast span'), '앞의 쉬는 마디가 음악보다 깁니다. 앞 줄의 마디 수를 확인해 주세요.');
   assert.equal(await run(`!document.querySelector('#video').paused && !document.querySelector('#sync-tap').hidden`), true);
@@ -1900,6 +1900,60 @@ async function waveDecodeFailure() {
   const { fillStarts } = await import('../timing.js');
   assert.deepEqual(after.map(({ start }) => start), fillStarts(before, 40, 4).map(({ start }) => start));
   await tap('#step-exit');
+}
+
+async function pickupBar() {
+  const title = '짧은 첫 마디로 시작하는 곡';
+  await run(`(async () => {
+    const repo = await (await import('./db.js')).openRepo();
+    const page = { id: crypto.randomUUID(), mime: 'image/png', blob: await makePage(1) };
+    const media = { id: crypto.randomUUID(), mime: 'audio/mpeg', blob: makeSound(40) };
+    const lines = [1, 4, 4].map((count, i) => ({ pageId: page.id, x: .05, y: .1 + i * .2, w: .9, h: .1, count, start: [0, 2, 10][i] }));
+    const song = { id: crypto.randomUUID(), title: '${title}', pageIds: [page.id], mediaId: media.id,
+      loop: { a: null, b: null, rate: 1, prepSec: 0 }, tempo: { bpm: 120, beats: 4 }, draft: { lines } };
+    await repo.addAll([{ song, assets: [page, media], bars: [] }]);
+  })()`);
+  await open();
+  await openSong(title);
+  await ready();
+  await waveReady();
+  const draft = async () => (await stored(title)).song.draft.lines.map(({ start }) => start);
+  await at(2.02);
+  await waveDrag(await center(wavePoint(2)), -1);
+  near(await draft(), [0, 1, 9], 0.05);
+  assert.equal(await text('#first-hint'), '첫 마디를 짧게 맞췄습니다');
+  await check('짧은 첫 마디');
+  await tap('#toast button');
+  near(await draft(), [0, 2, 10], 0.001);
+  await at(2.02);
+  await waveDrag(await center(wavePoint(2)), -1);
+  const placed = await draft();
+  // 만들다 나갔다 와도 이어서 맞춘다.
+  await tap('#step-exit');
+  await openSong(title);
+  await ready();
+  await waveReady();
+  await tap('#first-more');
+  near(await draft(), [0, placed[1] + 0.05, placed[2] + 0.05], 0.002);
+  await tap('#first-less');
+  near(await draft(), placed, 0.002);
+  await at(1.02);
+  await waveDrag(await center(wavePoint(2)), -3);
+  near(await draft(), [0, 0.5, 8.5], 0.001);
+  await tap('#toast button');
+  await tap('#step-next');
+  await until(`!document.querySelector('#practice').hidden`);
+  const starts = (await stored(title)).bars.map(({ start }) => start).sort((a, b) => a - b);
+  near(starts, [0, ...Array.from({ length: 8 }, (_, i) => placed[1] + i * 2)], 0.002);
+  await tap('#open-fix');
+  await tap('#fix-sync');
+  await ready();
+  await tap('#first-more');
+  await tap('#step-next');
+  await until(`!document.querySelector('#practice').hidden`);
+  near((await stored(title)).bars.map(({ start }) => start).sort((a, b) => a - b),
+    [0, ...Array.from({ length: 8 }, (_, i) => placed[1] + 0.05 + i * 2)], 0.002);
+  await tap('#back-to-songs');
 }
 
 async function wavePlace() {
@@ -4393,7 +4447,7 @@ try {
   await resize(width, height);
   await open();
   await touchSettings();
-  for (const part of [newSong, practice, continuousPaper, oldSongs, lineMoves, groupedLine, wavePlace, repeatSigns, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, sheets, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+  for (const part of [newSong, practice, continuousPaper, oldSongs, lineMoves, groupedLine, wavePlace, pickupBar, repeatSigns, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, sheets, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }
