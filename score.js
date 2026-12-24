@@ -28,6 +28,21 @@ export function overlaps(lines, line) {
 export const MIN_LINE_WIDTH = 0.1;
 export const MIN_LINE_HEIGHT = 0.015;
 
+export function defaultLineCount(lines, fallback = 4) {
+  const counts = new Map();
+  for (const { count } of lines) {
+    if (count <= 8) counts.set(count, (counts.get(count) ?? 0) + 1);
+  }
+  let best = 0;
+  for (const [count, total] of counts) {
+    if (total > best) {
+      best = total;
+      fallback = count;
+    }
+  }
+  return fallback;
+}
+
 export function moveBox({ x, y, w, h }, dx, dy) {
   return {
     x: Math.max(0, Math.min(1 - w, x + dx)),

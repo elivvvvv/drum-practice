@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { countIn, barsForRange, buildBars, endOf, endSec, fillStarts, lateBy, linesOf, measuredBpm, medianBpm, originalBpm, rateForSpeed, shiftLines, stepTen, timeLines, validFirst, weakBars, weakSections } from '../timing.js';
+import { countIn, barsForRange, buildBars, endOf, endSec, fillStarts, firstFromTap, lateBy, linesOf, measuredBpm, medianBpm, originalBpm, rateForSpeed, shiftLines, stepTen, timeLines, validFirst, weakBars, weakSections } from '../timing.js';
 
 test('입력한 BPM은 반올림 전 원본을 기준으로 빠르기를 계산한다', () => {
   assert.equal(rateForSpeed(105, 120.4), 105 / 120.4);
@@ -140,6 +140,16 @@ test('BPM과 첫 박만으로 모든 줄의 시작을 계산한다', () => {
 test('첫 줄이 8마디이면 BPM으로 계산한 둘째 줄은 8마디 뒤에 시작한다', () => {
   const lines = [line(0.1, null, 8), line(0.3, null)];
   assert.deepEqual(at(timeLines(lines, 3, { bpm: 120, beats: 4 })), [3, 19]);
+});
+
+test('고른 줄에서 앞의 쉬는 마디를 빼고 0.3초까지 손 오차를 허용한다', () => {
+  const lines = [9, 12, 4].map((count, i) => line(0.1 + i * 0.2, null, count));
+  const tempo = { bpm: 120, beats: 3 };
+  assert.equal(firstFromTap(lines, 0, 2, tempo), 2);
+  const first = firstFromTap(lines, 2, 33.5, tempo);
+  assert.deepEqual(at(timeLines(lines, first, tempo)), [2, 15.5, 33.5]);
+  assert.equal(firstFromTap(lines, 2, 31.2, tempo), 0);
+  assert.equal(firstFromTap(lines, 2, 31.19, tempo), null);
 });
 
 test('8마디 쉼표 뒤 4마디씩 치면 자동으로 채운 줄도 120 BPM에서 한 마디가 2초다', () => {

@@ -506,9 +506,8 @@ const resizeState = () => run(`document.querySelectorAll('.resize-handle').lengt
 const lineWidth = () => run(`parseFloat(document.querySelector('#boxes .box').style.width) / 100`);
 const boxCount = () => run(`document.querySelectorAll('#boxes .box').length`);
 async function pickResize(x, y) {
-  const point = await paperAt(x, y);
-  await pressAt(point);
-  await pressAt(point);
+  await pressAt(await paperAt(x, y));
+  await pressAt(await paperAt(x, y));
   assert.equal(await resizeState(), 4);
 }
 async function dragHandle(edge, dx, dy, onMove) {
@@ -910,10 +909,36 @@ async function newSong() {
   await until(`document.querySelector('#paper').checkVisibility()`);
   await check('줄 표시 전');
 
-  await dragPaper(0.04, row(0) - 0.05, 0.96, row(0) + 0.05);
-  for (const r of [1, 2]) await touchPaper(0.5, row(r));
-  assert.equal(await run(`document.querySelectorAll('.box').length`), 3);
+  const counts = () => run(`[...document.querySelectorAll('.box')].map((box) => box.querySelectorAll('u').length + 1)`);
   assert.equal(await text('#count-label'), '한 줄에');
+  await tap('#count-more');
+  assert.equal(await run(`document.querySelector('#count').value`), '5');
+  await dragPaper(0.04, row(0) - 0.05, 0.96, row(0) + 0.05);
+  assert.equal(await text('#count-label'), '1번째 줄');
+  assert.deepEqual(await counts(), [5]);
+  await typeCount('#count', 12);
+  await touchPaper(0.5, row(2));
+  assert.deepEqual(await counts(), [12, 5], '긴 쉼표만 있으면 처음 정한 마디 수로 넣는다');
+  await typeCount('#count', 4);
+  await touchPaper(0.5, row(1));
+  assert.deepEqual(await counts(), [12, 4, 4], '긴 쉼표를 다음 줄에 복사하지 않는다');
+  assert.equal(await text('.box.picked b'), '2', '중간에 넣은 줄을 고른다');
+  assert.equal(await text('#step-title'), '2번째 줄은 몇 마디인가요?');
+  assert.match(await text('#step-help'), /맞으면 다음 줄을 톡 치세요/);
+  if (view === '전화') {
+    await resize(375, height);
+    assert.ok(await run(`(() => {
+      const help = document.querySelector('#step-help');
+      return help.getBoundingClientRect().height <= 4 * parseFloat(getComputedStyle(help).lineHeight);
+    })()`));
+    await resize(width, height);
+  }
+  await pickResize(0.5, row(1));
+  await touchPaper(0.5, row(4));
+  assert.equal(await resizeState(), 0);
+  await touchPaper(0.5, row(0));
+  await typeCount('#count', 4);
+  await touchPaper(0.5, row(0));
   await lineBar();
   await check('아래 바 처음 표시');
   await touchPaper(0.5, row(1));
@@ -921,7 +946,7 @@ async function newSong() {
   await checkNum('#count');
   await check('줄 고름');
   await typeCount('#count', 7);
-  assert.deepEqual(await run(`[...document.querySelectorAll('.box')].map((box) => box.querySelectorAll('u').length + 1)`), [4, 7, 4]);
+  assert.deepEqual(await counts(), [4, 7, 4]);
   for (const value of [0, 65, 7.5, '']) {
     await typeCount('#count', value);
     assert.equal(await run(`document.querySelector('#count').value`), '7');
@@ -940,18 +965,13 @@ async function newSong() {
   await tap('#count-less');
   await tap('#count-less');
   await touchPaper(0.5, row(1));
-  assert.equal(await text('#count-label'), '한 줄에');
-  assert.equal(await run(`document.querySelector('#count').value`), '4');
-  // 줄을 고르지 않았으면 기본값 4로 간다. 되돌리면 함께 바뀐 줄과 한 줄에 몇 마디인지도 돌아온다.
-  const counts = () => run(`[...document.querySelectorAll('.box')].map((box) => box.querySelectorAll('u').length + 1)`);
+  assert.equal(await run(`document.querySelector('#count-hint').checkVisibility()`), true);
+  assert.deepEqual(await countControlsVisible(), [false, false, false]);
   await typeCount('#count', 6);
-  assert.deepEqual(await counts(), [6, 2, 6]);
-  await tapTwice('#count');
   assert.deepEqual(await counts(), [4, 2, 4]);
-  await tap('#toast button');
-  assert.deepEqual([await counts(), await run(`document.querySelector('#count').value`)], [[6, 2, 6], '6']);
-  await tapTwice('#count');
   await touchPaper(0.5, row(3));
+  assert.equal(await text('#count-label'), '4번째 줄');
+  assert.deepEqual(await counts(), [4, 2, 4, 4]);
   await run(`document.querySelectorAll('.box button')[3].click()`);
   assert.equal(await run(`document.querySelectorAll('.box').length`), 3);
   await check('줄 지움');
@@ -1232,6 +1252,58 @@ async function playbackCopy() {
   })()`);
 }
 
+async function bpmEntryLine() {
+  const title = '긴 쉼표 뒤에 치는 곡';
+  await run(`(async () => {
+    const repo = await (await import('./db.js')).openRepo();
+    const page = { id: crypto.randomUUID(), mime: 'image/png', blob: await makePage(3) };
+    const media = { id: crypto.randomUUID(), mime: 'audio/mpeg', blob: makeSound(40) };
+    const lines = [9, 9, 4].map((count, i) => ({ pageId: page.id, x: .05, y: .15 + i * .2, w: .9, h: .1, count, start: null }));
+    await repo.addAll([{ song: { id: crypto.randomUUID(), title: '${title}', pageIds: [page.id], mediaId: media.id,
+      loop: { a: null, b: null, rate: 1, prepSec: 0 }, tempo: { bpm: 240, beats: 4 }, draft: { lines } }, assets: [page, media], bars: [] }]);
+  })()`);
+  await open();
+  await openSong(title);
+  await ready();
+  const picked = () => text('#fill-from-value');
+  assert.equal(await picked(), '3번째 줄부터');
+  assert.equal(await run(`document.querySelector('#sync-ready #sync-fill-from').checkVisibility() && document.querySelector('#sync-next').hidden`), true);
+  await tap('#fill-from-less');
+  await tap('#fill-from-less');
+  assert.match(await text('#step-help'), /쉬고 들어가는 곡이면/);
+  await tapTwice('#fill-from-value');
+  assert.equal(await picked(), '3번째 줄부터');
+  await tapMode();
+  assert.equal(await picked(), '2번째 줄부터');
+  assert.equal(await run(`document.querySelector('#fill-from-more').disabled`), true);
+  await tap('#sync-stop');
+  await tapMode();
+  await typeBpm(240);
+  await tap('#sync-play');
+  await tap('#fill-from-less');
+  assert.match(await text('#sync-target'), /^2번째 줄/);
+  await tap('#fill-from-more');
+  assert.equal(await text('#step-title'), '3번째 줄이 시작될 때 한 번 치세요');
+  assert.equal(await text('#step-help'), '앞 줄은 듣기만 하세요.');
+  assert.match(await text('#sync-target'), /^3번째 줄/);
+  await at(17);
+  await tap('#pad');
+  assert.equal(await text('#toast span'), '앞의 쉬는 마디가 음악보다 깁니다. 앞 줄의 마디 수를 확인해 주세요.');
+  assert.equal(await run(`!document.querySelector('#video').paused && !document.querySelector('#sync-tap').hidden`), true);
+  await at(21);
+  await tap('#pad');
+  const draft = async () => (await stored(title)).song.draft.lines.map(({ start }) => start);
+  near(await draft(), [3, 12, 21], 0.25);
+  await assertEarlierFirst();
+  const starts = await draft();
+  await run(`document.querySelector('#sync-redo').scrollIntoView({ block: 'nearest' })`);
+  await tap('#sync-redo');
+  assert.equal(await picked(), '3번째 줄부터');
+  await tap('#toast button');
+  assert.deepEqual(await draft(), starts);
+  await tap('#step-exit');
+}
+
 async function manualSync() {
   const title = '줄마다 친 곡';
   const draft = async () => (await stored(title)).song.draft.lines.map(({ start }) => start);
@@ -1299,8 +1371,10 @@ async function manualSync() {
   await ready();
   await typeBpm(120);
   await tap('#beats-less');
+  assert.equal(await pickerHidden(), false);
+  assert.deepEqual(await preview('#sync-ready'), []);
   await tap('#sync-play');
-  assert.equal(await pickerHidden(), true);
+  assert.equal(await pickerHidden(), false);
   assert.deepEqual(await preview('#sync-tap'), firstRows);
   assert.deepEqual(await tappingLayout(), layout);
   await tap('#sync-stop');
@@ -3144,6 +3218,7 @@ async function practice() {
   await touchPaper(0.5, row(1));
   assert.equal(await text('#count-label'), '2번째 줄');
   assert.deepEqual(await countControlsVisible(), [true, true, true]);
+  assert.doesNotMatch(await text('#step-help'), /맞으면 다음 줄을 톡 치세요/);
   assert.equal(await run(`getComputedStyle(document.querySelector('#bar-count')).borderColor ===
     getComputedStyle(document.querySelector('.box.picked')).borderColor`), true);
   assert.deepEqual(await lineBar(), unpicked);
@@ -3273,7 +3348,7 @@ async function lineMoves() {
 
   const dest = await paperAt(0.46, 0.29);
   const moved = [0.22, 0.22, 0.58, 0.14];
-  await mouse('mousePressed', start);
+  await mouse('mousePressed', await paperAt(0.4, 0.19));
   await mouse('mouseMoved', dest);
   near(await box(), moved, 0.004);
   assert.equal(await picked(), 1);
@@ -4071,7 +4146,7 @@ try {
   await resize(width, height);
   await open();
   await touchSettings();
-  for (const part of [newSong, practice, continuousPaper, oldSongs, lineMoves, repeatSigns, videoSong, syncPlaces, playbackCopy, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, sheets, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+  for (const part of [newSong, practice, continuousPaper, oldSongs, lineMoves, repeatSigns, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, sheets, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }

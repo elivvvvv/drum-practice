@@ -214,6 +214,13 @@ export function fillStarts(lines, duration, beats, from = 0) {
   return filled;
 }
 
+// 처음 친 줄에서 앞의 마디를 빼고, 작은 손 오차는 0초로 맞춘다.
+export function firstFromTap(lines, from, tap, { bpm, beats }) {
+  const count = lines.slice(0, from).reduce((sum, line) => sum + line.count, 0);
+  const before = count * ((beats * 60) / bpm);
+  return tap < before - 0.3 ? null : Math.max(0, tap - before);
+}
+
 // 첫 박과 빠르기로 모든 줄의 시작을 계산한다.
 export function timeLines(lines, first, { bpm, beats }) {
   const step = (beats * 60) / bpm;

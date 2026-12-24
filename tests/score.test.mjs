@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { boxFrom, insertLine, lineAt, moveBox, moveLines, overlaps, paperLayout, paperScroll, pointAt, resizeBox, resizeLines } from '../score.js';
+import { boxFrom, defaultLineCount, insertLine, lineAt, moveBox, moveLines, overlaps, paperLayout, paperScroll, pointAt, resizeBox, resizeLines } from '../score.js';
 import { buildBars } from '../timing.js';
 
 test('이미지 크기와 화면 위치가 바뀌어도 같은 비율 좌표를 구한다', () => {
@@ -29,6 +29,14 @@ test('역방향으로 드래그해도 왼쪽 위와 양수 크기를 구한다',
 
   assert.deepEqual(boxFrom(first, second), box);
   assert.deepEqual(boxFrom(second, first), box);
+});
+
+test('새 줄은 긴 쉼표를 빼고 가장 흔한 마디 수를 쓰며, 같으면 앞줄을 따른다', () => {
+  const lines = (...counts) => counts.map((count) => ({ count }));
+  assert.equal(defaultLineCount(lines(9, 3, 8, 8, 9, 9)), 8);
+  assert.equal(defaultLineCount(lines(8, 3, 3, 8)), 8);
+  assert.equal(defaultLineCount(lines(9, 64), 5), 5);
+  assert.equal(defaultLineCount([]), 4);
 });
 
 test('새 줄은 읽는 순서에 끼워 넣고 원래 연주 순서는 바꾸지 않는다', () => {
