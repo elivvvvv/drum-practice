@@ -316,12 +316,18 @@ test('메트로놈의 박과 곡 시각을 마디로 잇는다', () => {
   const times = clickTimes(bars, 2, 20);
   assert.deepEqual(times.map(({ time }) => time), [1, 1.5, 2, 2.75, 3.5, 4.25]);
   assert.deepEqual(times.map(({ beat }) => beat), [0, 1, 0, 1, 0, 1]);
+  // BPM을 아는 곡은 전주에도 같은 간격으로 이어 친다.
+  const late = [5, 7, 9].map((start) => ({ start, end: null, joinsNext: true }));
+  const intro = clickTimes(late, 4, 20, 1, true).filter(({ time }) => time < 5);
+  assert.deepEqual(intro.map(({ time }) => time), [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5]);
+  assert.deepEqual(intro.map(({ beat }) => beat), [2, 3, 0, 1, 2, 3, 0, 1, 2, 3]);
+  assert.equal(clickTimes(late, 4, 20)[0].time, 5);
   const split = clickTimes(bars, 2, 20, 2);
   assert.deepEqual(split.slice(4, 8), [2, 2.375, 2.75, 3.125].map((time, i) => ({ time, beat: i >> 1, part: i % 2, split: 2 })));
 });
 
 function loopParts(t, loads = true) {
-  class FakeContext { state = 'running'; currentTime = 0; baseLatency = 0; }
+  class FakeContext { state = 'running'; currentTime = 0; baseLatency = 0; async resume() { this.currentTime += 0.001; } async close() {} }
   globalThis.AudioContext ??= FakeContext;
   const calls = [];
   let hooks;

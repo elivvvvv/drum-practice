@@ -3763,7 +3763,7 @@ function applyClick() {
   player.setSound(click.sound).catch(() => {}); // 못 읽으면 재생할 때 알린다.
   if (clickMode === 'music' || (clickMode === 'mixed' && video)) return player.setMetronome(null);
   const beats = cur.tempo?.beats ?? 4;
-  player.setMetronome({ bars: cur.bars, beats, bpm: clickBpm(cur, beats), split: click.split, mixed: clickMode === 'mixed' });
+  player.setMetronome({ bars: cur.bars, beats, bpm: clickBpm(cur, beats), split: click.split, mixed: clickMode === 'mixed', tempo: Boolean(cur.tempo) });
   player.setVolumes(click);
 }
 
@@ -3815,7 +3815,7 @@ function stopClick() {
   clickStopped();
 }
 
-const clickFailed = () => showStatus($('#click-state'), '소리를 읽지 못했습니다. 다른 소리를 고르거나 다시 눌러 주세요.', 'error');
+const clickFailed = () => showStatus($('#click-state'), '소리를 내지 못했습니다. 다시 누르거나 다른 소리를 골라 주세요.', 'error');
 
 function openClick() {
   if (!$('#click-sounds').children.length) {

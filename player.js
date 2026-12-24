@@ -1,9 +1,9 @@
-import { audio, heardAt } from './sound.js';
+import { audio, heardAt, wake } from './sound.js';
 import { endSec } from './timing.js';
 
 const defaultLoop = { a: null, b: null, rate: 1, prepSec: 0 };
 const formatHelp = '미디어를 재생할 수 없습니다. MP3 또는 MP4(H.264 영상, AAC 음성)를 사용해 주세요.';
-const clickHelp = '메트로놈 소리를 읽지 못했습니다. 다른 소리를 고르거나 다시 눌러 주세요.';
+const clickHelp = '소리를 내지 못했습니다. 다시 누르거나 다른 메트로놈 소리를 골라 주세요.';
 const mixHelp = '이 음악은 메트로놈과 함께 들을 수 없습니다.';
 
 // 메트로놈의 박 번호와 곡 시각을 마디로 잇는다. 마디 사이 빈 시간은 없는 것으로 본다.
@@ -26,9 +26,15 @@ export function beatMap(bars, beats, duration) {
 }
 
 // 음악과 함께 칠 박의 곡 시각. 마디 시작마다 다시 맞춘다.
-export function clickTimes(bars, beats, duration, split = 1) {
+// tempo면 첫 마디 앞의 전주에도 같은 간격으로 이어 친다.
+export function clickTimes(bars, beats, duration, split = 1, tempo = false) {
   const count = beats * split;
-  return bars.flatMap(({ start }, i) => {
+  const gap = tempo && bars[1] ? (bars[1].start - bars[0].start) / count : Infinity;
+  const intro = Array.from({ length: Math.floor((bars[0].start + 1e-6) / gap) }, (_, i) => {
+    const n = (count - 1 - i % count);
+    return { time: bars[0].start - (i + 1) * gap, beat: Math.floor(n / split), part: n % split, split };
+  }).reverse();
+  return intro.concat(bars.flatMap(({ start }, i) => {
     const end = bars[i + 1]?.start ?? endSec(bars, i, duration);
     const next = i === 0 && start === 0 && bars[1] ? endSec(bars, 1, duration) - end : 0;
     // 0초에서 잘린 짧은 첫 마디는 다음 마디의 박 간격으로 뒤에서부터 센다.
@@ -36,7 +42,7 @@ export function clickTimes(bars, beats, duration, split = 1) {
     return Array.from({ length: count }, (_, n) => ({
       time: end - length * (count - n) / count, beat: Math.floor(n / split), part: n % split, split,
     })).filter(({ time }) => time >= start - 1e-6);
-  });
+  }));
 }
 
 // 함께 들을 때 둘을 더해도 1을 넘어 깨지지 않게 같은 비율로 줄인다. 둘 다 1이면 반씩이다.
@@ -143,14 +149,14 @@ export function createPlayer(video, { onTime, onCount, onLead, onError, onStop, 
     if (engine === 'song') {
       heard = wanted();
       looper.start(sec, at);
-      if (plan) clicks = metronome.follow({ clicks: clickTimes(plan.bars, plan.beats, video.duration, plan.split), anchor: looper.anchor });
+      if (plan) clicks = metronome.follow({ clicks: clickTimes(plan.bars, plan.beats, video.duration, plan.split, plan.tempo), anchor: looper.anchor });
     } else {
       map = beatMap(plan.bars, plan.beats, video.duration);
       if (hasRange()) metronome.setLoop(map.beat(loop.a), map.beat(loop.b));
       else metronome.setLoop(null);
       clicks = metronome.start({ bpm: tempo(), beats: plan.beats, split: plan.split, from: map.beat(sec), at });
     }
-    clicks?.catch(() => { if (!signal.aborted) fail(clickHelp); });
+    Promise.all([clicks, wake()]).catch(() => { if (!signal.aborted) fail(clickHelp); });
   }
 
   function launch(kind, sec, at) {
@@ -350,8 +356,8 @@ export function createPlayer(video, { onTime, onCount, onLead, onError, onStop, 
       const { music, click: loud } = mixVolumes(chosen.volumes);
       counter.setVolume(plan?.mixed ? loud || music : 1);
       const context = audio();
-      const ready = Promise.all([chosen.sound && counter.setSound(chosen.sound), context.resume()]).then(() => true);
-      if (!await Promise.race([ready, wait(2, signal)]) || signal.aborted) return 0;
+      const ready = Promise.all([chosen.sound && counter.setSound(chosen.sound), wake()]).then(() => true);
+      if (!await Promise.race([ready, wait(3, signal)]) || signal.aborted) return 0;
       const at = context.currentTime + 0.1;
       const clicks = times.map((time, beat) => ({ time, beat, part: 0, split: 1 }));
       await counter.follow({ clicks, anchor: { at, a: 0, b: length, rate: loop.rate, loop: false } });

@@ -1,5 +1,5 @@
 // 메트로놈. 타이머는 예약만 하고 소리는 오디오 시계가 정확한 시각에 낸다.
-import { audio, heardAt } from './sound.js';
+import { audio, awake, heardAt, wake } from './sound.js';
 
 // weak: 여린 소리 파일(<id>_weak.wav)이 따로 있다. 없으면 같은 소리를 낮게 낸다.
 export const CLICKS = [
@@ -177,15 +177,15 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
     const mine = turn;
     running = true;
     context = audio(); // 누르는 동작 안이어야 하므로 await보다 먼저
-    if (!out) {
+    if (out?.context !== context) {
       out = new GainNode(context, { gain: volume });
       out.connect(context.destination);
     }
     // 다 준비됐으면 기다리지 않는다. 음악의 첫 박을 놓치지 않으려는 것이다.
-    if (loadedId !== sound || context.state !== 'running') {
+    if (loadedId !== sound || !awake()) {
       try {
         const id = sound;
-        const [loaded] = await Promise.all([load(id), context.resume()]);
+        const [loaded] = await Promise.all([load(id), wake()]);
         if (mine !== turn) return false;
         if (id === sound) [buffers, loadedId] = [loaded, id];
         else buffers ??= loaded; // 새로 고른 소리는 setSound가 이어서 바꾼다.

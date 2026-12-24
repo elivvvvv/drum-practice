@@ -2324,6 +2324,57 @@ const watchBars = `(() => {
 
 const bpmNow = () => run(`+document.querySelector('#click-bpm').value`);
 const accented = () => run(`document.querySelector('#click-accent').checked`);
+// iOS가 소리 장치를 멈춘 채 돌려줄 때: 알려 주고, 다시 누르거나 화면을 나갔다 오면 새 장치로 소리가 난다.
+async function soundStuck() {
+  const stuck = `(() => {
+    window.made = 0; window.hits = 0;
+    const Real = AudioContext;
+    window.AudioContext = class extends Real {
+      constructor(...args) { super(...args); this.bad = window.sick; made++; }
+      get state() { return this.bad ? 'interrupted' : super.state; }
+      resume() { return this.bad ? new Promise(() => {}) : super.resume(); }
+    };
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) { if (this.buffer?.duration < 2) hits++; return start.apply(this, args); };
+  })()`;
+  await open();
+  await run(stuck);
+  await run('window.sick = true');
+  await tap('#open-click');
+  await tap('#click-start');
+  await until(`document.querySelector('#click-state').textContent.startsWith('소리를 내지 못했습니다')`);
+  assert.equal(await text('#click-start'), '시작');
+  await check('소리 장치 멈춤');
+  await run('window.sick = false');
+  await tap('#click-start');
+  await until('hits > 2');
+  assert.equal(await text('#click-start'), '멈추기');
+  // 화면을 나갔다 오면 새 장치를 쓴다.
+  const before = await run('made');
+  await run(`(() => { Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); hits = 0; })()`);
+  assert.equal(await text('#click-start'), '시작');
+  await tap('#click-start');
+  await until('hits > 2');
+  assert.equal(await run('made'), before + 1);
+  await tap('#click-start');
+  await tap('#close-click');
+  // 연습 화면도 같다.
+  await openSong('<b>시험</b> 곡');
+  await practiceReady();
+  await tap('#click-toggle');
+  await run(`document.querySelector('#click-mode [data-mode="click"]').click()`);
+  await tap('#close-click');
+  await run(`window.sick = true; Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); delete document.hidden; hits = 0;`);
+  await tap('#play-toggle');
+  await until(`document.querySelector('#toast').checkVisibility() && document.querySelector('#toast').textContent.includes('소리를 내지 못했습니다')`);
+  await check('연습 소리 장치 멈춤');
+  await run('window.sick = false');
+  await tap('#play-toggle');
+  await until('hits > 2');
+  await tap('#play-toggle');
+  await tap('#back-to-songs');
+}
+
 async function homeMetronome() {
   await open();
   await run(spySounds);
@@ -2603,7 +2654,7 @@ async function metronomePractice() {
   await run(`window.realFetch = fetch; window.fetch = (url, ...rest) => String(url).includes('claves') ? Promise.reject(new Error('끊김')) : realFetch(url, ...rest)`);
   await run(`document.querySelector('[data-sound="claves"]').scrollIntoView({ block: 'center' })`);
   await tap('[data-sound="claves"]');
-  await until(`document.querySelector('#click-state').checkVisibility() && document.querySelector('#click-state').textContent.startsWith('소리를 읽지 못했습니다')`);
+  await until(`document.querySelector('#click-state').checkVisibility() && document.querySelector('#click-state').textContent.startsWith('소리를 내지 못했습니다')`);
   await check('연습 소리 오류');
   await run('window.fetch = realFetch');
   await run(`document.querySelector('[data-sound="woodblock"]').scrollIntoView({ block: 'center' })`);
@@ -4314,7 +4365,8 @@ async function leadBar() {
   await done();
   const mixed = await clicks();
   steady(mixed.slice(0, 4), 0.25);
-  near([await run(`sounds.find(({ short }) => !short).when`), mixed[4]], [mixed[0] + 1, mixed[0] + 2], 0.002);
+  near([await run(`sounds.find(({ short }) => !short).when`), mixed[4]], [mixed[0] + 1, mixed[0] + 1], 0.002);
+  steady(mixed.slice(4), 0.125); // BPM을 아는 곡은 전주에서도 메트로놈이 이어진다.
   await tap('#play-toggle');
 
   // 반복: 처음에만 세고 바퀴가 돌 때는 세지 않는다.
@@ -4672,7 +4724,7 @@ try {
   await resize(width, height);
   await open();
   await touchSettings();
-  for (const part of [newSong, practice, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, bpmCheck, repeatSigns, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, sheets, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+  for (const part of [newSong, practice, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, bpmCheck, repeatSigns, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, soundStuck, sheets, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }

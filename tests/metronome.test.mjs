@@ -6,12 +6,15 @@ let sources = [];
 let ticks = new Set();
 let broken = false;
 let gate = null;
+let frozen = false;
+let closed = 0;
 class FakeContext extends EventTarget {
   state = 'running';
   currentTime = 10;
   outputLatency = 0.03;
   destination = {};
-  async resume() {}
+  async resume() { if (!frozen) this.currentTime += 0.001; } // 장치가 켜지면 시계가 간다.
+  async close() { closed++; }
 }
 class FakeNode {
   constructor(context, options) { Object.assign(this, options, { context }); }
@@ -55,6 +58,7 @@ beforeEach(() => {
   ticks = new Set();
   broken = false;
   gate = null;
+  frozen = false;
   context.state = 'running';
 });
 
@@ -388,5 +392,23 @@ test('follow: 준비돼 있으면 바로 시작하는 음악의 첫 박도 나�
   assert.equal(ticks.size, 0);
   void metro.follow({ clicks: [], anchor: { at: again, a: 0, b: 4, rate: 1, loop: true } }); // 박이 없어도 멎지 않는다.
   run(1);
+  metro.stop();
+});
+
+test('소리 장치가 멈춰 있으면 조용히 있지 않고 알리고, 다시 누르면 새 장치로 낸다', async () => {
+  const metro = createMetronome();
+  context.state = 'interrupted';
+  await assert.rejects(metro.start({ bpm: 120, beats: 4 }), /멈춰/);
+  assert.equal(metro.running, false);
+  assert.equal(sources.length, 0);
+  // running이라고 하면서 시계가 가지 않을 때
+  context.state = 'running';
+  frozen = true;
+  await assert.rejects(metro.start({ bpm: 120, beats: 4 }), /멈춰/);
+  frozen = false;
+  const before = closed;
+  assert.equal(await metro.start({ bpm: 120, beats: 4 }), true);
+  assert.equal(closed, before + 1);
+  assert.ok(heard().length > 0);
   metro.stop();
 });
