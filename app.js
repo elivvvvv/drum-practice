@@ -3306,7 +3306,7 @@ function updateControls() {
   const range = ready ? loopRange() : null;
   const name = range && rangeName(range);
   tip.textContent = picking
-    ? name ? `${name}를 골랐습니다. 더 누르면 넓어집니다.` : '반복할 마디를 악보에서 누르세요.'
+    ? name ? `${name}를 골랐습니다. 더 누르면 넓어집니다.` : '반복할 마디를 누르거나 쭉 끄세요.'
     : name ? `${name} 반복 중` : hasLoop() ? `${cur.loop.a.toFixed(1)}–${cur.loop.b.toFixed(1)}초 반복 중` : '';
 }
 
@@ -3504,8 +3504,7 @@ on('#loop-toggle', 'click', () => {
   markLoop();
 });
 // 도돌이표로 여러 번 치는 마디는 지금(또는 먼저 고른 마디)에서 가장 가까운 차례를 고른다.
-function nearestBar(num) {
-  const from = picking?.first ?? Math.max(0, barAt(player.time));
+function nearestBar(num, from = picking?.first ?? Math.max(0, barAt(player.time))) {
   return barNumbers().reduce((best, other, i) => (other === num && (best < 0 || Math.abs(i - from) < Math.abs(best - from)) ? i : best), -1);
 }
 /* 필기: 펜을 대면 바로 써지고, 손가락은 악보를 움직이거나 마디를 누르는 데만 쓴다. */
@@ -3660,11 +3659,51 @@ on('#pen-undo', 'click', () => {
 
 let press = null; // 한 쪽 보기에서 누르기 시작한 자리
 let dragged = false;
+let pull = null; // 반복할 마디를 끌어서 고르는 중. before는 끌기 전에 골라 둔 것
+
+function movePull({ clientX, clientY }) {
+  if (!picking) return void (pull = null);
+  if (!pull.moved && Math.hypot(clientX - pull.x, clientY - pull.y) <= 10) return;
+  pull.moved = true;
+  // 줄 사이 빈 곳에서는 마지막으로 지난 마디를 그대로 둔다.
+  const hit = document.elementFromPoint(clientX, clientY)?.closest('#sheet .hit-bar');
+  const index = hit ? nearestBar(Number(hit.dataset.num), pull.from) : pull.last;
+  if (index === pull.last && picking !== pull.before) return;
+  pull.last = index;
+  picking = { first: Math.min(pull.from, index), last: Math.max(pull.from, index) };
+  updateControls();
+  markLoop();
+}
+
+sheet.addEventListener('pointermove', (event) => { if (pull?.id === event.pointerId) movePull(event); });
+sheet.addEventListener('pointercancel', (event) => {
+  if (pull?.id !== event.pointerId) return;
+  if (picking && pull.moved) {
+    picking = pull.before;
+    updateControls();
+    markLoop();
+  }
+  pull = null;
+});
 sheet.addEventListener('pointerdown', (event) => {
+  if (!event.isPrimary) return;
   dragged = false;
+  const bar = picking && !event.button && !penBusy() && event.target.closest('.hit-bar');
+  if (bar) {
+    const from = nearestBar(Number(bar.dataset.num));
+    pull = { id: event.pointerId, x: event.clientX, y: event.clientY, from, last: from, before: picking, moved: false };
+    press = null;
+    return;
+  }
   press = event.isPrimary && !event.button && onPaper() && !paperView && !penBusy() ? { x: event.clientX, y: event.clientY } : null;
 });
 sheet.addEventListener('pointerup', (event) => {
+  if (pull?.id === event.pointerId) {
+    movePull(event);
+    dragged = Boolean(pull?.moved);
+    pull = null;
+    return;
+  }
   if (!press || penBusy()) return;
   const x = event.clientX - press.x;
   const y = event.clientY - press.y;
