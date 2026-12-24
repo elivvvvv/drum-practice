@@ -1008,8 +1008,10 @@ const asWritten = (lines) => lines.map(({ pageId, x, y, w, h, count, cells, grou
 const perform = (song) => expand(song.written, song.again).map((row) => ({ ...row, start: null }));
 const linesState = ({ written, lines, again, tempo, first, manual, origin }) => ({ written, lines, again, tempo, first, manual, origin });
 
+const unevenCells = (line) => line.cells?.some(({ w }) => Math.abs(w - line.w / line.count) > line.w * 0.001);
+
 function scoreOf({ written, again }) {
-  if (!hasMarks(written) && !written.some(({ groups }) => groups)) return null;
+  if (!hasMarks(written) && !written.some((line) => line.groups || unevenCells(line))) return null;
   return { lines: written.map(({ id, ...line }) => line), ...again && { again } };
 }
 
@@ -1023,13 +1025,13 @@ function setWritten(song, written, options) {
   retime(song);
 }
 
-function moveStarts(song, written, { again = song.again, reorder = false } = {}) {
+function moveStarts(song, written, { again = song.again, reorder = false, widthsOnly = false } = {}) {
   const old = reorder ? beforeMarks.lines : song.lines;
   Object.assign(song, { written, again });
   const rows = perform(song);
   const same = (a, b) => a?.id === b?.id && a?.played.join() === b?.played.join();
-  const keep = (row, { start, end, bars, cells }) => {
-    const next = { ...row, start, ...end !== undefined && { end } };
+  const keep = (row, { start, end, first, lead, bars, cells }) => {
+    const next = { ...row, start, ...end !== undefined && { end }, ...widthsOnly && first !== undefined && { first }, ...widthsOnly && lead && { lead } };
     if (bars) next.bars = bars.map((bar, i) => {
       const { x, y, w, h } = row.cells[i];
       const old = cells[i];
@@ -1037,6 +1039,10 @@ function moveStarts(song, written, { again = song.again, reorder = false } = {})
     });
     return next;
   };
+  if (widthsOnly) {
+    song.lines = rows.map((row, i) => keep(row, old[i]));
+    return;
+  }
   if (reorder) {
     let n = 0;
     while (n < rows.length && same(rows[n], old[n])) n++;
@@ -1155,6 +1161,10 @@ function place(node, { x, y, w, h }) {
   return node;
 }
 
+function placeBarEdge(edge, cell, line) {
+  edge.style.left = `${(cell.x - line.x) / line.w * 100}%`;
+}
+
 function renderLines() {
   endDrag();
   const { written: lines, pages } = cur;
@@ -1165,13 +1175,14 @@ function renderLines() {
   // 첫 줄이 긴 쉼표면 그 마디 수를 다음 줄에 쓰지 않는다.
   perLine = defaultLineCount(lines, lines.length && cur.emptyLineCount > 8 ? 4 : cur.emptyLineCount);
   const markAction = hasMarks(lines) ? '반복 기호 고치기' : '반복 기호 넣기';
+  const pickHelp = '점선을 끌면 마디 폭을 바꿉니다. 상자는 끌어서 옮기고, 두 번 눌러 크기를 바꿉니다.';
   describe(picked ? `${pickedLine + 1}번째 줄은 몇 마디인가요?` : lines.length ? (cur.edit ? '틀린 줄을 고쳐 주세요' : '다음 줄도 톡 치세요') : '1번째 줄을 손가락으로 감싸 주세요',
-    picked ? `아래에서 이 줄만 바꿉니다. 쉬는 줄이면 쉬는 마디 수를 적으세요.${cur.edit ? '' : ' 맞으면 다음 줄을 톡 치세요.'} 상자를 끌면 옮겨지고, 두 번 누르면 크기를 바꿉니다.`
+    picked ? pickHelp
       : lines.length ? `표시한 줄을 눌러 마디 수를 고치세요. 빠진 줄은 톡 쳐서 넣고, 잘못 표시한 줄은 ✕로 지웁니다.${cur.edit ? '' : ' 상자를 끌면 옮겨지고, 두 번 누르면 크기를 바꿉니다.'}`
         : '줄의 왼쪽 위에서 오른쪽 아래로 쭉 그으세요. 첫 줄의 기본 마디 수는 아래에서 정합니다.');
   if (marking) describe('기호가 있는 마디를 누르세요', `연주 순서: ${orderText(cur.lines, lines)}`);
-  if (resizing) describe(`${pickedLine + 1}번째 줄 크기를 바꿉니다`, '파란 손잡이를 끌어 맞추세요. 다 고쳤으면 상자 밖을 한 번 누르세요.');
-  if (grouped && !resizing) describe(`${pickedLine + 1}번째 줄의 칸을 확인하세요`, '칸마다 마디 수를 고칩니다. 상자를 끌면 옮겨지고, 두 번 누르면 크기를 바꿉니다.');
+  if (resizing) describe(`${pickedLine + 1}번째 줄 크기를 바꿉니다`, '파란 손잡이를 끌면 크기, 상자 안을 끌면 자리가 바뀝니다. 다 고쳤으면 상자 밖을 한 번 누르세요.');
+  if (grouped && !resizing) describe(`${pickedLine + 1}번째 줄의 칸을 확인하세요`, pickHelp);
   if (groupEdit) describe(`${pickedLine + 1}번째 줄의 칸을 고칩니다`, '칸을 눌러 마디 수를 바꾸세요. 칸 사이의 손잡이를 끌면 폭을 바꿉니다.');
   const problem = problemOf(lines);
   say(problem, 'error');
@@ -1189,7 +1200,9 @@ function renderLines() {
     const box = place(element('div', { className: index === pickedLine ? 'box picked' : 'box' },
       ...edges.map((cell, i) => {
         const edge = element('u', { className: boundaries.has(i + 1) ? 'group-edge' : '' });
-        edge.style.left = `${(cell.x - line.x) / line.w * 100}%`;
+        edge.classList.toggle('bar-edge', index === pickedLine && !marking && !resizing && !groupEdit &&
+          (!line.groups || boundaries.has(i + 1)));
+        placeBarEdge(edge, cell, line);
         return edge;
       }), element('b', { textContent: index + 1 })), line);
     box.dataset.line = index;
@@ -1212,7 +1225,7 @@ function renderLines() {
   $('#group-summary').hidden = !grouped || Boolean(groupEdit);
   $('#group-summary').textContent = grouped ? `${picked.count}마디 · ${picked.groups.length}칸` : '';
   $('#open-groups').hidden = !picked || marking || resizing || Boolean(groupEdit);
-  $('#open-groups').textContent = grouped ? '칸 고치기' : '칸 나누기';
+  $('#open-groups').textContent = grouped ? '칸 고치기' : picked && unevenCells(picked) ? '똑같이 나누기' : '칸 나누기';
   $('#group-actions').hidden = !groupEdit;
   $('#open-marks').hidden = marking || Boolean(groupEdit) || !lines.length;
   $('#open-marks').textContent = markAction;
@@ -1250,11 +1263,13 @@ function changeLines(lines, options) {
   void saveDraft();
 }
 
-function undoLines(message, song, old, box) {
+function undoLines(message, song, old, box, restore) {
   toast(message, () => {
     if (cur !== song || step !== 'lines' || $('#step').hidden) return;
-    if (cur.written[pickedLine]?.id !== old.written[pickedLine]?.id) clearLinePick();
+    if (resizing) followResize(cur.written[pickedLine].id, old.written);
+    else if (cur.written[pickedLine]?.id !== old.written[pickedLine]?.id) clearLinePick();
     Object.assign(cur, old);
+    restore?.();
     if (box) lastBox = box;
     renderLines();
     void saveDraft();
@@ -1292,10 +1307,11 @@ function changeCount(count, selected) {
   if (!was.seen.has(marksKey(picked))) was.line = { ...was.line, marks: undefined };
   const { cells, ...rest } = picked;
   const next = { ...rest, count, ...rest.marks && { marks: rest.marks.map((mark) => ({ ...mark, bar: Math.min(mark.bar, count - 1) })) } };
-  // 원래 마디 수로 돌아오면 당겨진 기호와 마디 칸도 제자리로 간다.
-  if (count === was.line.count) {
-    const { marks, cells: old, x, y, w, h } = was.line;
-    if (marks) next.marks = marks;
+  // 원래 마디 수로 돌아오면 당겨진 기호를 되살린다. 폭은 마지막으로 고친 마디 수에서 되살린다.
+  if (count === was.line.count && was.line.marks) next.marks = was.line.marks;
+  const layout = was.layout ?? was.line;
+  if (count === layout.count) {
+    const { cells: old, x, y, w, h } = layout;
     if (old && [x, y, w, h].join() === [picked.x, picked.y, picked.w, picked.h].join()) next.cells = old;
   }
   was.seen.add(marksKey(next));
@@ -1368,6 +1384,7 @@ const groupWithCount = (box, count) => ({ ...box, count, initial: count });
 on('#open-groups', 'click', () => {
   const line = cur.written[pickedLine];
   if (!line || marking || resizing || groupEdit) return;
+  if (!line.groups && unevenCells(line)) return applyWidths(pickedLine, undefined, '마디 폭을 똑같이 나눴습니다.');
   const groups = line.groups ? groupsOf(line) : [line];
   groupEdit = {
     groups: groups.map(({ x, w, count }) => groupWithCount({ x, w }, count)),
@@ -1530,36 +1547,97 @@ const clampPoint = (event) => {
 function endDrag() {
   if (!drag) return;
   drag.ghost?.remove();
-  if (drag.moving) {
+  if (drag.kind === 'widths') placeBarEdges(drag, cellsOf(drag.line));
+  if (drag.kind === 'move') {
     place(drag.node, drag.line);
     drag.node.classList.toggle('picked', pickedLine === drag.index);
   }
   drag = null;
 }
 
-function previewMove({ clientX, clientY }) {
+function placeBarEdges({ edges, line }, cells) {
+  edges.forEach((edge, i) => placeBarEdge(edge, cells[i + 1], line));
+}
+
+function barEdgeAt({ line, node, edges }, x) {
+  const parts = line.groups ? groupsOf(line) : cellsOf(line).map((cell, first) => ({ ...cell, first, count: 1 }));
+  const scale = line.w / node.clientWidth;
+  let nearest = null;
+  let distance = Infinity;
+  for (let i = 1; i < parts.length; i++) {
+    const [left, right] = [parts[i - 1], parts[i]];
+    const edge = edges[right.first - 1];
+    const gap = Math.abs(x - edge.getBoundingClientRect().left);
+    if (gap < distance && gap <= Math.min(16, Math.min(left.w, right.w) / (3 * scale))) {
+      nearest = { left, right, scale };
+      distance = gap;
+    }
+  }
+  return nearest;
+}
+
+function resizedCells({ line, edge: { left, right, scale } }, dx) {
+  const min = line.w * 0.02;
+  const by = Math.max(Math.min(min, left.w) - left.w, Math.min(right.w - Math.min(min, right.w), dx * scale));
+  if (!by) return null;
+  const cells = [...cellsOf(line)];
+  for (const { x, w, first, count } of [{ ...left, w: left.w + by }, { ...right, x: right.x + by, w: right.w - by }]) {
+    const widths = splitBox({ x, w }, count);
+    widths.forEach(({ x, w }, i) => { cells[first + i] = { ...cells[first + i], x, w }; });
+  }
+  return cells;
+}
+
+function applyWidths(index, cells, message = '마디 폭을 바꿨습니다.') {
+  const { cells: _, ...line } = cur.written[index];
+  const next = { ...line, ...cells && { cells } };
+  const old = { ...linesState(cur), changed: cur.changed };
+  const was = countWas.get(line.id);
+  if (was) countWas.set(line.id, { ...was, layout: next, seen: new Set(was.seen) });
+  lastLineTap = null;
+  moveStarts(cur, cur.written.with(index, next), { widthsOnly: true });
+  cur.changed = true;
+  renderLines();
+  void saveDraft();
+  undoLines(message, cur, old, undefined, () => {
+    if (was) countWas.set(line.id, was);
+    else countWas.delete(line.id);
+  });
+}
+
+function previewLineDrag({ clientX, clientY }) {
   const dx = clientX - drag.x;
   const dy = clientY - drag.y;
-  if (!drag.moving && Math.hypot(dx, dy) <= 8) return null;
-  drag.moving = true;
-  lastLineTap = null;
+  if (!drag.kind) {
+    if (Math.hypot(dx, dy) <= 8) return null;
+    drag.kind = drag.edge && Math.abs(dx) > Math.abs(dy) ? 'widths' : 'move';
+    lastLineTap = null;
+  }
+  if (drag.kind === 'widths') return resizedCells(drag, dx);
   const { width, height } = paper.getBoundingClientRect();
   return moveBox(drag.line, dx / width, dy / height);
 }
 
+function followResize(id, written) {
+  const index = written.findIndex((line) => line.id === id);
+  if (index < 0) clearLinePick();
+  else pickedLine = index;
+}
+
 function applyMove(index, line, box) {
   if (cur.written[index] !== line) return;
-  clearLinePick();
+  if (!resizing) clearLinePick();
   if (box.x === line.x && box.y === line.y) return renderLines();
   const changed = moveLines(cur.written, cur.lines, index, box, cur.pages.map(({ id }) => id));
   if (!changed) {
     renderLines();
     return toast('다른 줄과 겹쳐서 위치를 그대로 두었습니다.');
   }
-  const old = linesState(cur);
+  const old = { ...linesState(cur), changed: cur.changed };
   cur.lines = changed.lines;
   if (changed.reordered) setWritten(cur, changed.written);
   else cur.written = changed.written;
+  if (resizing) followResize(line.id, cur.written);
   cur.changed = true;
   renderLines();
   void saveDraft();
@@ -1567,11 +1645,12 @@ function applyMove(index, line, box) {
 }
 
 paper.addEventListener('pointerdown', (event) => {
-  if (marking || resizing || groupEdit || drag || !event.isPrimary || event.button !== 0) return;
+  if (marking || groupEdit || drag || !event.isPrimary || event.button !== 0) return;
   $('#count').blur();
   const start = clampPoint(event);
   if (!start) return;
   const index = lineAt(cur.written, cur.pages[pageIndex].id, start);
+  if (resizing && index !== pickedLine) return;
   drag = { id: event.pointerId, start, index };
   if (index >= 0) Object.assign(drag, {
     line: cur.written[index], node: $(`.box[data-line="${index}"]`), x: event.clientX, y: event.clientY,
@@ -1580,14 +1659,19 @@ paper.addEventListener('pointerdown', (event) => {
     drag.ghost = element('div', { className: 'box ghost' });
     $('#boxes').append(place(drag.ghost, boxFrom(start, start)));
   }
+  if (!resizing && index >= 0 && index === pickedLine) {
+    drag.edges = [...drag.node.querySelectorAll('u')];
+    drag.edge = barEdgeAt(drag, event.clientX);
+  }
   paper.setPointerCapture(event.pointerId);
 });
 paper.addEventListener('pointermove', (event) => {
   if (drag?.id !== event.pointerId) return;
   if (drag.ghost) place(drag.ghost, boxFrom(drag.start, clampPoint(event)));
   else {
-    const box = previewMove(event);
-    if (box) place(drag.node, box).classList.add('picked');
+    const next = previewLineDrag(event);
+    if (drag.kind === 'widths') placeBarEdges(drag, next ?? cellsOf(drag.line));
+    else if (next) place(drag.node, next).classList.add('picked');
   }
 });
 paper.addEventListener('pointerup', (event) => {
@@ -1595,9 +1679,12 @@ paper.addEventListener('pointerup', (event) => {
   if (step !== 'lines' || $('#step').hidden) return endDrag();
   const { index: hit, line, start } = drag;
   if (hit >= 0) {
-    const box = previewMove(event);
+    const next = previewLineDrag(event);
+    const { kind } = drag;
     endDrag();
-    if (box) return applyMove(hit, line, box);
+    if (kind === 'widths') return next && applyWidths(hit, next);
+    if (next) return applyMove(hit, line, next);
+    if (resizing) return;
     const now = performance.now();
     resizing = lastLineTap?.index === hit && now - lastLineTap.at <= 400;
     pickedLine = resizing || pickedLine !== hit ? hit : null;
@@ -1688,16 +1775,15 @@ function resizeHandle(box, index, edge, label) {
 document.addEventListener('pointerdown', (event) => {
   if (step !== 'lines' || $('#step').hidden || !event.isPrimary || event.button !== 0) return;
   if (!paper.contains(event.target)) lastLineTap = null;
-  if (!resizing || event.target.closest('.resize-handle, #bar-count')) return;
+  if (!resizing || event.target.closest('.resize-handle, #bar-count, #toast button')) return;
   const { x, y, width, height } = $('.box.resizing').getBoundingClientRect();
   const inside = event.clientX >= x && event.clientX <= x + width &&
     event.clientY >= y && event.clientY <= y + height;
-  if (!inside) {
-    $('#count').blur();
-    clearLinePick();
-    renderLines();
-    if (event.target.closest('button')) return;
-  }
+  if (inside) return;
+  $('#count').blur();
+  clearLinePick();
+  renderLines();
+  if (event.target.closest('button')) return;
   event.preventDefault();
   event.stopPropagation();
 }, { capture: true });

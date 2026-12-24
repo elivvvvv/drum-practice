@@ -169,6 +169,10 @@ input.num[type='number'] {
 .box u { position: absolute; top: 0; bottom: 0; border-left: 1.5px dashed var(--red); opacity: 0.55; }
 .box.picked u { border-color: var(--blue); }
 .box u.group-edge { border-left: 2px solid; border-color: inherit; opacity: 1; }
+.box u.bar-edge::after {
+  position: absolute; left: 0; bottom: 0; width: 10px; height: 10px; transform: translate(-50%, 50%);
+  border-radius: 50%; background: var(--blue); pointer-events: none; content: '';
+}
 .box button { position: absolute; left: calc(100% - 7px); top: 50%; display: grid; place-items: center; width: 48px; height: 44px; min-height: 0; padding: 0; transform: translateY(-50%); border: 0; background: none; pointer-events: auto; color: #fff; font-size: 15px; line-height: 1; }
 .box button::before { grid-area: 1 / 1; width: 32px; height: 32px; border-radius: 50%; background: var(--ink); content: ''; }
 .box button:not(.resize-handle)::after { grid-area: 1 / 1; z-index: 1; content: '✕'; }
