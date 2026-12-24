@@ -1,5 +1,5 @@
 import { pack, rekey, unpack } from './backup.js';
-import { follow } from './beat.js';
+import { follow, steadyBpm } from './beat.js';
 import { openRepo } from './db.js';
 import { INK_WIDTH, inkPath, inkPoint, touchesInk } from './ink.js';
 import { createLooper } from './loop.js';
@@ -1941,9 +1941,51 @@ let syncStart = null; // 연주 순서의 줄과 그 줄 안의 마디
 let syncRate = 1; // 맞추는 동안만 쓰는 빠르기. 시각은 원래 음악 기준이라 느리게 쳐도 그대로 맞다.
 
 let fillJob = null;
+let anchorBars = null; // 마지막으로 소리에 맞춘 자리가 첫 마디에서 몇 마디 뒤인지
 let waveform;
 const analyses = new WeakMap();
 const inSync = () => cur && step === 'sync' && !$('#step').hidden;
+
+// 적은 BPM이 음원과 달라 뒤로 갈수록 밀릴 때만 음원의 BPM을 준다. 재는 동안 화면이 잠깐 멎으므로 재생 중에는 재지 않는다.
+function songBpm() {
+  const entry = analyses.get(cur.media);
+  if (!cur.tempo || !entry?.result) return null;
+  const { bpm } = cur.tempo;
+  const { strength } = entry.result;
+  entry.bpms ??= new Map();
+  if (!entry.bpms.has(bpm)) {
+    if (player.playing) return null;
+    entry.bpms.set(bpm, steadyBpm(strength, ANALYSIS_FPS, bpm));
+  }
+  const found = entry.bpms.get(bpm);
+  return found && Math.abs(1 - bpm / found) * strength.length / ANALYSIS_FPS > 0.15 ? found : null;
+}
+
+function renderBpmCheck() {
+  if (document.activeElement === $('#bpm')) return; // 적는 중에는 재지 않는다.
+  const found = songBpm();
+  $('#bpm-check').hidden = found === null;
+  if (found === null) return;
+  $('#bpm-check span').textContent = `음원은 ${found}입니다`;
+  $('#bpm-check button').textContent = `${found}${/[036]$/.test(found) ? '으로' : '로'} 바꾸기`;
+}
+
+on('#bpm-check button', 'click', () => {
+  const found = songBpm();
+  if (found === null) return;
+  player.pause();
+  const restore = syncUndo();
+  const { first, tempo } = cur;
+  // 소리에 맞춰 둔 마디는 그 자리에 두고 간격만 바꾼다.
+  if (first !== null) {
+    const bars = anchorBars ?? (first < 0 ? 1 : 0);
+    cur.first = first + bars * tempo.beats * (60 / tempo.bpm - 60 / found);
+  }
+  $('#bpm').value = found;
+  changeTempo();
+  void saveDraft();
+  toast(first === null ? 'BPM을 바꿨습니다.' : '모든 줄을 이 BPM으로 다시 맞췄습니다.', restore);
+});
 
 function analyze(media) {
   if (!analyses.has(media)) {
@@ -2003,6 +2045,7 @@ function retime(song) {
 function enterSync(rate = 1) {
   mountMedia();
   player.setMetronome(null);
+  anchorBars = null;
   syncRate = rate;
   player.setLoop({ ...NO_LOOP, rate });
   beats = cur.tempo?.beats ?? 4;
@@ -2043,7 +2086,10 @@ function enterSync(rate = 1) {
   });
   renderSync();
   if (analysis.result === undefined) void analysis.promise.then(() => {
-    if (inSync() && cur === song && cur.media === media) renderSyncWave();
+    if (inSync() && cur === song && cur.media === media) {
+      renderSyncWave();
+      renderBpmCheck();
+    }
   });
 }
 
@@ -2255,6 +2301,7 @@ function renderSync(followStart = false) {
     updateTuned();
   }
   renderSyncWave();
+  renderBpmCheck();
   if (enteringReview) $('#sync-ready').parentElement.scrollTop = 0;
 }
 
@@ -2310,6 +2357,7 @@ function moveWavePoint({ index, no, start }, time) {
   const restore = syncUndo();
   if (cur.tempo) {
     moveFirst(cur.first + (time - start));
+    anchorBars = barsBefore(index);
     toast('모든 줄을 함께 옮겼습니다.', restore);
   } else {
     const followStart = atSyncStart();
@@ -2358,6 +2406,8 @@ function playSync() {
   renderSync();
 }
 
+const barsBefore = (index) => cur.lines.slice(0, index).reduce((sum, { count }) => sum + count, 0);
+
 function tapFirst(time) {
   if (!cur.tempo || cur.first !== null) return;
   const offset = fillGroups(fillFrom)[fillGroup]?.offset ?? 0;
@@ -2369,6 +2419,7 @@ function tapFirst(time) {
   }
   const restore = syncUndo();
   cur.first = first;
+  anchorBars = barsBefore(fillFrom) + offset;
   tune();
   void saveDraft();
   toast(first < -0.3 ? '첫 마디를 짧게 맞췄습니다.' : '첫 박을 맞췄습니다.', restore);

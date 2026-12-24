@@ -99,3 +99,58 @@ export function follow(strength, fps, known, rest, beats) {
   }
   return Object.defineProperty(lines, 'beat', { value: best.beat });
 }
+
+// 적은 BPM 가까이(±8%)에서 음원의 빠르기를 잰다. 두 배나 절반은 찾지 않는다.
+// 끝까지 일정한 곡만 값을 주고, 흔들리거나 확실하지 않으면 null이다.
+export function steadyBpm(strength, fps, near) {
+  const seconds = strength.length / fps;
+  if (!(near >= 30 && near <= 300) || seconds < 40) return null;
+  const span = 8;
+  const count = Math.floor(seconds / span);
+  // 구간마다 박(1)과 반 박(2) 간격으로 접어 모은 벡터. 음원은 한 번만 훑으면 된다.
+  const fold = (bpm, part, from, to) => {
+    const turn = (2 * Math.PI * part * bpm) / 60 / fps;
+    const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
+    let [x, y] = [Math.cos(turn * from), Math.sin(turn * from)];
+    let [re, im, sum] = [0, 0, 0];
+    for (let i = from; i < to; i++) {
+      re += strength[i] * x;
+      im += strength[i] * y;
+      sum += strength[i];
+      [x, y] = [x * cos - y * sin, x * sin + y * cos];
+    }
+    return { re, im, sum };
+  };
+  const score = (bpm) => [1, 2].reduce((total, part) => {
+    const { re, im, sum } = fold(bpm, part, 0, strength.length);
+    return total + (sum ? Math.hypot(re, im) / sum : 0);
+  }, 0);
+  const peak = (from, to, step, strengthOnly = false) => {
+    let best = { bpm: from, value: -1 };
+    for (let bpm = from; bpm <= to; bpm += step) {
+      const value = score(bpm);
+      if (value > best.value) best = { bpm, value };
+    }
+    return strengthOnly ? best.value : best.bpm;
+  };
+  const coarse = 60 / seconds / 8; // 곡 전체에서 반 박이 1/4바퀴 어긋나는 간격
+  const found = peak(near * 0.92, near * 1.08, coarse);
+  const exact = peak(found - coarse, found + coarse, coarse / 20);
+  // 1.5배처럼 박이 가끔만 겹치는 빠르기에 걸렸으면 권하지 않는다.
+  const value = score(exact);
+  if ([2 / 3, 3 / 4, 4 / 3, 3 / 2].some((ratio) => peak(exact * ratio - coarse, exact * ratio + coarse, coarse / 2, true) > value)) return null;
+  const bpm = Math.abs(exact - Math.round(exact)) <= 0.05 ? Math.round(exact) : Math.round(exact * 10) / 10;
+
+  // 구간마다 박 자리가 곡 전체와 얼마나 다른지 본다.
+  const parts = Array.from({ length: count }, (_, i) => fold(exact, 2, i * span * fps, (i + 1) * span * fps))
+    .filter(({ re, im, sum }) => sum && Math.hypot(re, im) / sum > 0.15);
+  const all = parts.reduce(([re, im], part) => [re + part.re, im + part.im], [0, 0]);
+  const middle = Math.atan2(all[1], all[0]);
+  const half = 30 / exact;
+  const off = parts.map(({ re, im }) => {
+    const turn = (Math.atan2(im, re) - middle) / (2 * Math.PI);
+    return Math.abs(turn - Math.round(turn)) * half;
+  });
+  const steady = off.filter((sec) => sec <= 0.03).length;
+  return parts.length >= count * 0.8 && steady >= parts.length * 0.85 ? bpm : null;
+}

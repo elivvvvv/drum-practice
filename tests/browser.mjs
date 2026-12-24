@@ -1902,6 +1902,61 @@ async function waveDecodeFailure() {
   await tap('#step-exit');
 }
 
+async function bpmCheck() {
+  const title = 'BPM을 잘못 적은 곡';
+  await run(`(async () => {
+    const repo = await (await import('./db.js')).openRepo();
+    const page = { id: crypto.randomUUID(), mime: 'image/png', blob: await makePage(1) };
+    const media = { id: crypto.randomUUID(), mime: 'audio/mpeg', blob: makeSound(60) };
+    const step = 240 / 118;
+    const bars = Array.from({ length: 24 }, (_, i) => ({ id: crypto.randomUUID(), pageId: page.id,
+      x: .05 + i % 4 * .225, y: .1 + Math.floor(i / 4) * .13, w: .225, h: .08, start: 4 + i * step, end: i === 23 ? 4 + 24 * step : null, joinsNext: true }));
+    const song = { id: crypto.randomUUID(), title: '${title}', pageIds: [page.id], mediaId: media.id,
+      loop: { a: null, b: null, rate: 1, prepSec: 0 }, tempo: { bpm: 118, beats: 4 } };
+    await repo.addAll([{ song, assets: [page, media], bars: bars.map((bar) => ({ ...bar, songId: song.id })) }]);
+  })()`);
+  if (view === '전화') await resize(375, height);
+  await open();
+  await openSong(title);
+  const shown = () => run(`document.querySelector('#bpm-check').checkVisibility()`);
+  const bars = async () => (await stored(title)).bars.map(({ start }) => start).sort((a, b) => a - b);
+  const before = await stored(title);
+  await tap('#open-fix');
+  await tap('#fix-sync');
+  await ready();
+  await waveReady();
+  await until(`document.querySelector('#bpm-check').checkVisibility()`);
+  assert.equal(await text('#bpm-check span'), '음원은 120입니다');
+  assert.equal(await text('#bpm-check button'), '120으로 바꾸기');
+  await check('음원과 다른 BPM');
+  assert.deepEqual(await stored(title), before, '누르기 전에는 아무것도 바꾸지 않는다');
+  await tap('#bpm-check button');
+  assert.equal(await run(`document.querySelector('#bpm').value`), '120');
+  assert.equal(await shown(), false);
+  await toastClear();
+  await tap('#toast button');
+  assert.equal(await run(`document.querySelector('#bpm').value`), '118');
+  assert.equal(await shown(), true);
+  await typeBpm(121);
+  assert.equal(await text('#bpm-check button'), '120으로 바꾸기');
+  await typeBpm(60);
+  assert.equal(await shown(), false, '절반 BPM에는 권하지 않는다');
+  await typeBpm(118);
+  await tap('#bpm-check button');
+  await tap('#step-next');
+  await until(`!document.querySelector('#practice').hidden`);
+  near(await bars(), Array.from({ length: 24 }, (_, i) => 4 + i * 2), 0.001);
+  await tap('#open-fix');
+  await tap('#fix-sync');
+  await ready();
+  await waveReady();
+  await wait(300);
+  assert.equal(await shown(), false, '맞는 BPM에는 알림이 없다');
+  await tap('#step-back');
+  await tap('#back-to-songs');
+  if (view === '전화') await resize(width, height);
+}
+
 async function pickupBar() {
   const title = '짧은 첫 마디로 시작하는 곡';
   await run(`(async () => {
@@ -3452,7 +3507,9 @@ async function practice() {
   await checkDial('sync-', 125);
   // 고치기에서는 두 번 누르면 고치기를 열었을 때의 값으로 간다.
   await tap('#beats-less');
+  await run(`document.querySelector('#first-more').scrollIntoView({ block: 'nearest' })`);
   await tap('#first-more');
+  await run(`document.querySelector('#bpm').scrollIntoView({ block: 'nearest' })`);
   const [openFirst, openCount] = [3, await run(`document.querySelector('#tuned-count').value`)];
   await tapTwice('#bpm', true);
   assert.equal(await run(`document.querySelector('#bpm').value`), '240');
@@ -4615,7 +4672,7 @@ try {
   await resize(width, height);
   await open();
   await touchSettings();
-  for (const part of [newSong, practice, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, repeatSigns, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, sheets, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+  for (const part of [newSong, practice, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, bpmCheck, repeatSigns, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, sheets, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }

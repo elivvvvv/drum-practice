@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { follow, onsets } from '../beat.js';
+import { follow, onsets, steadyBpm } from '../beat.js';
 
 const rate = 11025;
 const fps = 100;
@@ -52,4 +52,18 @@ test('중간에 박 간격이 6% 길어지면 뒤쪽 줄의 power가 낮아진�
   const changed = follow(makeSound({ slow: true }), fps, taps(0.1, 0.12), rest, 4);
   assert.ok(changed.slice(0, 2).every(({ power }) => power > 0.5));
   assert.ok(changed.slice(3).every(({ power }, i) => power < 0.15 && power < regular[i + 3].power));
+});
+
+test('적은 BPM이 조금 틀리면 끝까지 일정한 음원의 BPM을 알려 준다', () => {
+  const strength = makeSound();
+  for (const near of [112, 119, 120, 121, 128]) assert.equal(steadyBpm(strength, fps, near), 120);
+});
+
+test('빠르기가 바뀌거나 박이 없거나 엉뚱한 BPM이면 권하지 않는다', () => {
+  for (const near of [113, 119, 120]) assert.equal(steadyBpm(makeSound({ slow: true }), fps, near), null);
+  assert.equal(steadyBpm(makeSound({ clicks: false }), fps, 120), null);
+  for (const near of [80, 90, 100, 137, 150, 170]) assert.equal(steadyBpm(makeSound(), fps, near), null);
+  // 절반과 두 배로 적은 곡에 원래 BPM을 권하지 않는다.
+  for (const near of [60, 240]) assert.ok([null, near].includes(steadyBpm(makeSound(), fps, near)));
+  assert.equal(steadyBpm(makeSound().subarray(0, 3000), fps, 119), null);
 });
