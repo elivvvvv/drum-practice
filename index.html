@@ -21,6 +21,7 @@
       </header>
       <p id="library-state" role="status">곡 목록을 불러오는 중입니다.</p>
       <button type="button" id="weak-all" hidden>약한 부분 연습하기<small></small></button>
+      <button type="button" id="open-drill" disabled>영상으로 드릴 만들기<small></small></button>
       <ul id="song-list" class="songs"></ul>
       <footer class="home-foot">
         <div>
@@ -353,6 +354,90 @@
       <output id="times"></output>
       <button type="button" id="times-more" aria-label="반복 늘리기">+</button>
     </div>
+  </dialog>
+  <dialog class="ask" id="drill-dialog" aria-labelledby="drill-heading">
+    <header class="ask-head">
+      <button type="button" class="ask-close" id="close-drill" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+      <h2 id="drill-heading" tabindex="-1" autofocus>영상으로 드릴 만들기</h2>
+    </header>
+    <div class="stack" id="drill-pick">
+      <p>손풀기 영상을 주면 악보와 연습곡을 만듭니다. 짧을수록 잘 읽습니다. 15분까지 됩니다.</p>
+      <button type="button" class="go" id="drill-choose">영상 파일 고르기</button>
+      <input type="file" id="drill-file" accept="video/*" hidden>
+      <label for="drill-link">유튜브·쇼츠·인스타 릴스 링크</label>
+      <div class="row">
+        <input id="drill-link" type="url" placeholder="여기를 눌러 붙여 넣기" autocomplete="off" autocapitalize="none" spellcheck="false">
+        <button type="button" id="drill-get">가져오기</button>
+      </div>
+    </div>
+    <div class="stack" id="drill-busy" hidden>
+      <p id="drill-progress" role="status"></p>
+      <button type="button" id="drill-cancel">취소</button>
+    </div>
+    <div class="stack" id="drill-review" hidden>
+      <div class="drill-pager">
+        <button type="button" id="drill-back" aria-label="앞 드릴">◀</button>
+        <output id="drill-page"></output>
+        <button type="button" id="drill-forward" aria-label="다음 드릴">▶</button>
+      </div>
+      <input type="text" id="drill-title" aria-label="드릴 이름" maxlength="40" autocomplete="off">
+      <p id="drill-unsure" class="warning"></p>
+      <div id="drill-score"><canvas role="img" aria-label="드릴 악보"></canvas></div>
+      <div class="drill-tempo">
+        <button type="button" id="drill-listen">들어 보기</button>
+        <div class="count" role="group" aria-label="BPM">
+          <button type="button" id="drill-slower" aria-label="5 느리게">−5</button>
+          <label class="num-unit"><input class="num" id="drill-bpm" type="number" inputmode="numeric" min="30" max="300" step="1" autocomplete="off" aria-label="BPM"><span aria-hidden="true">BPM</span></label>
+          <button type="button" id="drill-faster" aria-label="5 빠르게">+5</button>
+        </div>
+      </div>
+      <fieldset class="stack" id="drill-edit" aria-label="음표 고치기">
+        <div class="drill-pager">
+          <button type="button" id="drill-previous-note" aria-label="앞 음표">◀</button>
+          <output id="drill-note"></output>
+          <button type="button" id="drill-next-note" aria-label="다음 음표">▶</button>
+        </div>
+        <div class="seg" id="drill-hands" role="group" aria-label="손">
+          <button type="button" data-hand="R">R</button>
+          <button type="button" data-hand="L">L</button>
+          <button type="button" data-hand="B">양손</button>
+          <button type="button" data-hand="">없음</button>
+        </div>
+        <div class="drill-wrap" id="drill-drums" role="group" aria-label="악기">
+          <button type="button" data-drum="kick">킥</button>
+          <button type="button" data-drum="snare">스네어</button>
+          <button type="button" data-drum="rim">림</button>
+          <button type="button" data-drum="hihat">하이햇</button>
+          <button type="button" data-drum="hihat_open">열린 하이햇</button>
+          <button type="button" data-drum="hihat_pedal">발 하이햇</button>
+          <button type="button" data-drum="ride">라이드</button>
+          <button type="button" data-drum="crash">크래시</button>
+          <button type="button" data-drum="tom1">하이탐</button>
+          <button type="button" data-drum="tom2">미드탐</button>
+          <button type="button" data-drum="floor">플로어</button>
+        </div>
+        <div class="drill-wrap">
+          <button type="button" id="drill-accent">악센트</button>
+          <button type="button" id="drill-flam">플램</button>
+          <button type="button" id="drill-remove">음표 빼기</button>
+        </div>
+        <div class="drill-wrap" id="drill-splits" role="group" aria-label="이 박 나누기"><span>이 박 나누기</span>
+          <button type="button" data-split="1" aria-label="이 박 1개로">1</button>
+          <button type="button" data-split="2" aria-label="이 박 2개로">2</button>
+          <button type="button" data-split="3" aria-label="이 박 3개로">3</button>
+          <button type="button" data-split="4" aria-label="이 박 4개로">4</button>
+          <button type="button" data-split="6" aria-label="이 박 6개로">6</button>
+          <button type="button" data-split="8" aria-label="이 박 8개로">8</button>
+        </div>
+        <div class="drill-wrap">
+          <button type="button" id="drill-drop-bar">이 마디 빼기</button>
+          <button type="button" id="drill-undo">되돌리기</button>
+        </div>
+      </fieldset>
+      <button type="button" class="go" id="drill-save">이 드릴 저장</button>
+      <button type="button" class="plain" id="drill-new">다른 영상 읽기</button>
+    </div>
+    <p id="drill-state" role="status"></p>
   </dialog>
   <dialog class="ask" id="connect-dialog" aria-labelledby="connect-heading">
     <header class="ask-head">

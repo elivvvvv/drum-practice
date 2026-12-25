@@ -1,0 +1,165 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { validateBundle } from '../db.js';
+import { barTicks, beatsOf, drillBundle, dropBar, LEAD, METERS, readDrills, removeNote, setNote, splitBeat } from '../drill.js';
+import { HEADS, layoutDrill, noteAt, pieces } from '../drill-score.js';
+import { renderDrill, wavOf, RATE } from '../drill-sound.js';
+import { barsForRange } from '../timing.js';
+
+const note = (tick, dur, on = ['snare'], extra = {}) => ({ tick, dur, on, hand: '', accent: false, flam: false, seen: true, ...extra });
+// 한 마디를 같은 간격으로 채운다.
+const even = (step, meter = '4/4', extra = () => ({})) => ({ notes: Array.from({ length: barTicks(meter) / step }, (_, i) => note(i * step, step, ['snare'], extra(i))) });
+const read = (bars, extra = {}) => readDrills({ drills: [{ title: '싱글', bpm: 90, meter: '4/4', unsure: '', bars, ...extra }] }).drills[0];
+
+test('모든 박자표의 마디 길이와 박 수', () => {
+  assert.deepEqual(METERS.map(barTicks), [48, 72, 96, 120, 72, 108, 144]);
+  assert.deepEqual(METERS.map(beatsOf), [2, 3, 4, 5, 2, 3, 4]);
+});
+
+test('한 마디 드릴은 네 마디로 늘고, 합이 틀리면 짐작으로 표시한다', () => {
+  const drill = read([even(12)]);
+  assert.equal(drill.bars.length, 4);
+  assert.equal(drill.unsure, '');
+  assert.ok(drill.bars[0].notes.every(({ seen }) => seen));
+  const wrong = read([{ notes: [note(0, 24), note(24, 24)] }]);
+  assert.match(wrong.unsure, /박자/);
+  assert.ok(wrong.bars[0].notes.every(({ seen }) => !seen));
+  // 쉼(on이 빈 것)은 저장하지 않지만 길이에는 센다.
+  const rest = read([{ notes: [note(0, 24), note(24, 72, [])] }]);
+  assert.equal(rest.unsure, '');
+  assert.equal(rest.bars[0].notes.length, 1);
+});
+
+test('셋잇단과 32분음표는 그대로, 어긋난 자리는 마디 안에서 3의 배수로 맞춘다', () => {
+  assert.deepEqual(read([even(8)]).bars[0].notes.slice(0, 3).map((n) => n.tick), [0, 8, 16]);
+  assert.equal(read([even(3)]).bars[0].notes.length, 32);
+  const messy = read([{ notes: [note(0, 1), note(1, 8), note(9, 86), note(95, 1)] }]);
+  const ticks = messy.bars[0].notes.map((n) => n.tick);
+  assert.deepEqual(ticks, [0, 9, 93]);
+  assert.equal(messy.bars[0].notes[0].seen, false);
+});
+
+test('두 줄 악보의 같은 틱은 음 하나로 합치고 R과 L은 양손이 된다', () => {
+  const notes = [note(0, 24, ['snare'], { hand: 'R' }), note(0, 12, ['snare'], { hand: 'L' }), note(12, 12, ['snare'], { hand: 'L' }), note(24, 72, ['kick'], { hand: 'B' })];
+  const drill = read([{ notes }]);
+  assert.equal(drill.unsure, '');
+  assert.deepEqual(drill.bars[0].notes.map((n) => [n.tick, n.hand, n.on.join()]), [[0, 'B', 'snare'], [12, 'L', 'snare'], [24, 'B', 'kick']]);
+  const layout = layoutDrill(drill);
+  assert.deepEqual(layout.notes[0].stack.map((mark) => mark.text), ['L', 'R']);
+  assert.ok(layout.notes[0].stack[1].y < layout.notes[0].stack[0].y, 'R이 위');
+  const one = read([{ notes: [note(0, 96, ['snare'], { hand: 'R' })] }]);
+  const two = read([{ notes: [note(0, 96, ['snare'], { hand: 'B' })] }]);
+  assert.notDeepEqual(renderDrill(one, 80).slice(11000, 12000), renderDrill(two, 80).slice(11000, 12000));
+});
+
+test('드릴은 16개까지, 빈 것과 이상한 것은 버리고 센다', () => {
+  const bars = [even(24)];
+  const many = readDrills({ drills: Array.from({ length: 18 }, () => ({ title: '', bpm: null, meter: '7/8', bars })) });
+  assert.equal(many.drills.length, 16);
+  assert.equal(many.dropped, 2);
+  assert.equal(many.drills[1].title, '드릴 2');
+  assert.equal(many.drills[0].bpm, 80);
+  assert.equal(many.drills[0].meter, '4/4');
+  assert.match(many.drills[0].unsure, /빠르기/);
+  assert.deepEqual(readDrills(null), { drills: [], dropped: 0 });
+  assert.deepEqual(readDrills({ drills: [null, { bars: 'x' }, { bars: [{ notes: [note(0, 96, ['gong'])] }] }] }), { drills: [], dropped: 3 });
+  const bad = read([{ notes: [note(0, 48, ['snare', 'gong']), note(48, 48), { tick: 1.5 }, note(200, 3)] }]);
+  assert.equal(bad.bars[0].notes.length, 2);
+  assert.match(bad.unsure, /박자/);
+});
+
+test('고치면 본 것으로 바뀌고, 되풀이한 마디는 함께 바뀐다', () => {
+  const drill = read([even(12, '4/4', () => ({ seen: false }))]);
+  const changed = setNote(drill, 0, 12, { hand: 'L' });
+  assert.ok(changed.bars.every((bar) => bar.notes[1].hand === 'L' && bar.notes[1].seen));
+  assert.equal(drill.bars[0].notes[1].hand, '', '원래 것은 그대로');
+  assert.equal(removeNote(drill, 1, 0).bars[0].notes.length, 7);
+  const split = splitBeat(setNote(drill, 0, 0, { hand: 'R' }), 0, 12, 4);
+  assert.deepEqual(split.bars[0].notes.slice(0, 4).map((n) => [n.tick, n.hand]), [[0, 'R'], [6, ''], [12, ''], [18, '']]);
+  assert.equal(splitBeat(drill, 0, 0, 8).bars[0].notes.filter((n) => n.tick < 24).length, 8);
+  const compound = read([even(12, '6/8')], { meter: '6/8' });
+  assert.equal(splitBeat(compound, 0, 0, 8), compound);
+  assert.equal(splitBeat(compound, 0, 40, 6).bars[0].notes.filter((n) => n.tick >= 36).length, 6);
+  assert.equal(dropBar(drill, 0).bars.length, 3);
+  const one = { ...drill, bars: drill.bars.slice(0, 1) };
+  assert.equal(dropBar(one, 0), one);
+});
+
+test('길이는 박에서 끊고 4분음표를 넘지 않게 쉼표로 채운다', () => {
+  assert.deepEqual(pieces([note(0, 48)], '4/4').map((p) => [p.tick, p.len, Boolean(p.note)]), [[0, 24, true], [24, 24, false], [48, 24, false], [72, 24, false]]);
+  assert.deepEqual(pieces([note(6, 6)], '2/4').slice(0, 2).map((p) => [p.tick, p.len]), [[0, 6], [6, 18]]);
+  assert.deepEqual(pieces([note(0, 72)], '6/8').map((p) => p.len), [36, 36]);
+  assert.ok(pieces([note(8, 16)], '4/4').slice(0, 2).every((p) => p.triplet));
+});
+
+test('줄 상자는 페이지 안에서 겹치지 않고, 빽빽하면 마디를 줄인다', () => {
+  const layout = (step, extra) => layoutDrill(read([even(step, '4/4', extra)]));
+  assert.equal(layout(6).per, 4);
+  assert.equal(layout(3).per, 2);
+  assert.equal(layout(6, (i) => ({ flam: i === 3 })).per, 2);
+  assert.equal(layout(12, (i) => ({ flam: i === 2 })).per, 4);
+  const long = layoutDrill(read([even(3), even(3), even(3), even(3), even(3)]));
+  assert.equal(long.rows.length, 3);
+  assert.equal(long.rows[2].count, 1);
+  for (const [i, row] of long.rows.entries()) {
+    assert.ok(row.x >= 0 && row.y >= 0 && row.x + row.w <= 1 && row.y + row.h <= 1);
+    if (i) assert.ok(row.y >= long.rows[i - 1].y + long.rows[i - 1].h - 1e-9);
+    row.cells.forEach((cell, c) => assert.ok(Math.abs(cell.x - (c ? row.cells[c - 1].x + row.cells[c - 1].w : row.x)) < 1e-9));
+    assert.ok(Math.abs(row.cells.at(-1).x + row.cells.at(-1).w - row.x - row.w) < 1e-9);
+  }
+  const kit = layoutDrill(read([{ notes: [note(0, 96, Object.keys(HEADS))] }]));
+  for (const head of kit.notes[0].heads) assert.ok(Math.abs(head.y - kit.rows[0].top - HEADS[head.name] * 14) < 1e-9, head.name);
+  assert.equal(noteAt(kit, kit.notes[1].x + 3, kit.rows[0].top), kit.notes[1]);
+});
+
+test('만든 소리는 박 자리에서 시작하고 넘치지 않는다', () => {
+  const drill = read([even(24, '4/4', (i) => ({ accent: i === 1 }))]);
+  const pcm = renderDrill(drill, 60);
+  assert.equal(pcm.length, Math.round((LEAD + 16 + 1) * RATE));
+  for (let beat = 0; beat < 16; beat++) {
+    const from = Math.round((LEAD + beat - 0.1) * RATE);
+    const onset = pcm.subarray(from, from + RATE / 2).findIndex((v) => Math.abs(v) > 0.02);
+    assert.ok(Math.abs((from + onset) / RATE - LEAD - beat) < 0.005, `${beat}번째 박`);
+  }
+  const peakAt = (beat) => Math.max(...pcm.subarray((LEAD + beat) * RATE, (LEAD + beat + 0.2) * RATE).map(Math.abs));
+  assert.ok(peakAt(1) > peakAt(0) * 1.3);
+  assert.ok(pcm.every((v) => Math.abs(v) <= 0.9 + 1e-6));
+  // 첫 음의 꾸밈음은 반복 구간 끝에도 있다.
+  const flammed = renderDrill(read([even(24, '4/4', (i) => ({ flam: i === 0 }))]), 60);
+  const loopEnd = Math.round((LEAD + 16) * RATE);
+  const loudness = (pcmOf) => Math.max(...pcmOf.subarray(loopEnd - 0.025 * RATE, loopEnd).map(Math.abs));
+  assert.ok(loudness(flammed) > 0.05 && loudness(pcm) < 0.01);
+});
+
+test('WAV 머리말', async () => {
+  const blob = wavOf(new Float32Array([0, 1, -1]));
+  const view = new DataView(await blob.arrayBuffer());
+  assert.equal(blob.type, 'audio/wav');
+  assert.equal(view.byteLength, 50);
+  assert.equal(view.getUint32(24, true), 44100);
+  assert.equal(view.getUint32(40, true), 6);
+  assert.equal(view.getInt16(46, true), 32767);
+});
+
+test('저장할 곡 기록은 검사를 통과하고 드릴 전체가 반복 구간이 된다', () => {
+  for (const [meter, step] of [['4/4', 6], ['6/8', 12], ['4/4', 3]]) {
+    const drill = read([even(step, meter)], { meter, bpm: 100 });
+    const layout = layoutDrill(drill);
+    const barSec = beatsOf(meter) * 0.6;
+    const duration = LEAD + 4 * barSec + 1;
+    let n = 0;
+    const bundle = drillBundle({
+      drill, layout, duration, newId: () => `id${++n}`,
+      page: { id: 'p', mime: 'image/png', blob: new Blob(['p']) },
+      media: { id: 'm', mime: 'audio/mp4', blob: new Blob(['m']) },
+    });
+    validateBundle(bundle);
+    const { song, bars } = bundle;
+    assert.equal(bars.length, 4);
+    assert.deepEqual(song.tempo, { bpm: 100, beats: beatsOf(meter) });
+    bars.forEach((bar, i) => assert.ok(Math.abs(bar.start - LEAD - i * barSec) < 1e-9));
+    assert.equal(song.loop.a, bars[0].start);
+    assert.ok(Math.abs(song.loop.b - LEAD - 4 * barSec) < 1e-9);
+    assert.deepEqual(barsForRange(bars, song.loop.a, song.loop.b, duration), { first: 0, last: 3 });
+  }
+});

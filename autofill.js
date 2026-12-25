@@ -111,6 +111,30 @@ function quotaMessage(resetsAt) {
 export const failure = (reason, status) =>
   Object.assign(new Error((messages[reason] ?? reason) + BY_HAND), { ...status && { status } });
 
+const drillMessages = {
+  offline: messages.offline,
+  401: messages[401],
+  old: '맥 서버가 옛 버전이라 드릴을 만들 수 없습니다.',
+  413: '500MB까지의 영상만 됩니다.',
+  big: '링크의 영상이 너무 커서 받을 수 없습니다(300MB까지). 영상을 저장해 짧게 자른 뒤 ‘영상 파일 고르기’로 올려 주세요.',
+  gone: '읽던 일이 맥에서 사라졌습니다. 영상을 다시 올려 주세요.',
+  cancelled: '취소한 영상입니다. 다시 올려 주세요.',
+  429: '맥의 AI가 다른 일을 하고 있습니다. 잠시 후 다시 시도하세요.',
+  507: '맥의 저장 공간이 부족합니다.',
+  timeout: messages.timeout,
+  login: messages.login,
+  error: 'AI가 영상을 읽지 못했습니다. 다시 눌러 주세요.',
+  link: '영상을 받지 못했습니다. 링크가 맞는지, 공개 영상인지 확인해 주세요. 영상을 저장해 파일로 올려도 됩니다.',
+  private: '로그인이 필요한 영상이라 링크로는 받을 수 없습니다. 영상을 저장한 뒤 ‘영상 파일 고르기’로 올려 주세요.',
+  long: '15분까지의 영상만 됩니다.',
+  video: '영상 파일이 아닙니다.',
+  sound: '연습 소리를 만들지 못했습니다. 다시 저장해 주세요.',
+};
+
+export const drillFailure = (reason, status) =>
+  Object.assign(new Error(drillMessages[reason] ?? reason), { ...status && { status } });
+const DRILL = { table: drillMessages, fail: drillFailure };
+
 const pause = (ms, signal) => new Promise((resolve, reject) => {
   signal?.throwIfAborted();
   const stop = () => {
@@ -124,48 +148,88 @@ const pause = (ms, signal) => new Promise((resolve, reject) => {
   signal?.addEventListener('abort', stop, { once: true });
 });
 
-// 맥에 일을 맡기고 끝날 때까지 묻는다. path는 'score'처럼 /drum 아래의 이름이다.
-export async function runJob({ endpoint, key }, path, body, signal, { every = 2500, limit = 5 * 60 * 1000 } = {}) {
-  const root = endpoint.replace(/\/mp3$/, `/${path}`);
-  const request = async (url, options = {}) => {
-    const response = await fetch(url, {
+const urlFor = (endpoint, path) => endpoint.replace(/\/mp3$/, `/${path}`);
+
+// 키를 붙여 보낸다. 연결이 안 되면 null, 취소하면 던진다. 파일은 그대로, 나머지는 JSON 글자다.
+const sender = (key, signal) => async (url, options = {}) => {
+  const response = await fetch(url, {
       ...options,
-      headers: { 'X-Key': key, ...options.body && { 'Content-Type': 'application/json' } },
+      headers: { 'X-Key': key, ...options.body && { 'Content-Type': options.body instanceof Blob ? 'application/octet-stream' : 'application/json' } },
       cache: 'no-store',
       credentials: 'omit',
       redirect: 'error',
       signal,
-    }).catch(() => null);
-    signal?.throwIfAborted();
-    return response;
-  };
-  const refused = ({ status }) => failure([401, 413, 429].includes(status) ? status : 'error', status);
+  }).catch(() => null);
+  signal?.throwIfAborted();
+  return response;
+};
 
-  // 큰 사진을 보내기 전에 연결과 코드를 먼저 확인한다.
-  const ready = await request(root);
-  if (!ready) throw failure('offline');
-  if (ready.status === 404) throw failure('old', 404);
-  if (!ready.ok) throw refused(ready);
-  const started = await request(root, { method: 'POST', body: JSON.stringify(body) });
-  if (!started) throw failure('offline');
-  if (!started.ok) throw refused(started);
-  const { job } = await started.json().catch(() => ({}));
-  if (!job) throw failure('error');
+// 만든 소리(WAV)를 맥에서 M4A로 바꾼다.
+export async function encodeDrillSound({ endpoint, key }, wav, signal) {
+  const response = await sender(key, signal)(urlFor(endpoint, 'drill/sound'), { method: 'POST', body: wav });
+  if (!response) throw drillFailure('offline');
+  if (!response.ok) throw drillFailure({ 401: 401, 404: 'old', 413: 'sound' }[response.status] ?? 'sound', response.status);
+  const blob = await response.blob().catch(() => null);
+  signal?.throwIfAborted();
+  if (!blob?.size || blob.type !== 'audio/mp4') throw drillFailure('sound');
+  return blob;
+}
+
+// 맥의 드릴 일을 멈춘다. 연결이 안 되면 맥의 시간 제한에 맡긴다.
+export async function cancelDrill({ endpoint, key }, job) {
+  await sender(key)(urlFor(endpoint, `drill/${job}/cancel`), { method: 'POST' });
+}
+
+// 맥에 일을 맡기고 끝날 때까지 묻는다. path는 'score'나 'drill'처럼 /drum 아래의 이름이다.
+// job을 주면 올리지 않고 그 일의 결과만 이어서 묻는다. onJob은 맡긴 일의 이름을 알려 준다.
+export async function runJob({ endpoint, key }, path, body, signal, { every = 2500, limit, onStep, onJob, job: kept } = {}) {
+  const drill = path === 'drill';
+  const { table, fail } = drill ? DRILL : { table: messages, fail: failure };
+  limit ??= (drill ? 16 : 5) * 60 * 1000;
+  const root = urlFor(endpoint, path);
+  const request = sender(key, signal);
+  const refused = ({ status }) => fail(table[status] ? status : 'error', status);
+
+  let job = kept;
+  if (!job) {
+    // 큰 사진을 보내기 전에 연결과 코드를 먼저 확인한다.
+    const ready = await request(root);
+    if (!ready) throw fail('offline');
+    if (ready.status === 404) throw fail('old', 404);
+    if (!ready.ok) throw refused(ready);
+    if (drill) {
+      // 맥이 거절할 파일을 끝까지 올리면 브라우저에는 끊긴 것으로만 보인다.
+      const state = await ready.json().catch(() => ({}));
+      if (state.busy === 'score') throw fail(429, 429);
+      if (body instanceof Blob && body.size > state.max) throw fail(413, 413);
+    }
+    const started = await request(root, { method: 'POST', body: body instanceof Blob ? body : JSON.stringify(body) });
+    if (!started) throw fail('offline');
+    if (!started.ok) throw refused(started);
+    ({ job } = await started.json().catch(() => ({})));
+    if (!job) throw fail('error');
+    onJob?.(job);
+  }
 
   // 화면이 잠깐 잠들면 몇 번은 끊긴다.
   let lost = 0;
-  for (const until = Date.now() + limit; Date.now() < until;) {
+  // 화면이 오래 잠들었다 깨면 시간이 지났어도 한 번은 더 묻는다.
+  for (let late = false, until = Date.now() + limit; !late;) {
+    late = Date.now() >= until;
     await pause(every, signal);
     const response = await request(`${root}/${job}`);
     const state = response?.ok ? await response.json().catch(() => null) : null;
     if (!state) {
+      // 404는 맥이 그 일을 잊은 것이다(서버를 다시 켰거나 새 일이 들어왔다).
+      if (drill && response?.status === 404) throw Object.assign(fail('gone', 404), { final: true });
       if (response && !response.ok) throw refused(response);
-      if (++lost > 4) throw failure('offline');
+      if (++lost > 4) throw fail('offline');
       continue;
     }
     lost = 0;
     if (state.state === 'done') return state;
-    if (state.state === 'failed') throw failure(state.reason === 'quota' ? quotaMessage(state.resetsAt) : messages[state.reason] ? state.reason : 'error');
+    if (state.state === 'failed') throw Object.assign(fail(state.reason === 'quota' ? quotaMessage(state.resetsAt) : table[state.reason] ? state.reason : 'error'), { final: true });
+    onStep?.(state.step);
   }
-  throw failure('timeout');
+  throw fail('timeout');
 }

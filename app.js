@@ -1,11 +1,14 @@
-import { linesFromScore, runJob } from './autofill.js';
+import { cancelDrill, encodeDrillSound, linesFromScore, runJob } from './autofill.js';
 import { pack, rekey, unpack } from './backup.js';
 import { follow, guessFirst, steadyBpm } from './beat.js';
 import { openRepo } from './db.js';
+import { beatTicks, drillBundle, dropBar, LEAD, readDrills, removeNote, setNote, splitBeat } from './drill.js';
+import { drawDrill, layoutDrill, noteAt, S } from './drill-score.js';
+import { RATE, renderDrill, wavOf } from './drill-sound.js';
 import { INK_WIDTH, inkPath, inkPoint, touchesInk } from './ink.js';
 import { createLooper } from './loop.js';
 import { CLICKS, createMetronome, preload } from './metronome.js';
-import { awake as soundAwake, wake } from './sound.js';
+import { audio, awake as soundAwake, wake } from './sound.js';
 import { createPlayer, mixVolumes } from './player.js';
 import { seekable } from './mp3.js';
 import { editScan } from './scan-ui.js';
@@ -14,7 +17,7 @@ import { boxFrom, defaultLineCount, insertLine, lineAt, MIN_LINE_HEIGHT, MIN_LIN
 import { syncSongs, SyncError } from './sync.js';
 import { barsForRange, buildBars, countIn, endSec, fillBefore, fillStarts, firstFromTap, firstOf, lateBy, linesOf, lowestFirst, measuredBpm, medianBpm, nextUntimedLine, originalBpm, rateForSpeed, shiftLines, splitBox, stepTen, timeLines, validFirst, weakBars, weakSections } from './timing.js';
 import { ANALYSIS_FPS, analyzeAudio, createWaveform } from './waveform.js';
-import { downloadBackingTrack, isYouTubeLink, parseConnectionCode } from './youtube.js';
+import { downloadBackingTrack, isDrillLink, isYouTubeLink, parseConnectionCode } from './youtube.js';
 
 const $ = (selector) => document.querySelector(selector);
 const on = (selector, type, listener) => $(selector).addEventListener(type, listener);
@@ -4588,12 +4591,373 @@ on('#restore-file', 'change', async () => {
   }
 });
 
+/* ---------- 영상으로 드릴 만들기 ---------- */
+// 저장을 누르기 전까지는 여기에만 있다. 창을 닫아도 남는다.
+const newDrillWork = () => ({ request: null, progress: '', list: null, at: 0, dropped: 0, saved: new Set(), undo: new Map(), selected: null, saving: false });
+let drillWork = newDrillWork();
+// 앱이 다시 켜져도 맥의 일을 이어 받도록 일 이름과 저장한 순번을 남긴다.
+const drillJobKey = 'drum-practice.drill-job';
+const forgetDrillJob = () => saveLocal(drillJobKey, null);
+let drillLayout;
+let preview; // 들어 보는 중인 소리
+let discardAsked = false;
+const drillDialog = $('#drill-dialog');
+const drillCanvas = $('#drill-score canvas');
+const DRILL_SCALE = 9 / S; // 화면에서는 오선 한 칸을 9px로
+const drillSay = (message, tone) => showStatus($('#drill-state'), message, tone);
+const currentDrill = () => drillWork.list?.[drillWork.at];
+
+function renderDrillHome() {
+  const { request, list, saved } = drillWork;
+  $('#open-drill small').textContent = request ? '영상을 읽는 중입니다'
+    : list ? `드릴 ${list.length}개 확인하기${saved.size ? ` · ${saved.size}개 저장함` : ''}` : '손풀기 영상을 악보와 연습곡으로';
+}
+
+function paintDrill() {
+  renderDrillHome();
+  const { request, list, progress } = drillWork;
+  $('#drill-pick').hidden = Boolean(request || list);
+  $('#drill-busy').hidden = !request;
+  $('#drill-review').hidden = !list;
+  $('#drill-progress').textContent = progress;
+  if (list && drillDialog.open) renderReview();
+}
+
+// 고른 자리가 없으면 첫 음표
+function selectedNote(drill) {
+  const { selected } = drillWork;
+  if (selected && drill.bars[selected.bar]) return selected;
+  const bar = Math.max(0, drill.bars.findIndex(({ notes }) => notes.length));
+  return drillWork.selected = { bar, tick: drill.bars[bar].notes[0]?.tick ?? 0 };
+}
+
+function renderReview() {
+  const { list, at, dropped, saved, saving, undo } = drillWork;
+  const drill = list[at];
+  const selected = selectedNote(drill);
+  const note = drill.bars[selected.bar].notes.find(({ tick }) => tick === selected.tick);
+  $('#drill-page').textContent = `${at + 1} / ${list.length}`;
+  $('#drill-back').disabled = !at;
+  $('#drill-forward').disabled = at === list.length - 1;
+  if (document.activeElement !== $('#drill-title')) $('#drill-title').value = drill.title;
+  $('#drill-unsure').textContent = [drill.unsure, dropped && `${dropped}개는 읽지 못했습니다.`,
+    drill.bars.some(({ notes }) => notes.some(({ seen }) => !seen)) && '갈색 음표는 짐작한 것입니다. 확인해 주세요.'].filter(Boolean).join(' · ');
+
+  drillLayout = layoutDrill(drill);
+  const ratio = devicePixelRatio || 1;
+  drillCanvas.style.width = `${drillLayout.width * DRILL_SCALE}px`;
+  drillCanvas.style.height = `${drillLayout.height * DRILL_SCALE}px`;
+  drillCanvas.width = Math.round(drillLayout.width * DRILL_SCALE * ratio);
+  drillCanvas.height = Math.round(drillLayout.height * DRILL_SCALE * ratio);
+  const context = drillCanvas.getContext('2d');
+  context.scale(DRILL_SCALE * ratio, DRILL_SCALE * ratio);
+  drawDrill(context, drill, drillLayout, { selected, marks: true });
+
+  setNum($('#drill-bpm'), drill.bpm);
+  $('#drill-listen').textContent = preview ? '멈추기' : '들어 보기';
+  const order = drill.bars[selected.bar].notes.indexOf(note);
+  $('#drill-note').textContent = [`${selected.bar + 1}마디`, ...note
+    ? [`${order + 1}번째`, note.on.map((name) => $(`#drill-drums [data-drum="${name}"]`).textContent).join('+'), note.hand === 'B' ? '양손' : note.hand, !note.seen && '짐작']
+    : ['빈 자리']].filter(Boolean).join(' · ');
+  for (const button of $('#drill-hands').children) {
+    button.setAttribute('aria-pressed', String(note?.hand === button.dataset.hand));
+    button.disabled = !note;
+  }
+  for (const button of $('#drill-drums').children) {
+    const pressed = Boolean(note?.on.includes(button.dataset.drum));
+    button.setAttribute('aria-pressed', String(pressed));
+    button.disabled = !note || (pressed && note.on.length === 1); // 음표를 없애는 것은 ‘음표 빼기’
+  }
+  for (const key of ['accent', 'flam']) {
+    $(`#drill-${key}`).setAttribute('aria-pressed', String(Boolean(note?.[key])));
+    $(`#drill-${key}`).disabled = !note;
+  }
+  $('#drill-remove').disabled = !note;
+  for (const button of $('#drill-splits').querySelectorAll('button')) button.hidden = beatTicks(drill.meter) % button.dataset.split !== 0;
+  $('#drill-drop-bar').hidden = drill.bars.length === 1;
+  $('#drill-undo').disabled = !undo.has(at);
+  const done = saved.has(at);
+  $('#drill-edit').disabled = done || saving;
+  for (const id of ['title', 'bpm', 'slower', 'faster']) $(`#drill-${id}`).disabled = done || saving;
+  $('#drill-save').disabled = done || saving;
+  $('#drill-save').textContent = done ? '저장했습니다' : saving ? '저장하는 중…' : '이 드릴 저장';
+  $('#drill-new').textContent = discardAsked ? '저장하지 않은 드릴을 버릴까요? 한 번 더 누르기' : '다른 영상 읽기';
+}
+
+// 한 번 되돌릴 수 있게 남기고 다시 그린다.
+function editDrill(change, keepUndo = true) {
+  const { list, at, saved, saving } = drillWork;
+  if (!list || saved.has(at) || saving) return;
+  const next = change(list[at]);
+  if (next === list[at]) return renderReview();
+  if (keepUndo) drillWork.undo.set(at, { drill: list[at], selected: drillWork.selected });
+  const sounds = next.title === list[at].title; // 이름만 바꾸면 소리는 그대로다.
+  list[at] = next;
+  renderReview();
+  if (preview && sounds) void playDrill();
+}
+
+const editNote = (patch) => editDrill((drill) => {
+  const { bar, tick } = drillWork.selected;
+  const note = drill.bars[bar].notes.find((item) => item.tick === tick);
+  return note ? setNote(drill, bar, tick, patch(note)) : drill;
+});
+
+function stopPreview() {
+  preview?.stop();
+  preview = null;
+  if (drillWork.list) $('#drill-listen').textContent = '들어 보기';
+}
+
+// 첫 박부터 드릴 끝까지를 되풀이한다.
+async function playDrill() {
+  stopPreview();
+  const drill = currentDrill();
+  try {
+    await wake();
+  } catch (error) {
+    return drillSay(error.message, 'error');
+  }
+  if (currentDrill() !== drill || !drillDialog.open || preview) return;
+  const context = audio();
+  const pcm = renderDrill(drill);
+  const buffer = context.createBuffer(1, pcm.length, RATE);
+  buffer.copyToChannel(pcm, 0);
+  preview = context.createBufferSource();
+  preview.buffer = buffer;
+  preview.loop = true;
+  preview.loopStart = LEAD;
+  preview.loopEnd = pcm.length / RATE - 1;
+  preview.connect(context.destination);
+  preview.start(0, LEAD - 0.05); // 첫 박의 꾸밈음부터
+  $('#drill-listen').textContent = '멈추기';
+}
+
+function showDrill(at) {
+  stopPreview();
+  Object.assign(drillWork, { at, selected: null });
+  discardAsked = false;
+  drillSay('');
+  paintDrill();
+}
+
+const STEPS_SAY = { download: '맥이 영상을 받는 중입니다.', frames: '장면을 뽑는 중입니다.', ai: 'AI가 읽는 중입니다.' };
+const STAY = ' 몇 분 걸립니다. 창을 닫아도 계속합니다.';
+
+// source가 없으면 남겨 둔 일(kept)을 이어 받는다.
+async function readDrillVideo(source, kept) {
+  if (drillWork.request) return;
+  const connection = savedConnection();
+  if (!connection) return openConnect('영상은 맥의 AI가 읽습니다. 처음 한 번만 연결해 주세요.');
+  const request = new AbortController();
+  const left = !kept && readLocal(drillJobKey)?.job; // 이어 받지 못한 채 남은 일
+  if (!kept) forgetDrillJob();
+  drillWork = { ...newDrillWork(), request,
+    progress: kept ? '맥에서 읽던 영상을 이어 받는 중입니다.' : source instanceof File ? '영상을 보내는 중입니다. 보내는 동안 앱을 열어 두세요.' : '맥에 맡기는 중입니다.' };
+  drillSay('');
+  paintDrill();
+  try {
+    if (left) await cancelDrill(connection, left).catch(() => {});
+    if (drillWork.request !== request) return;
+    const { drill } = await runJob(connection, 'drill', !source || source instanceof File ? source : { url: source }, request.signal, {
+      job: kept?.job,
+      onJob: (job) => {
+        if (drillWork.request === request) saveLocal(drillJobKey, { job, saved: [] });
+      },
+      onStep: (step) => {
+        if (drillWork.request !== request || !STEPS_SAY[step]) return;
+        drillWork.progress = STEPS_SAY[step] + STAY;
+        paintDrill();
+      },
+    });
+    if (drillWork.request !== request) return;
+    const { drills, dropped } = readDrills(drill);
+    if (!drills.length) throw Object.assign(new Error('영상에서 드릴을 찾지 못했습니다.'), { final: true });
+    const saved = new Set(kept?.saved);
+    const first = drills.findIndex((_, i) => !saved.has(i));
+    Object.assign(drillWork, { request: null, list: drills, dropped, saved });
+    showDrill(Math.max(0, first));
+    if (!drillDialog.open) toast('드릴을 다 읽었습니다.');
+  } catch (error) {
+    if (drillWork.request !== request) return;
+    drillWork.request = null;
+    // 끊기거나 코드가 틀린 것이면 일은 맥에 남아 있어 나중에 이어 받는다.
+    if (error.final) forgetDrillJob();
+    paintDrill();
+    drillSay(error.message, 'error');
+    // 이어 받기는 저절로 다시 하므로, 끝난 것이 아니면 창을 띄우지 않는다.
+    if (error.status === 401 && !kept) openConnect(error.message, 'warning');
+    else if (!drillDialog.open && (!kept || error.final)) toast(error.message);
+  }
+}
+
+function resumeDrill() {
+  const kept = readLocal(drillJobKey);
+  if (kept?.job && !drillWork.request && !drillWork.list && savedConnection()) void readDrillVideo(null, kept);
+}
+
+async function saveDrill() {
+  const work = drillWork;
+  const { at } = work;
+  const drill = currentDrill();
+  if (!drill || work.saving || work.saved.has(at)) return;
+  const connection = savedConnection();
+  if (!connection) return openConnect('연습 소리는 맥이 만듭니다. 처음 한 번만 연결해 주세요.');
+  stopPreview();
+  work.saving = true;
+  drillSay('저장하는 중입니다.', 'busy');
+  renderReview();
+  try {
+    const pcm = renderDrill(drill);
+    const sound = await encodeDrillSound(connection, wavOf(pcm));
+    const layout = layoutDrill(drill);
+    const page = element('canvas', { width: layout.width, height: layout.height });
+    drawDrill(page.getContext('2d'), drill, layout);
+    const image = await new Promise((resolve) => page.toBlob(resolve, 'image/png'));
+    if (!image) throw new Error('악보 그림을 만들지 못했습니다.');
+    const bundle = drillBundle({
+      drill, layout, duration: pcm.length / RATE, newId: () => crypto.randomUUID(),
+      page: { id: crypto.randomUUID(), mime: 'image/png', blob: image },
+      media: { id: crypto.randomUUID(), mime: 'audio/mp4', blob: sound },
+    });
+    await repo.addAll([bundle]);
+    songs.push({ song: bundle.song, ready: true });
+    renderSongs();
+    scheduleSync();
+    work.saved.add(at);
+    work.saving = false;
+    if (drillWork === work) {
+      const kept = readLocal(drillJobKey);
+      if (work.saved.size === work.list.length) forgetDrillJob();
+      else if (kept?.job) saveLocal(drillJobKey, { ...kept, saved: [...work.saved] });
+    }
+    if (drillWork !== work) return;
+    const next = work.list.findIndex((_, i) => !work.saved.has(i));
+    if (next >= 0) showDrill(next);
+    else paintDrill();
+    drillSay(`‘${bundle.song.title}’을(를) 내 곡에 저장했습니다.`, 'good');
+  } catch (error) {
+    work.saving = false;
+    if (drillWork !== work) return;
+    paintDrill();
+    drillSay(error.name === 'QuotaExceededError' ? quotaMessage : error.message, 'error');
+    if (error.status === 401) openConnect(error.message, 'warning');
+  }
+}
+
+on('#open-drill', 'click', () => {
+  discardAsked = false;
+  drillSay('');
+  drillDialog.showModal();
+  paintDrill();
+  resumeDrill();
+});
+drillDialog.addEventListener('close', stopPreview);
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopPreview(); });
+on('#drill-choose', 'click', () => {
+  if (!savedConnection()) return openConnect('영상은 맥의 AI가 읽습니다. 처음 한 번만 연결해 주세요.');
+  $('#drill-file').click();
+});
+on('#drill-file', 'change', () => {
+  const [file] = $('#drill-file').files;
+  $('#drill-file').value = '';
+  if (file) void readDrillVideo(file);
+});
+on('#drill-get', 'click', () => {
+  const link = $('#drill-link').value.trim();
+  if (isDrillLink(link)) return void readDrillVideo(link);
+  drillSay('유튜브나 인스타그램 릴스의 공유 링크를 넣어 주세요.', 'error');
+  $('#drill-link').focus();
+});
+on('#drill-cancel', 'click', () => {
+  const connection = savedConnection();
+  const job = readLocal(drillJobKey)?.job;
+  if (connection && job) void cancelDrill(connection, job).catch(() => {});
+  forgetDrillJob();
+  drillWork.request?.abort();
+  drillWork.request = null;
+  paintDrill();
+});
+on('#drill-back', 'click', () => showDrill(drillWork.at - 1));
+on('#drill-forward', 'click', () => showDrill(drillWork.at + 1));
+on('#drill-title', 'input', () => {
+  const title = $('#drill-title').value;
+  editDrill((drill) => ({ ...drill, title }), false);
+});
+const changeBpm = (bpm) => editDrill((drill) => (bpm === drill.bpm ? drill : { ...drill, bpm }));
+bindNumber('#drill-bpm', { get: () => currentDrill()?.bpm ?? 80, set: changeBpm, min: 30, max: 300, first: NaN });
+on('#drill-slower', 'click', () => changeBpm(Math.max(30, currentDrill().bpm - 5)));
+on('#drill-faster', 'click', () => changeBpm(Math.min(300, currentDrill().bpm + 5)));
+on('#drill-listen', 'click', () => (preview ? stopPreview() : void playDrill()));
+on('#drill-score canvas', 'click', (event) => {
+  const box = drillCanvas.getBoundingClientRect();
+  const note = noteAt(drillLayout, (event.clientX - box.left) / DRILL_SCALE, (event.clientY - box.top) / DRILL_SCALE);
+  if (!note) return;
+  drillWork.selected = { bar: note.bar, tick: note.tick };
+  renderReview();
+});
+function stepNote(by) {
+  const { bar, tick } = drillWork.selected;
+  const { notes } = drillLayout;
+  const after = notes.findIndex((note) => note.bar > bar || (note.bar === bar && note.tick >= tick));
+  const here = after >= 0 && notes[after].bar === bar && notes[after].tick === tick;
+  const next = after < 0 ? (by < 0 ? notes.length - 1 : 0) : after + (by < 0 ? -1 : here ? 1 : 0);
+  const note = notes[(next + notes.length) % notes.length];
+  if (!note) return;
+  drillWork.selected = { bar: note.bar, tick: note.tick };
+  renderReview();
+  // 악보 띠를 고른 음표 쪽으로 옮긴다.
+  const strip = $('#drill-score');
+  const x = note.x * DRILL_SCALE;
+  if (x < strip.scrollLeft + 40 || x > strip.scrollLeft + strip.clientWidth - 40) strip.scrollLeft = x - strip.clientWidth / 2;
+}
+on('#drill-previous-note', 'click', () => stepNote(-1));
+on('#drill-next-note', 'click', () => stepNote(1));
+for (const hand of ['R', 'L', 'B', '']) on(`#drill-hands [data-hand="${hand}"]`, 'click', () => editNote(() => ({ hand })));
+on('#drill-drums', 'click', (event) => {
+  const drum = event.target.closest('button')?.dataset.drum;
+  if (drum) editNote((note) => ({ on: note.on.includes(drum) ? note.on.filter((name) => name !== drum) : [...note.on, drum] }));
+});
+on('#drill-accent', 'click', () => editNote((note) => ({ accent: !note.accent })));
+on('#drill-flam', 'click', () => editNote((note) => ({ flam: !note.flam })));
+on('#drill-remove', 'click', () => editDrill((drill) => removeNote(drill, drillWork.selected.bar, drillWork.selected.tick)));
+on('#drill-splits', 'click', (event) => {
+  const n = Number(event.target.closest('button')?.dataset.split);
+  if (n) editDrill((drill) => splitBeat(drill, drillWork.selected.bar, drillWork.selected.tick, n));
+});
+on('#drill-drop-bar', 'click', () => editDrill((drill) => {
+  const { bar } = drillWork.selected;
+  drillWork.undo.set(drillWork.at, { drill, selected: drillWork.selected });
+  drillWork.selected = null;
+  return dropBar(drill, bar);
+}, false));
+on('#drill-undo', 'click', () => {
+  const back = drillWork.undo.get(drillWork.at);
+  if (!back) return;
+  drillWork.undo.delete(drillWork.at);
+  drillWork.selected = back.selected;
+  editDrill((drill) => ({ ...back.drill, title: drill.title }), false); // 이름은 되돌리지 않는다.
+});
+on('#drill-save', 'click', () => void saveDrill());
+on('#drill-new', 'click', () => {
+  if (drillWork.saved.size < drillWork.list.length && !discardAsked) {
+    discardAsked = true;
+    return renderReview();
+  }
+  stopPreview();
+  forgetDrillJob();
+  drillWork = newDrillWork();
+  $('#drill-link').value = '';
+  drillSay('');
+  paintDrill();
+});
+
 /* ---------- 시작 ---------- */
 const worker = globalThis.navigator?.serviceWorker;
 let outdated = false;
 // 새 버전이 준비되면 곡을 열어 두지 않았을 때 바로 바꾼다.
 function applyUpdate() {
-  if (outdated && !cur && !opening && !medley && !settle && !syncing && !document.querySelector('dialog[open]')) location.reload();
+  if (outdated && !cur && !opening && !medley && !settle && !syncing && !drillWork.request && !(drillWork.list && drillWork.saved.size < drillWork.list.length) && !document.querySelector('dialog[open]')) location.reload();
 }
 if (worker?.controller) {
   worker.addEventListener('controllerchange', () => {
@@ -4619,18 +4983,23 @@ try {
   repo = await openRepo();
   readSyncState();
   await loadSongs();
-  $('#new-song').disabled = $('#open-backup').disabled = $('#open-connect').disabled = false;
+  $('#new-song').disabled = $('#open-backup').disabled = $('#open-connect').disabled = $('#open-drill').disabled = false;
+  renderDrillHome();
   scheduleSync();
+  resumeDrill();
   addEventListener('online', scheduleSync);
+  addEventListener('online', resumeDrill);
   document.addEventListener('visibilitychange', () => { 
     if (document.hidden) return;
     scheduleSync();
+    resumeDrill();
     applyUpdate();
     // 홈 화면 앱은 닫지 않고 되살아나는 일이 많아 새 버전을 직접 묻는다.
     void worker?.getRegistration().then((registration) => registration?.update()).catch(() => {});
   });
   setInterval(() => {
     if (document.hidden) return;
+    resumeDrill();
     applyUpdate();
     void syncNow();
   }, 30_000);

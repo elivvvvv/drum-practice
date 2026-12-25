@@ -299,7 +299,7 @@ async function check(name) {
       const r = e.getBoundingClientRect();
       const width = e.closest('.num-unit')?.getBoundingClientRect().width ?? r.width;
       if (width < 44 || r.height < 43.9) out.push('작음 ' + label(e) + ' ' + Math.round(width) + 'x' + Math.round(r.height));
-      if (!e.closest('.songs, .thumbs, .body, .mark-list') || e.closest('.paper-body, .sync')) if (r.right > innerWidth + 1 || r.bottom > innerHeight + 1 || r.left < -1 || r.top < -1) out.push('화면 밖 ' + label(e));
+      if (!e.closest('.songs, .thumbs, .body, .mark-list, #drill-dialog') || e.closest('.paper-body, .sync')) if (r.right > innerWidth + 1 || r.bottom > innerHeight + 1 || r.left < -1 || r.top < -1) out.push('화면 밖 ' + label(e));
       const pane = e.closest('.step .body, dialog');
       if (pane && !e.closest('.wave, .paper-body') && (r.right > pane.getBoundingClientRect().right + 1 || r.left < pane.getBoundingClientRect().left - 1)) out.push('옆으로 잘림 ' + label(e));
       if (e.tagName === 'BUTTON' && e.scrollWidth > e.clientWidth + 1 && !e.matches('.song')) out.push('글자 넘침 ' + label(e));
@@ -5272,6 +5272,253 @@ async function videoSong() {
   assert.equal(await run(`document.querySelector('#video').checkVisibility()`), false);
 }
 
+async function drillVideo() {
+  await open();
+  await run(`localStorage.removeItem('drum-practice.youtube-connection')`);
+  await run(spySounds);
+  // 화면을 다시 열면 가짜 fetch도 다시 넣는다.
+  const fake = () => run(`(() => {
+    window.calls = [];
+    window.reply = {};
+    window.realFetch ??= fetch;
+    const notes = (step, hand, on = ['snare']) => Array.from({ length: 48 / step }, (_, i) => ({ tick: i * step, dur: step, on, hand: typeof hand === 'function' ? hand(i) : hand, accent: false, flam: false, seen: i % 2 === 0 }));
+    window.drills = [
+      { title: '싱글 스트로크', bpm: 300, meter: '2/4', unsure: '', bars: [{ notes: notes(12, (i) => (i % 2 ? 'L' : 'R')) }] },
+      { title: '양손 셋잇단', bpm: 70, meter: '2/4', unsure: '빠르기가 흐려요', bars: [{ notes: notes(8, (i) => (i % 3 ? 'L' : 'B')) }] },
+    ];
+    window.fetch = async (url, options = {}) => {
+      url = String(url);
+      if (!url.includes('/drum/')) return realFetch(url, options);
+      if (url.includes('/sync')) return new Response('{}', { status: 500 });
+      calls.push({ url, method: options.method ?? 'GET', type: options.headers?.['Content-Type'], body: options.body });
+      if (reply.offline) throw new TypeError('offline');
+      if (url.endsWith('/drill/sound')) {
+        if (reply.sound) return new Response('{}', { status: reply.sound });
+        return new Response(options.body, { headers: { 'Content-Type': 'audio/mp4' } });
+      }
+      if (options.method === 'POST') return Response.json({ job: 'b'.repeat(32) }, { status: 202 });
+      if (url.endsWith('/drill')) return Response.json({ ready: true, busy: reply.busy ?? null, max: reply.max ?? 1000 }, { status: reply.status ?? 200 });
+      while (reply.hold) await new Promise((done) => setTimeout(done, 50));
+      return Response.json(reply.state ?? { state: 'done', drill: { drills: reply.empty ? [] : drills } });
+    };
+  })()`);
+  // drills는 다시 연 화면에도 있어야 해서 함께 넣는다.
+  await fake();
+  const jobKept = () => run(`JSON.parse(localStorage.getItem('drum-practice.drill-job'))`);
+  const jobPath = `/drill/${'b'.repeat(32)}`;
+  const count = () => run(`import('./db.js').then((db) => db.openRepo()).then((repo) => repo.list()).then((songs) => songs.length)`);
+  const before = await count();
+  const set = (value) => run(`window.reply = ${value}; calls.length = 0`);
+  const said = (part) => until(`document.querySelector('#drill-state').textContent.includes(${JSON.stringify(part)})`, part);
+  const tapIn = async (selector) => {
+    await run(`document.querySelector('${selector}').scrollIntoView({ block: 'center' })`);
+    await tap(selector);
+  };
+  const link = async (value = 'https://www.instagram.com/reel/abc') => {
+    await run(`document.querySelector('#drill-link').value = '${value}'`);
+    await tapIn('#drill-get');
+  };
+  const checkTop = async (name) => {
+    await run(`document.querySelector('#drill-dialog').scrollTop = 0`);
+    assert.equal(await run(`(({ scrollWidth, clientWidth }) => scrollWidth - clientWidth)(document.querySelector('#drill-dialog'))`), 0, name + ' 옆으로 넘침');
+    await check(name);
+  };
+  const note = () => text('#drill-note');
+
+  await tap('#open-drill');
+  await checkTop('드릴 고르기');
+  await link();
+  assert.match(await text('#connection-state'), /맥의 AI/);
+  await closeBackdrop('#connect-dialog');
+  await run(`localStorage.setItem('drum-practice.youtube-connection', 'https://server.example/drum#test')`);
+
+  await link('https://example.com/video');
+  assert.match(await text('#drill-state'), /유튜브나 인스타그램/);
+  await set(`{ offline: true }`);
+  await link();
+  await said('맥에 연결할 수 없습니다');
+  await set(`{ status: 401 }`);
+  await link();
+  await until(`document.querySelector('#connect-dialog').open`);
+  await closeBackdrop('#connect-dialog');
+  await said('연결 코드가 맞지 않습니다');
+  await set(`{ status: 404 }`);
+  await link();
+  await said('옛 버전');
+  await set(`{ busy: 'score' }`);
+  await link();
+  await said('다른 일을');
+  await set(`{ max: 3 }`);
+  await run(`pick('#drill-file', [new File(['12345'], 'v.mp4', { type: 'video/mp4' })])`);
+  await said('500MB');
+  assert.equal(await run(`calls.some(({ method }) => method === 'POST')`), false, '거절될 파일은 올리지 않는다');
+  for (const [reason, message] of [['quota', '한도가 찼습니다'], ['link', '영상을 받지 못했습니다'], ['private', '영상 파일 고르기'], ['long', '15분까지'], ['video', '영상 파일이 아닙니다']]) {
+    await set(`{ state: { state: 'failed', reason: '${reason}' } }`);
+    await link();
+    await said(message);
+  }
+  await checkTop('드릴 실패');
+  await set(`{ empty: true }`);
+  await link();
+  await said('드릴을 찾지 못했습니다');
+
+  // 취소한 일의 늦은 답은 버린다.
+  await set(`{ hold: true }`);
+  await link();
+  await until(`!document.querySelector('#drill-busy').hidden`);
+  await checkTop('드릴 읽는 중');
+  await until(`localStorage.getItem('drum-practice.drill-job') !== 'null'`);
+  await tapIn('#drill-cancel');
+  await until(`calls.some(({ url, method }) => method === 'POST' && url.endsWith('/drill/${'b'.repeat(32)}/cancel'))`, '맥의 일도 취소');
+  assert.equal(await run(`JSON.parse(localStorage.getItem('drum-practice.drill-job'))`), null);
+  await run(`reply.hold = false`);
+  await wait(3000);
+  assert.equal(await run(`document.querySelector('#drill-pick').hidden`), false);
+
+  // 읽는 중에 앱이 다시 켜지면 올리지 않고 이어 받는다.
+  await set(`{ hold: true }`);
+  await link();
+  await until(`calls.some(({ url }) => url.endsWith('${jobPath}'))`, '맡긴 일을 묻기 시작');
+  assert.deepEqual(await jobKept(), { job: 'b'.repeat(32), saved: [] });
+  await open();
+  await run(spySounds);
+  await fake();
+  await tap('#open-drill');
+  await until(`!document.querySelector('#drill-review').hidden`, '이어 받기');
+  assert.equal(await run(`calls.some(({ method }) => method === 'POST')`), false);
+  // 저장한 순번을 남기고 다시 켜도 저장한 것은 저장한 채다.
+  await run(`localStorage.setItem('drum-practice.drill-job', JSON.stringify({ job: '${'b'.repeat(32)}', saved: [0] }))`);
+  await open();
+  await run(spySounds);
+  await fake();
+  await tap('#open-drill');
+  await until(`!document.querySelector('#drill-review').hidden`);
+  assert.equal(await text('#drill-page'), '2 / 2');
+  await tapIn('#drill-new');
+  await tapIn('#drill-new');
+  assert.equal(await jobKept(), null);
+  // 끝난 실패는 남겨 두지 않는다.
+  await set(`{ state: { state: 'failed', reason: 'error' } }`);
+  await link();
+  await said('AI가 영상을 읽지 못했습니다');
+  assert.equal(await jobKept(), null);
+  await run(`document.querySelector('#drill-dialog').scrollTop = 0`);
+
+  // 창을 닫은 채로 끝나면 알리고, 다시 열면 확인할 수 있다.
+  await set(`{ hold: true }`);
+  await run(`pick('#drill-file', [new File(['v'], 'v.mp4', { type: 'video/mp4' })])`);
+  await until(`calls.some(({ method }) => method === 'POST')`);
+  assert.deepEqual(await run(`(({ url, type, body }) => [url, type, body instanceof Blob])(calls.find(({ method }) => method === 'POST'))`),
+    ['https://server.example/drum/drill', 'application/octet-stream', true]);
+  await tap('#close-drill');
+  assert.match(await text('#open-drill small'), /읽는 중/);
+  await run(`reply.hold = false`);
+  await until(`document.querySelector('#toast span').textContent.includes('다 읽었습니다')`, '다 읽음 알림');
+  assert.match(await text('#open-drill small'), /드릴 2개 확인하기/);
+  await tap('#open-drill');
+  assert.equal(await text('#drill-page'), '1 / 2');
+  assert.match(await note(), /1마디 · 1번째 · 스네어 · R/);
+  assert.match(await text('#drill-unsure'), /갈색/);
+  await checkTop('드릴 확인');
+  if (shots) await writeFile(path.join(shots, `${view}-드릴.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+
+  // 악보를 눌러 음표를 고른다.
+  const second = await run(`(async () => {
+    const { layoutDrill } = await import('./drill-score.js');
+    const { readDrills } = await import('./drill.js');
+    const layout = layoutDrill(readDrills({ drills }).drills[0]);
+    const canvas = document.querySelector('#drill-score canvas');
+    canvas.scrollIntoView({ block: 'center' });
+    const box = canvas.getBoundingClientRect(), scale = box.width / layout.width;
+    return [box.left + layout.notes[1].x * scale, box.top + (layout.rows[0].top + 28) * scale];
+  })()`);
+  await pressAt(second);
+  await until(`document.querySelector('#drill-note').textContent.includes('2번째')`);
+  assert.match(await note(), /짐작/);
+  await tapIn('#drill-hands [data-hand="B"]');
+  assert.match(await note(), /2번째 · 스네어 · 양손$/);
+  await tapIn('#drill-drums [data-drum="kick"]');
+  await tapIn('#drill-accent');
+  await tapIn('#drill-flam');
+  assert.match(await note(), /스네어\+킥/);
+  await tapIn('#drill-undo');
+  assert.equal(await run(`document.querySelector('#drill-flam').ariaPressed`), 'false');
+  assert.equal(await run(`document.querySelector('#drill-accent').ariaPressed`), 'true');
+  await tapIn('#drill-remove');
+  assert.match(await note(), /빈 자리/);
+  await tapIn('#drill-splits [data-split="4"]');
+  assert.match(await note(), /3번째/);
+  await tapIn('#drill-next-note');
+  assert.match(await note(), /4번째/);
+  await tapIn('#drill-previous-note');
+  assert.match(await note(), /3번째/);
+  await tapIn('#drill-drop-bar');
+  await tapIn('#drill-undo');
+  await tapIn('#drill-faster');
+  assert.equal(await run(`document.querySelector('#drill-bpm').value`), '300', '300이 가장 빠르다');
+  await tapIn('#drill-slower');
+  assert.equal(await run(`document.querySelector('#drill-bpm').value`), '295');
+  await checkTop('드릴 고치기');
+
+  await run('sounds.length = 0');
+  await tapIn('#drill-listen');
+  await until(`sounds.some(({ loops, on }) => loops && on)`, '들어 보기');
+  assert.equal(await text('#drill-listen'), '멈추기');
+  await tapIn('#drill-forward');
+  assert.equal(await run(`sounds.some(({ loops, stopped }) => loops && stopped === undefined)`), false, '다른 드릴로 가면 멈춘다');
+  assert.match(await note(), /양손/);
+  assert.match(await text('#drill-unsure'), /흐려요/);
+  await checkTop('둘째 드릴');
+  await tapIn('#drill-back');
+
+  // 닫았다 열어도 고친 것이 남고, 저장 전에는 아무것도 저장하지 않는다.
+  await run(`document.querySelector('#drill-dialog').scrollTop = 0`);
+  await tap('#close-drill');
+  await tap('#open-drill');
+  assert.equal(await run(`document.querySelector('#drill-bpm').value`), '295');
+  assert.equal(await count(), before);
+  await run(`reply.sound = 502`);
+  await tapIn('#drill-save');
+  await said('연습 소리를 만들지 못했습니다');
+  assert.equal(await count(), before);
+  assert.equal(await text('#drill-page'), '1 / 2');
+  await run(`reply.sound = 0; (() => { const n = document.querySelector('#drill-title'); n.value = '내 손풀기'; n.dispatchEvent(new Event('input')); })()`);
+  await tapIn('#drill-save');
+  await said('저장했습니다');
+  assert.equal(await count(), before + 1);
+  assert.equal(await text('#drill-page'), '2 / 2', '다음 드릴로 간다');
+  await tapIn('#drill-back');
+  assert.equal(await run(`document.querySelector('#drill-save').disabled`), true);
+  await checkTop('저장한 드릴');
+  await tapIn('#drill-new');
+  assert.match(await text('#drill-new'), /한 번 더/);
+
+  // 저장한 곡은 드릴 전체를 되풀이하는 상태로 열리고, 빨라지기와 기록이 된다.
+  await run(`document.querySelector('#drill-dialog').scrollTop = 0`);
+  await tap('#close-drill');
+  const saved = await stored('내 손풀기');
+  assert.equal(saved.bars.length, 4);
+  assert.equal(saved.song.loop.a, saved.bars[0].start);
+  assert.equal(saved.song.tempo.bpm, 295);
+  const options = await run(`localStorage.getItem('drum-practice.loop-options')`);
+  await run(`localStorage.setItem('drum-practice.loop-options', '{"ramp":{"on":true,"every":1,"step":15,"start":70}}')`);
+  await open();
+  await openSong('내 손풀기');
+  await practiceReady();
+  assert.equal(await text('#loop-toggle'), '반복 끄기');
+  await check('드릴 연습');
+  if (shots) await writeFile(path.join(shots, `${view}-드릴연습.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  await tap('#play-toggle');
+  await until(`document.querySelector('#speed').value === String(Math.round(295 * 0.85))`, '빨라짐');
+  const record = () => run(`JSON.parse(localStorage.getItem('drum-practice.best') ?? '{}')['${saved.song.id}']?.loop ?? 0`);
+  for (let i = 0; i < 100 && await record() < 100; i++) await wait(150);
+  assert.equal(await record(), 100, '연습 기록');
+  await tap('#play-toggle');
+  await tap('#back-to-songs');
+  await run(`localStorage.removeItem('drum-practice.youtube-connection')`);
+  await run(`((value) => (value === null ? localStorage.removeItem('drum-practice.loop-options') : localStorage.setItem('drum-practice.loop-options', value)))(${JSON.stringify(options)})`);
+}
+
 let failed;
 try {
   await send('Runtime.enable');
@@ -5280,7 +5527,7 @@ try {
   await resize(width, height);
   await open();
   await touchSettings();
-  for (const part of [newSong, practice, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, bpmCheck, repeatSigns, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+  for (const part of [newSong, practice, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, bpmCheck, repeatSigns, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }

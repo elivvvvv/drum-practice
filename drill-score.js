@@ -1,0 +1,313 @@
+// 드릴 악보를 캔버스에 그린다. 치수는 올려 둔 악보에서 잰 것이고, S는 오선 한 칸이다.
+import { barTicks, beatTicks } from './drill.js';
+
+export const S = 14;
+const WIDTH = 110 * S;
+const STAFF = 3 * S;
+const STAFF_WIDTH = 104 * S;
+const LEADIN = 2.3 * S; // 마디줄에서 첫 음표까지
+const TAIL = 0.8 * S; // 마지막 16분음표 뒤, 마디줄 앞
+// 첫 줄은 박자표만큼 더 들어간다.
+const starts = (row) => (row ? 1.9 : 4.9) * S;
+// 맨 윗줄에서 잰 음표 머리 높이(S)
+export const HEADS = { crash: -0.6, hihat: -0.6, hihat_open: -0.6, ride: -1.1, tom1: 0.5, tom2: 1, snare: 1.5, rim: 1.5, floor: 2.5, kick: 3.5, hihat_pedal: 4.5 };
+const CROSS = new Set(['crash', 'hihat', 'hihat_open', 'hihat_pedal', 'ride', 'rim']);
+const FLAGS = { 12: 1, 8: 1, 9: 2, 6: 2, 4: 2, 3: 3, 2: 3 };
+const DOTTED = new Set([36, 18, 9]);
+const BINARY = [36, 24, 18, 12, 9, 6, 3];
+const TRIPLET = [16, 12, 8, 6, 4, 2];
+
+// 한 마디를 음표와 쉼표로 자른다. 박에서 끊고, 4분음표보다 길면 나머지는 쉰다.
+export function pieces(notes, meter) {
+  const total = barTicks(meter);
+  const beat = beatTicks(meter);
+  const triplet = (tick) => {
+    const start = tick - tick % beat;
+    return beat === 24 && notes.some((note) => note.tick >= start && note.tick < start + beat && (note.tick - start) % 3);
+  };
+  const length = (from, to) => {
+    const room = Math.min(to - from, beat - from % beat);
+    return (triplet(from) ? TRIPLET : BINARY).find((size) => size <= Math.min(room, beat)) ?? room;
+  };
+  const out = [];
+  const rests = (from, to) => {
+    for (let at = from; at < to; at += out.at(-1).len) out.push({ tick: at, len: length(at, to), triplet: triplet(at) });
+  };
+  rests(0, notes[0]?.tick ?? total);
+  notes.forEach((note, i) => {
+    const next = notes[i + 1]?.tick ?? total;
+    const len = length(note.tick, next);
+    out.push({ tick: note.tick, len, triplet: triplet(note.tick), note });
+    rests(note.tick + len, next);
+  });
+  return out;
+}
+
+// 16분음표는 4마디, 32분음표는 2마디처럼 음표 사이가 좁아지면 한 줄의 마디를 줄인다.
+function barsPerLine(drill, events) {
+  const total = barTicks(drill.meter);
+  // 가장 빽빽한 자리. 플램은 앞 꾸밈음 때문에 더 벌어져야 한다.
+  const tightest = Math.min(...events.flatMap((list) => list.map((event, i) =>
+    ((list[i + 1]?.tick ?? total) - event.tick) / (list[i + 1]?.note?.flam ? 2.6 * S : 1.35 * S))));
+  return [4, 2].find((per) => tightest * ((STAFF_WIDTH - starts(0)) / per - LEADIN - TAIL) / total >= 1) ?? 1;
+}
+
+// 줄 상자와 음표 자리를 셈한다. 그리기 없이도 저장할 곡의 칸을 만들 수 있다.
+export function layoutDrill(drill) {
+  const total = barTicks(drill.meter);
+  const beat = beatTicks(drill.meter);
+  const events = drill.bars.map(({ notes }) => pieces(notes, drill.meter));
+  const per = barsPerLine(drill, events);
+  const rowCount = Math.ceil(drill.bars.length / per);
+  const rows = [];
+  const notes = [];
+  const rests = [];
+  const groups = [];
+  const height = (20 + 19.5 * (rowCount - 1) + 9.5 + 2) * S;
+  for (let row = 0; row < rowCount; row++) {
+    const top = (20 + 19.5 * row) * S;
+    const count = Math.min(per, drill.bars.length - row * per);
+    const barW = (STAFF_WIDTH - starts(row)) / per;
+    const from = STAFF + starts(row);
+    const bars = Array.from({ length: count }, (_, i) => ({ left: from + barW * i, right: from + barW * (i + 1) }));
+    const edges = [STAFF, ...bars.map(({ right }) => right)];
+    const y = top - (row ? 10 : 14) * S;
+    const h = top + 9.5 * S - y;
+    const box = (x, w) => ({ x: x / WIDTH, y: y / height, w: w / WIDTH, h: h / height });
+    rows.push({ ...box(STAFF, edges.at(-1) - STAFF), count, cells: bars.map((_, i) => box(edges[i], edges[i + 1] - edges[i])), top, bars });
+
+    bars.forEach(({ left }, i) => {
+      const bar = row * per + i;
+      const list = events[bar];
+      const at = (tick) => left + LEADIN + tick * (barW - LEADIN - TAIL) / total;
+      // 반 마디가 8분음표 넷이면 한 보로 묶는다.
+      const half = total / 2;
+      const four = (start) => beat === 24 && half === 48 &&
+        [0, 12, 24, 36].every((tick) => list.some((event) => event.tick === start + tick && event.note && event.len === 12));
+      const mine = notes.length;
+      const keys = new Map();
+      for (const event of list) {
+        const halfStart = event.tick - event.tick % half;
+        const key = four(halfStart) ? `h${halfStart}` : event.tick - event.tick % beat;
+        if (!keys.has(key)) keys.set(key, []);
+        keys.get(key).push(event);
+      }
+      for (const members of keys.values()) {
+        const played = members.filter((event) => event.note);
+        for (const event of members) if (!event.note) rests.push({ bar, row, x: at(event.tick), y: top + 2 * S, len: event.len });
+        if (!played.length) continue;
+        const items = played.map((event) => ({
+          bar, row, tick: event.tick, len: event.len, x: at(event.tick), note: event.note,
+          heads: event.note.on.map((name) => ({ name, y: top + HEADS[name] * S })),
+        }));
+        const flagged = items.filter((item) => FLAGS[item.len]);
+        const triplet = members.some((event) => event.triplet);
+        const open = list.some((event) => event.note?.on.includes('hihat_open'));
+        const beamAt = (set) => Math.min(...set.flatMap((item) => item.heads.map((head) => head.y))) - 3.3 * S;
+        const shared = flagged.length > 1 ? beamAt(flagged) : null;
+        for (const item of items) {
+          item.beam = shared !== null && FLAGS[item.len] ? shared : beamAt([item]);
+          // 보 위로 3, 악센트, o/+, R/L 차례로 쌓는다.
+          let cursor = item.beam - (triplet ? 1.8 : 0.4) * S;
+          const { accent, hand, on } = item.note;
+          item.stack = [];
+          const put = (text, tall) => {
+            item.stack.push({ text, y: cursor });
+            cursor -= tall * S;
+          };
+          if (accent) put('>', 0.9);
+          if (on.includes('hihat_open')) put('o', 1.2);
+          else if (open && on.includes('hihat')) put('+', 1.2);
+          for (const letter of hand === 'B' ? ['L', 'R'] : hand ? [hand] : []) put(letter, 1.3);
+          item.high = cursor;
+          notes.push(item);
+        }
+        groups.push({
+          row, beamed: shared === null ? [] : flagged,
+          ...triplet && { three: { x: (items[0].x + items.at(-1).x) / 2 + 0.5 * S, y: Math.min(...items.map((item) => item.beam)) - 0.4 * S } },
+        });
+      }
+      // 악보처럼 한 마디의 손 글자는 같은 높이에 적는다.
+      const hands = notes.slice(mine).flatMap((item) => {
+        const letters = item.stack.filter(({ text }) => text === 'R' || text === 'L');
+        return letters.length ? [{ item, letters }] : [];
+      });
+      const line = Math.min(...hands.map(({ letters }) => letters[0].y));
+      for (const { item, letters } of hands) {
+        const up = letters[0].y - line;
+        for (const letter of letters) letter.y -= up;
+        item.high -= up;
+      }
+    });
+  }
+  return { per, width: WIDTH, height, rows, notes, rests, groups };
+}
+
+const INK = '#000';
+const GUESS = '#8a4a00';
+
+export function drawDrill(context, drill, layout, { selected, marks = false } = {}) {
+  const g = context;
+  const { width, height, rows, notes, rests, groups } = layout;
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, width, height);
+  g.lineCap = 'butt';
+  const paint = (color) => { g.fillStyle = g.strokeStyle = color; };
+  const line = (x1, y1, x2, y2, w) => {
+    g.lineWidth = w;
+    g.beginPath();
+    g.moveTo(x1, y1);
+    g.lineTo(x2, y2);
+    g.stroke();
+  };
+  const oval = (x, y, rx, ry) => {
+    g.beginPath();
+    g.ellipse(x, y, rx, ry, -Math.PI / 9, 0, 2 * Math.PI);
+    g.fill();
+  };
+  const circle = (x, y, r, fill) => {
+    g.beginPath();
+    g.arc(x, y, r, 0, 2 * Math.PI);
+    if (fill) g.fill();
+    else g.stroke();
+  };
+  const write = (value, x, y, size, { face = 'serif', weight = '', align = 'center', style = '' } = {}) => {
+    g.font = `${style} ${weight} ${size * S}px ${face}`;
+    g.textAlign = align;
+    g.textBaseline = 'alphabetic';
+    g.fillText(value, x, y);
+  };
+
+  const picked = selected && notes.find((item) => item.bar === selected.bar && item.tick === selected.tick);
+  if (picked) {
+    paint('#ffe27a');
+    g.fillRect(picked.x - 0.9 * S, rows[picked.row].top - 5 * S, 2 * S, 11 * S);
+  }
+
+  paint(INK);
+  write(drill.title, width / 2, 4 * S, 2.6, { face: 'sans-serif', weight: 'bold' });
+  rows.forEach(({ top, bars }, row) => {
+    const end = bars.at(-1).right;
+    for (let i = 0; i < 5; i++) line(STAFF, top + i * S, end, top + i * S, 0.13 * S);
+    g.fillRect(STAFF + S, top + S, 0.5 * S, 2 * S);
+    g.fillRect(STAFF + 1.75 * S, top + S, 0.5 * S, 2 * S);
+    for (const { right } of bars) line(right, top, right, top + 4 * S, 0.2 * S);
+    if (row === rows.length - 1) line(end - 0.75 * S, top, end - 0.75 * S, top + 4 * S, 0.2 * S);
+    if (!row) drill.meter.split('/').forEach((digit, i) => write(digit, STAFF + 3.8 * S, top + (2 + 2 * i) * S, 2.9, { weight: 'bold' }));
+  });
+
+  // 첫 줄 위의 [제목]과 빠르기는 음표 표시보다 위에 둔다.
+  const first = notes.filter((item) => !item.row);
+  const label = Math.min(rows[0].top - 6 * S, ...first.map((item) => item.high - 0.3 * S));
+  const at = STAFF + starts(0) + LEADIN - 0.6 * S;
+  write(`[${drill.title}]`, at, label, 1.9, { face: 'sans-serif', align: 'left' });
+  const low = label - 2.3 * S;
+  oval(at + 0.6 * S, low - 0.4 * S, 0.62 * S, 0.42 * S);
+  line(at + 1.15 * S, low - 0.5 * S, at + 1.15 * S, low - 3.2 * S, 0.15 * S);
+  const dotted = beatTicks(drill.meter) === 36;
+  if (dotted) circle(at + 1.8 * S, low - 0.4 * S, 0.18 * S, true);
+  write(`=${drill.bpm}`, at + (dotted ? 2.2 : 1.6) * S, low, 1.9, { align: 'left' });
+
+  for (const { x, y, len } of rests) {
+    if (len >= 16) {
+      // 4분쉼표
+      g.lineWidth = 0.28 * S;
+      g.beginPath();
+      g.moveTo(x - 0.25 * S, y - 1.3 * S);
+      g.lineTo(x + 0.3 * S, y - 0.5 * S);
+      g.lineTo(x - 0.25 * S, y + 0.15 * S);
+      g.lineTo(x + 0.3 * S, y + 0.8 * S);
+      g.quadraticCurveTo(x - 0.6 * S, y + 0.6 * S, x + 0.05 * S, y + 1.4 * S);
+      g.stroke();
+    } else {
+      const flags = FLAGS[len] ?? 1;
+      line(x + 0.45 * S, y - 0.8 * S, x - 0.15 * S, y + (flags - 0.2) * S, 0.15 * S);
+      for (let i = 0; i < flags; i++) {
+        const dy = y - 0.6 * S + i * 0.8 * S;
+        circle(x - 0.35 * S - i * 0.15 * S, dy, 0.25 * S, true);
+        line(x - 0.35 * S - i * 0.15 * S, dy + 0.2 * S, x + (0.4 - i * 0.15) * S, dy - 0.15 * S, 0.12 * S);
+      }
+    }
+    if (DOTTED.has(len)) circle(x + 0.9 * S, y - 0.5 * S, 0.2 * S, true);
+  }
+
+  for (const item of notes) {
+    const { x, heads, beam, note, len, row } = item;
+    const { top } = rows[row];
+    paint(marks && !note.seen ? GUESS : INK);
+    for (const { name, y } of heads) {
+      if (CROSS.has(name)) {
+        line(x - 0.55 * S, y - 0.47 * S, x + 0.55 * S, y + 0.47 * S, 0.17 * S);
+        line(x - 0.55 * S, y + 0.47 * S, x + 0.55 * S, y - 0.47 * S, 0.17 * S);
+        g.lineWidth = 0.18 * S;
+        if (name === 'crash') circle(x, y, 0.7 * S);
+        if (name === 'ride') line(x - 0.85 * S, y, x + 0.85 * S, y, 0.13 * S);
+      } else oval(x, y, 0.64 * S, 0.42 * S);
+      // 오선 밖 아래의 음표에는 덧줄
+      if (y > top + 4.6 * S) line(x - S, top + 5 * S, x + S, top + 5 * S, 0.13 * S);
+      if (DOTTED.has(len)) circle(x + 1.1 * S, y - 0.3 * S, 0.2 * S, true);
+    }
+    const stem = x + 0.55 * S;
+    line(stem, Math.max(...heads.map((head) => head.y)) - 0.1 * S, stem, beam, 0.15 * S);
+    for (const { text, y } of item.stack) {
+      if (text === '>') {
+        g.lineWidth = 0.15 * S;
+        g.beginPath();
+        g.moveTo(x - 0.55 * S, y - 0.6 * S);
+        g.lineTo(x + 0.55 * S, y - 0.3 * S);
+        g.lineTo(x - 0.55 * S, y);
+        g.stroke();
+      } else if (text === 'o') {
+        g.lineWidth = 0.15 * S;
+        circle(x, y - 0.45 * S, 0.45 * S);
+      } else if (text === '+') {
+        line(x - 0.5 * S, y - 0.5 * S, x + 0.5 * S, y - 0.5 * S, 0.15 * S);
+        line(x, y - S, x, y, 0.15 * S);
+      } else write(text, x, y, 1.65);
+    }
+    if (note.flam) {
+      const gx = x - 1.7 * S;
+      const gy = heads[0].y;
+      oval(gx, gy, 0.33 * S, 0.23 * S);
+      line(gx + 0.28 * S, gy, gx + 0.28 * S, gy - 2.2 * S, 0.12 * S);
+      line(gx + 0.28 * S, gy - 2.2 * S, gx + 0.85 * S, gy - 1.3 * S, 0.15 * S);
+      line(gx - 0.2 * S, gy - 0.9 * S, gx + 0.85 * S, gy - 1.8 * S, 0.1 * S);
+      g.lineWidth = 0.12 * S;
+      g.beginPath();
+      g.moveTo(gx, gy + 0.5 * S);
+      g.quadraticCurveTo(gx + 0.85 * S, gy + 1.4 * S, x - 0.2 * S, gy + 0.65 * S);
+      g.stroke();
+    }
+  }
+
+  paint(INK);
+  for (const { beamed, three, row } of groups) {
+    for (let level = 1; level <= 3; level++) {
+      beamed.forEach((item, i) => {
+        if (FLAGS[item.len] < level) return;
+        const next = beamed[i + 1];
+        const previous = beamed[i - 1];
+        const x = item.x + 0.55 * S - 0.075 * S;
+        const y = item.beam + (level - 1) * 0.75 * S;
+        if (next && FLAGS[next.len] >= level) g.fillRect(x, y, next.x - item.x + 0.15 * S, 0.45 * S);
+        else if (!previous || FLAGS[previous.len] < level) g.fillRect(next ? x : x - S, y, S, 0.45 * S);
+      });
+    }
+    if (three) write('3', three.x, three.y, 1.3, { style: 'italic' });
+  }
+  // 혼자인 8분음표 아래는 보 대신 깃발
+  const beamedItems = new Set(groups.flatMap(({ beamed }) => beamed));
+  for (const item of notes) {
+    if (!FLAGS[item.len] || beamedItems.has(item)) continue;
+    const x = item.x + 0.55 * S;
+    for (let i = 0; i < FLAGS[item.len]; i++) {
+      line(x, item.beam + i * 0.75 * S, x + 0.9 * S, item.beam + (i * 0.75 + 1.3) * S, 0.3 * S);
+    }
+  }
+}
+
+// 누른 자리(악보 좌표)에서 가장 가까운 음표
+export function noteAt(layout, x, y) {
+  const distance = (item) => Math.hypot(item.x - x, (layout.rows[item.row].top + 2 * S - y) / 3);
+  return layout.notes.reduce((best, item) => (!best || distance(item) < distance(best) ? item : best), null);
+}

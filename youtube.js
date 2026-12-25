@@ -17,6 +17,12 @@ export function isYouTubeLink(link) {
     /^https:\/\/(?:(?:(?:www|m|music)\.)?youtube\.com|youtu\.be)(?::443)?(?:[/?#]|$)/i.test(link);
 }
 
+// 드릴은 유튜브(쇼츠 포함)와 인스타그램의 게시물·릴스를 받는다.
+export function isDrillLink(link) {
+  return isYouTubeLink(link) || (!/[\x00-\x20\x7f\\]/.test(link) &&
+    /^https:\/\/(?:www\.)?instagram\.com(?::443)?\/(?:p|reels?)\/[\w-]+/i.test(link));
+}
+
 const downloadFailed = '음원을 받지 못했습니다. 영상 링크를 확인하고 다시 시도해 주세요.';
 // 서버가 아직 옛 버전이면 M4A를 청해도 MP3로 답한다.
 const extensions = { 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3' };

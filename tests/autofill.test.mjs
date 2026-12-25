@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { linesFromScore, runJob } from '../autofill.js';
+import { cancelDrill, linesFromScore, runJob } from '../autofill.js';
 import { guessFirst } from '../beat.js';
+import { isDrillLink, isYouTubeLink } from '../youtube.js';
 
 const pages = [{ id: 'p1' }, { id: 'p2' }];
 const line = (top, bars = [1, 1, 1, 1], extra = {}) => ({ page: 1, top, bottom: top + 0.05, unsure: '', measures: bars.map((count, i) => ({
@@ -128,4 +129,56 @@ test('남는 시간이 적은 곡은 첫 박을 짐작하고, 그렇지 않으�
   const short = song(1.5, [4, 4], 0);
   short[5] = 10;
   assert.equal(guessFirst(...short, false), null);
+});
+
+test('드릴은 파일을 그대로 보내고, 드릴 말로 알리고, 시간이 지나 깨어나도 한 번 더 묻는다', async (t) => {
+  const connection = { endpoint: 'https://server.example/drum/mp3', key: 'k' };
+  const sent = [];
+  let ready = { ready: true, busy: null, max: 10 };
+  let state = { state: 'done', drill: { drills: [] } };
+  t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
+    sent.push({ url, ...options });
+    if (options.method === 'POST') return Response.json({ job: 'a' }, { status: 202 });
+    return Response.json(url.endsWith('/drill') ? ready : state);
+  });
+  const file = new Blob(['video']);
+  assert.deepEqual(await runJob(connection, 'drill', file, undefined, { every: 1, limit: 0 }), state);
+  const post = sent.find(({ method }) => method === 'POST');
+  assert.equal(post.url, 'https://server.example/drum/drill');
+  assert.equal(post.body, file);
+  assert.equal(post.headers['Content-Type'], 'application/octet-stream');
+  await assert.rejects(runJob(connection, 'drill', new Blob(['x'.repeat(11)]), undefined, { every: 1 }), /500MB/);
+  ready = { ...ready, busy: 'score' };
+  await assert.rejects(runJob(connection, 'drill', file, undefined, { every: 1 }), /다른 일/);
+  ready = { ...ready, busy: 'drill' };
+  state = { state: 'failed', reason: 'private' };
+  await assert.rejects(runJob(connection, 'drill', { url: 'x' }, undefined, { every: 1 }), (error) =>
+    /영상 파일 고르기/.test(error.message) && !error.message.includes('줄을 직접'));
+  state = { state: 'failed', reason: 'big' };
+  await assert.rejects(runJob(connection, 'drill', { url: 'x' }, undefined, { every: 1 }), (error) => error.final && /링크의 영상이 너무/.test(error.message));
+  // 맡긴 일의 이름을 알려 주고, 그 이름으로는 올리지 않고 이어 묻는다.
+  state = { state: 'done', drill: { drills: [] } };
+  const jobs = [];
+  await runJob(connection, 'drill', file, undefined, { every: 1, onJob: (job) => jobs.push(job) });
+  assert.deepEqual(jobs, ['a']);
+  sent.length = 0;
+  assert.deepEqual(await runJob(connection, 'drill', null, undefined, { every: 1, job: 'kept' }), state);
+  assert.deepEqual(sent.map(({ url, method }) => [url, method]), [['https://server.example/drum/drill/kept', undefined]]);
+  sent.length = 0;
+  await cancelDrill(connection, 'kept');
+  assert.deepEqual([sent[0].url, sent[0].method, sent[0].headers['X-Key']], ['https://server.example/drum/drill/kept/cancel', 'POST', 'k']);
+  state = { state: 'running', step: 'ai' };
+  const steps = [];
+  await assert.rejects(runJob(connection, 'drill', file, undefined, { every: 1, limit: 5, onStep: (step) => steps.push(step) }), /너무 오래/);
+  assert.ok(steps.includes('ai'));
+});
+
+test('드릴 링크는 유튜브·쇼츠·인스타 게시물만 받는다', () => {
+  for (const link of ['https://youtu.be/abc', 'https://www.youtube.com/shorts/abc', 'https://www.instagram.com/reel/A_b-1/?igsh=x', 'https://instagram.com/p/abc', 'https://www.instagram.com/reels/abc']) {
+    assert.ok(isDrillLink(link), link);
+  }
+  for (const link of ['http://instagram.com/reel/a', 'https://instagram.com/someone', 'https://instagram.com.example/reel/a', 'https://x@instagram.com/reel/a', 'https://example.com/reel/a']) {
+    assert.ok(!isDrillLink(link), link);
+  }
+  assert.ok(!isYouTubeLink('https://instagram.com/reel/a'), '반주 받기는 유튜브만');
 });
