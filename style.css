@@ -370,7 +370,8 @@ input.num[type='number'] {
 .speed .num-unit { min-width: 0; }
 .speed :is(.num-unit, output) { touch-action: pan-y; cursor: ew-resize; }
 .speed .num { max-width: 100%; }
-.speed small { color: var(--sub); font-size: 14px; text-align: center; }
+.speed .original { min-width: 44px; min-height: 44px; color: var(--blue); font-size: 13px; }
+.speed .original[aria-disabled='true'] { opacity: 0.45; }
 .sel { border-color: var(--blue); background: var(--blue); color: #fff; }
 .tip-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 8px; }
 .tip:has(+ [hidden]) { grid-column: 1 / -1; }
@@ -648,11 +649,11 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
     grid-template-columns: 36px 44px 50px 44px; grid-template-rows: 44px auto;
     column-gap: 3px; row-gap: 0; font-size: 14px;
   }
-  .ctl .speed > :is(span, button) { grid-row: span 2; }
+  .ctl .speed > :is(span, button:not(.original)) { grid-row: span 2; }
   .ctl .speed > span { font-size: 12px; }
   .ctl .speed .num-unit { grid-area: 1 / 3; }
-  .ctl .speed:has(small[hidden]) .num-unit { grid-row: 1 / 3; }
-  .ctl .speed small { grid-area: 2 / 3; font-size: 12px; }
+  .ctl .speed:has(.original[hidden]) .num-unit { grid-row: 1 / 3; }
+  .ctl .speed .original { grid-area: 2 / 3; padding-inline: 0; font-size: 12px; }
 }
 @media (max-width: 500px) {
   #practice-best { display: none; }
@@ -660,7 +661,7 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
   .ctl .r { grid-template-columns: minmax(0, 1fr) 54px 44px 85px; }
   .ctl .speed { grid-template-columns: 44px 50px 44px; }
   .ctl .speed > span { display: none; }
-  .ctl .speed :is(.num-unit, small) { grid-column: 2; }
+  .ctl .speed :is(.num-unit, .original) { grid-column: 2; }
 }
 @media (max-width: 380px) {
   .ctl .r { grid-template-columns: 142px 52px 44px minmax(0, 1fr); }
@@ -683,17 +684,21 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
   #sync-redo-line { padding-inline: 8px; }
   #sync-listen-controls #sync-play { width: 88px; }
   #sync-listen-controls .speed {
-    grid-template: repeat(3, 16px) / 44px minmax(58px, max-content) 44px;
+    grid-template: 20px 44px / 44px minmax(58px, max-content) 44px;
     row-gap: 0; font-size: 14px;
   }
-  #sync-listen-controls .speed > span { grid-area: 1 / 2; text-align: center; font-size: 12px; }
-  #sync-listen-controls .speed output { grid-area: 1 / 2 / -1; }
-  #sync-listen-controls .speed small { grid-area: 3 / 2; font-size: 12px; pointer-events: none; }
+  /* 원본 버튼까지 44px씩이라 높아진다. 같은 줄의 버튼도 높이를 맞춘다. */
+  #sync-listen-controls { align-items: stretch; }
+  #sync-listen-controls .speed > span { display: none; }
+  #sync-listen-controls .speed output { grid-area: 1 / 2; text-align: center; }
+  #sync-listen-controls .speed:has(.original[hidden]) output { grid-row: 1 / -1; align-self: center; }
+  #sync-listen-controls .speed .original { grid-area: 2 / 2; font-size: 12px; }
   #sync-listen-controls #sync-slower { grid-area: 1 / 1 / -1; }
   #sync-listen-controls #sync-faster { grid-area: 1 / 3 / -1; }
   #sync-listen-controls .speed button { min-width: 44px; }
-  #tuned-line { height: 8vh; }
-  #tuned-line .crop { max-width: calc(8vh * var(--ratio)); }
+  /* 빠르기 줄이 높아진 만큼 악보 줄을 줄여 화면이 밀리지 않게 한다. */
+  #tuned-line { height: 6vh; }
+  #tuned-line .crop { max-width: calc(6vh * var(--ratio)); }
   .sync-review .set > div:has(small:not([hidden])) {
     display: grid; grid-template-columns: 1fr auto; gap: 0 8px; padding-block: 4px 8px;
   }
@@ -721,3 +726,9 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
 @media (max-width: 340px) {
   body:has(.sync-review:not([hidden])) #toast { top: calc(var(--inset-top) + 56px); right: var(--inset-right); bottom: auto; }
 }
+
+#ai-fill { display: flex; align-items: center; gap: 12px; margin-top: 6px; }
+#ai-fill button { flex: none; }
+#ai-fill p { margin: 0; }
+.box.unsure { border-style: dashed; border-width: 4px; border-color: #b45f00; }
+.box.unsure b { background: #8a4a00; }

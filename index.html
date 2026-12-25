@@ -46,6 +46,10 @@
         <h2 id="step-title" tabindex="-1"></h2>
         <p id="step-help"></p>
         <p id="step-state" role="status"></p>
+        <div id="ai-fill" data-step="lines" hidden>
+          <button type="button" id="ai-start">AI로 채우기</button>
+          <p id="ai-state" role="status"></p>
+        </div>
       </div>
 
       <section class="body" data-step="pages" aria-label="악보">
@@ -104,6 +108,7 @@
               <input class="num" id="bpm" type="number" inputmode="decimal" min="30" max="300" step="any" placeholder="눌러서 적기" autocomplete="off">
             </div>
             <div id="bpm-check" role="status" hidden><span></span><button type="button"></button></div>
+            <div id="ai-first" role="status" hidden><span></span><button type="button">써 보기</button></div>
             <div><span id="beats-label">한 마디</span>
               <div class="count" role="group" aria-labelledby="beats-label">
                 <button type="button" id="beats-less" aria-label="박 줄이기">−</button>
@@ -179,7 +184,7 @@
           <button type="button" id="sync-slower" aria-label="10 느리게">−10</button>
           <output id="sync-speed"></output>
           <button type="button" id="sync-faster" aria-label="10 빠르게">+10</button>
-          <small aria-hidden="true" hidden></small>
+          <button type="button" class="original" hidden></button>
         </div>
         <button type="button" data-step="sync" id="sync-mode"><span id="sync-mode-label">두 번 쳐서 맞추기</span><small id="sync-mode-hint" hidden>지금 맞춘 것을 지우고 두 줄만 칩니다</small></button>
         <button type="button" data-step="sync" id="sync-undo">방금 친 것 취소</button>
@@ -230,7 +235,7 @@
             <button type="button" id="slower" aria-label="10 느리게">−10</button>
             <label class="num-unit"><input class="num" id="speed" type="number" inputmode="numeric" step="1" autocomplete="off"><span aria-hidden="true">%</span></label>
             <button type="button" id="faster" aria-label="10 빠르게">+10</button>
-            <small aria-hidden="true" hidden></small>
+            <button type="button" class="original" hidden></button>
           </div>
           <button type="button" class="go" id="play-toggle" disabled>재생</button>
           <div class="ctl-end">

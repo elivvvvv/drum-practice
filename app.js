@@ -1,5 +1,6 @@
+import { linesFromScore, runJob } from './autofill.js';
 import { pack, rekey, unpack } from './backup.js';
-import { follow, steadyBpm } from './beat.js';
+import { follow, guessFirst, steadyBpm } from './beat.js';
 import { openRepo } from './db.js';
 import { INK_WIDTH, inkPath, inkPoint, touchesInk } from './ink.js';
 import { createLooper } from './loop.js';
@@ -275,6 +276,7 @@ function goHome() {
   medley = medleyLoad = null;
   medleyResume = false;
   abortMusic();
+  abortAi();
   player?.destroy();
   clearDisplay();
   player = mounted = null;
@@ -524,7 +526,7 @@ function bindDial(prefix, pad, { get, limits, show, done = () => {}, reset }) {
     show(value);
     return true;
   };
-  bindReset(pad, reset);
+  if (reset) bindReset(pad, reset);
   bindDrag(pad, {
     get, done,
     set(value) {
@@ -570,7 +572,16 @@ function bindRate(prefix, pad, { rate, bpm, max, apply }) {
       renderRate(prefix, rate(), bpm());
     },
     done(next) { if (next !== undefined && shown(next) !== shown()) apply(next); },
-    reset() { if (rate() !== 1) apply(1); },
+  });
+  // 오른쪽 "원본 120"을 누르면 원래 빠르기로 간다.
+  const original = $(`.speed:has(#${prefix}speed) .original`);
+  // 적던 값은 버린다. 누르면서 입력칸을 벗어날 때 적용되지 않게 먼저 지운다.
+  original.addEventListener('pointerdown', () => { speedEdit = null; });
+  original.addEventListener('click', () => {
+    // iPad는 버튼을 눌러도 적던 칸에 초점이 남는다.
+    if (document.activeElement.matches('input')) document.activeElement.blur();
+    if (rate() !== 1) apply(1);
+    renderRate(prefix, rate(), bpm());
   });
 }
 
@@ -752,7 +763,10 @@ function refresh(event) {
     }
     updateControls();
     updateTime();
-  } else if (step === 'sync') renderSync();
+  } else if (step === 'sync') {
+    renderSync();
+    suggestFirst();
+  }
 }
 for (const type of ['play', 'pause', 'durationchange', 'loadedmetadata']) video.addEventListener(type, refresh);
 document.addEventListener('visibilitychange', () => {
@@ -765,6 +779,7 @@ document.addEventListener('visibilitychange', () => {
 /* ---------- 만들기 단계 공통 ---------- */
 function showStep(name) {
   void settleToast();
+  if (name !== 'lines') abortAi();
   step = name;
   $('#step').dataset.step = name;
   if (name !== 'sync') $('#step').classList.remove('sync-review');
@@ -1269,6 +1284,8 @@ function renderLines() {
   if (resizing) describe(`${pickedLine + 1}번째 줄 크기를 바꿉니다`, '파란 손잡이를 끌면 크기, 상자 안을 끌면 자리가 바뀝니다. 다 고쳤으면 상자 밖을 한 번 누르세요.');
   if (grouped && !resizing) describe(`${pickedLine + 1}번째 줄의 칸을 확인하세요`, pickHelp);
   if (groupEdit) describe(`${pickedLine + 1}번째 줄의 칸을 고칩니다`, '칸을 눌러 마디 수를 바꾸세요. 칸 사이의 손잡이를 끌면 폭을 바꿉니다.');
+  if (picked && unsureOf(picked)) $('#step-help').textContent = `확인: ${unsureOf(picked)}. ${$('#step-help').textContent}`;
+  renderAi();
   const problem = problemOf(lines);
   say(problem, 'error');
   const paper = $('#paper');
@@ -1291,6 +1308,10 @@ function renderLines() {
         return edge;
       }), element('b', { textContent: index + 1 })), line);
     box.dataset.line = index;
+    if (unsureOf(original)) {
+      box.classList.add('unsure');
+      box.querySelector('b').textContent = `${index + 1}?`;
+    }
     if (resizing && index === pickedLine) {
       box.classList.add('resizing');
       box.append(...Object.entries(RESIZE_EDGES).map(([edge, label]) => resizeHandle(box, index, edge, label)));
@@ -2009,8 +2030,161 @@ function finishLines() {
     return complete().then((saved) => { if (saved) showPractice(); });
   }
   syncStart = null;
+  applyAiTempo();
   showStep('sync');
 }
+
+/* ---------- AI로 채우기 ---------- */
+let aiRequest = null;
+
+// AI가 확실하지 않다고 한 줄. 마디 수를 고치면 표시가 사라진다. 저장하지 않는다.
+function unsureOf(line) {
+  const flag = cur.ai?.unsure.get(line.id);
+  return flag && flag.count === line.count && flag.groups === String(line.groups) ? flag.why : '';
+}
+
+function renderAi() {
+  const waiting = aiRequest?.song === cur;
+  const button = $('#ai-start');
+  button.textContent = waiting ? '취소' : 'AI로 채우기';
+  button.hidden = !waiting && cur.written.length > 0;
+  const note = cur.aiNote ?? (button.hidden ? null : { text: '맥의 AI가 줄, 마디 수, 반복 기호를 미리 채웁니다.' });
+  $('#ai-fill').hidden = step !== 'lines' || Boolean(cur.edit) || (!note && button.hidden);
+  showStatus($('#ai-state'), note?.text, note?.tone);
+}
+
+function abortAi() {
+  const request = aiRequest;
+  aiRequest = null;
+  if (request) request.song.aiNote = null;
+  request?.abort();
+}
+
+// 사진을 화면에 보이는 방향 그대로 JPEG로 다시 그려 보낸다.
+function pageJpeg(image) {
+  const scale = Math.min(1, 2000 / Math.max(image.naturalWidth, image.naturalHeight));
+  const canvas = element('canvas', { width: Math.round(image.naturalWidth * scale), height: Math.round(image.naturalHeight * scale) });
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
+}
+
+const DRAWN = '직접 표시한 줄이 있어 AI 결과를 넣지 않았습니다. 줄을 모두 지우면 다시 할 수 있습니다.';
+
+async function fillByAi() {
+  if (aiRequest) {
+    abortAi();
+    return renderAi();
+  }
+  const connection = savedConnection();
+  if (!connection) return openConnect('악보는 맥의 AI가 읽습니다. 처음 한 번만 연결해 주세요.');
+  const song = cur;
+  if (song.pages.length > 12) {
+    song.aiNote = { text: 'AI는 악보 12쪽까지 읽을 수 있습니다. 줄을 직접 표시해 주세요.', tone: 'error' };
+    return renderAi();
+  }
+  const request = aiRequest = Object.assign(new AbortController(), { song });
+  song.aiNote = { text: 'AI가 악보를 읽는 중입니다. 30초에서 1분쯤 걸립니다. 기다리지 않고 직접 표시해도 됩니다.', tone: 'busy' };
+  renderAi();
+  if (song.media) analyze(song.media);
+  const { pages } = song;
+  try {
+    const { score } = await runJob(connection, 'score', { pages: pages.map(({ image }) => pageJpeg(image)) }, request.signal);
+    // 손가락이 줄을 끌고 있는 동안에는 바꾸지 않는다.
+    while (drag && aiRequest === request) await new Promise((resolve) => setTimeout(resolve, 100));
+    if (aiRequest !== request) return;
+    if (cur !== song) return void (aiRequest = null);
+    if (song.written.length) {
+      aiRequest = null;
+      song.aiNote = { text: DRAWN, tone: 'warning' };
+      return renderLines();
+    }
+    const result = linesFromScore(score, pages);
+    if (!result.lines.length) throw new Error('AI가 악보에서 줄을 찾지 못했습니다. 줄을 직접 표시해 주세요.');
+    aiRequest = null;
+    const old = linesState(song);
+    const written = asWritten(result.lines);
+    const unsure = new Map(written.flatMap((line, i) => (result.lines[i].unsure
+      ? [[line.id, { why: result.lines[i].unsure, count: line.count, groups: String(line.groups) }]] : [])));
+    song.ai = { bpm: result.bpm, beats: result.beats, unsure };
+    song.aiNote = { tone: 'good', text: [`${written.length}줄을 채웠습니다. 쪽마다 맞는지 확인해 주세요.`,
+      unsure.size && `물음표가 붙은 ${unsure.size}줄은 꼭 확인하세요.`,
+      result.dropped && `${result.dropped}줄은 읽지 못했습니다.`,
+      result.emptyPages && `${result.emptyPages}쪽에서는 줄을 찾지 못했습니다.`].filter(Boolean).join(' ') };
+    pageIndex = 0;
+    clearLinePick();
+    changeLines(written);
+    undoLines('AI가 채운 줄을 넣었습니다.', song, old, null, () => { song.ai = song.aiNote = null; });
+  } catch (error) {
+    if (aiRequest !== request) return;
+    aiRequest = null;
+    song.aiNote = { text: error.message, tone: 'error' };
+    if (cur !== song || step !== 'lines') return;
+    renderAi();
+    if (error.status === 401) openConnect(error.message, 'warning');
+  }
+}
+on('#ai-start', 'click', () => void fillByAi());
+
+function applyAiTempo() {
+  const { ai } = cur;
+  if (cur.edit || !ai?.bpm || cur.tempo || cur.first !== null || cur.manual) return;
+  cur.tempo = ai.tempo = { bpm: ai.bpm, beats: ai.beats ?? 4 };
+  cur.origin = { ...cur.origin, tempo: cur.tempo };
+  void saveDraft();
+}
+
+// AI가 넣은 BPM은 음원으로 한 번 다듬는다. 직접 고쳤거나 적는 중이면 건드리지 않는다.
+function suggestFirst() {
+  if (!inSync()) return;
+  const { ai, media } = cur;
+  if (!ai?.bpm || ai.refined === media || !analyses.get(media)?.result || cur.tempo !== ai.tempo ||
+      cur.first !== null || cur.manual || cur.edit || player.playing || !durationKnown() ||
+      document.activeElement === $('#bpm')) return renderAiFirst();
+  ai.refined = media;
+  const found = songBpm();
+  if (found !== null) {
+    cur.tempo = ai.tempo = { ...cur.tempo, bpm: found };
+    $('#bpm').value = found;
+    void saveDraft();
+  }
+  renderSync();
+  toast(found === null ? 'BPM을 채웠습니다. 첫 박에 한 번만 치세요.' : `음원에 맞춰 BPM ${found}을 넣었습니다. 첫 박에 한 번만 치세요.`);
+}
+
+// 첫 박 짐작은 빗나갈 수 있어 눌러야 들어간다. 마디 수나 BPM이 바뀌면 다시 짐작한다.
+function renderAiFirst() {
+  const { ai, media } = cur;
+  const result = analyses.get(media)?.result;
+  let guess = null;
+  if (ai?.bpm && result && cur.tempo && cur.first === null && !cur.manual && !cur.edit && durationKnown()) {
+    const counts = cur.lines.map(({ count }) => count);
+    const pickup = cur.written[0]?.count === 1;
+    const key = JSON.stringify([counts, cur.tempo.bpm, cur.tempo.beats, pickup]);
+    if (ai.guessMedia !== media || ai.guessKey !== key) {
+      ai.guessMedia = media;
+      ai.guessKey = key;
+      ai.guess = guessFirst(result.peaks, result.strength, ANALYSIS_FPS, counts, cur.tempo, video.duration, pickup);
+    }
+    guess = ai.guess;
+  }
+  $('#ai-first').hidden = guess == null;
+  if (guess != null) $('#ai-first span').textContent = `음원에서 짐작한 첫 박 ${guess.toFixed(2)}초`;
+}
+
+on('#ai-first button', 'click', () => {
+  if (cur.ai?.guess == null || cur.first !== null || !cur.tempo) return;
+  player.pause();
+  const restore = syncUndo();
+  cur.first = cur.ai.guess;
+  tune();
+  cur.ai.first = cur.first;
+  renderSync();
+  void saveDraft();
+  toast('짐작한 첫 박을 넣었습니다. 꼭 들어 보고 확인하세요.', restore);
+});
 
 /* ---------- 4 첫 박 맞추기 ---------- */
 let beats = 4;
@@ -2174,8 +2348,10 @@ function enterSync(rate = 1) {
     if (inSync() && cur === song && cur.media === media) {
       renderSyncWave();
       renderBpmCheck();
+      suggestFirst();
     }
   });
+  else suggestFirst();
 }
 
 function crop(line, room) {
@@ -2218,14 +2394,17 @@ function renderRate(prefix, rate, bpm) {
   const group = output.closest('.speed');
   const label = bpm === null ? '빠르기' : 'BPM';
   const value = Math.round((grip?.rate ?? rate) * (bpm ?? 100));
-  const original = Math.round(bpm);
+  const original = Math.round(bpm ?? 100);
   group.ariaLabel = label;
   group.querySelector('span').textContent = label;
-  const note = group.querySelector('small');
-  note.hidden = bpm === null;
+  const note = group.querySelector('.original');
+  note.hidden = false;
   // 맞추기 화면은 원본보다 빠르게 할 수 없다.
   const fastest = value >= Math.round((prefix ? 1 : 1.5) * (bpm ?? 100));
-  note.textContent = bpm === null ? '' : prefix && fastest ? '원본이 최고' : `원본 ${original}`;
+  note.textContent = prefix && fastest ? '원본이 최고' : bpm === null ? '원본' : `원본 ${original}`;
+  // 적는 중에도 눌려야 해서 끄지 않고 흐리게만 한다.
+  note.ariaDisabled = String(value === original);
+  note.ariaLabel = `원본 빠르기 ${original}`;
   const display = bpm === null ? `${value}%` : String(value);
   if (prefix) output.textContent = display;
   else {
@@ -2298,6 +2477,8 @@ function renderSync(followStart = false) {
   else if (tapping || (!done && tempo && first === null && listening)) describe(fillFrom > 0 || group
     ? `${fillName(group)}이 시작될 때 한 번 치세요` : '첫 박에 한 번만 치세요',
     bpmHelp || '앞부분 반주는 그냥 듣다가, 악보 첫 줄이 시작될 때 치면 됩니다.');
+  else if (done && cur.ai?.first === first) describe('첫 박을 확인해 주세요',
+    '음원에서 짐작한 값이라 틀릴 수 있습니다. 들어 보고 어긋나면 [첫 박 다시 치기]를 누르세요.');
   else if (done) describe('들어 보고 어긋나면 고치세요', !tempo
     ? '파형의 번호표를 옮기거나 [이 줄부터 다시 치기]를 누르세요.'
     : '빨간 막대가 어긋나면 첫 박 시각을 바꾸세요. 다음 줄로 너무 일찍 넘어가면 마디 수를 확인하세요.');
@@ -2387,6 +2568,7 @@ function renderSync(followStart = false) {
   }
   renderSyncWave();
   renderBpmCheck();
+  renderAiFirst();
   if (enteringReview) $('#sync-ready').parentElement.scrollTop = 0;
 }
 

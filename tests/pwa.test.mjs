@@ -64,7 +64,7 @@ test('하위 경로에서 시작 URL, 아이콘, 앱의 모든 자산을 찾고 
   assert.match(await read('app.js'), /\.register\(['"]\.\/sw\.js['"]\)/);
 
   const { entries } = await worker();
-  for (const name of ['audio-analysis.js', 'beat.js', 'mp3.js', 'scan.js', 'scan-ui.js', 'sync.js', 'waveform.js', 'youtube.js']) assert.ok(entries.has(`${scope}${name}`));
+  for (const name of ['audio-analysis.js', 'autofill.js', 'beat.js', 'mp3.js', 'scan.js', 'scan-ui.js', 'sync.js', 'waveform.js', 'youtube.js']) assert.ok(entries.has(`${scope}${name}`));
   const files = new Set(['./index.html', ...manifest.icons.map(({ src }) => src)]);
   for (const { id } of CLICKS) files.add(`./sounds/${id}.wav`).add(`./sounds/${id}_weak.wav`);
   for (const [, link] of html.matchAll(/(?:href|src)="([^"]+)"/g)) files.add(link);
@@ -89,7 +89,7 @@ test('하위 경로에서 시작 URL, 아이콘, 앱의 모든 자산을 찾고 
 test('캐시가 갱신되면 이 설치 경로의 이전 버전만 삭제한다', async () => {
   const { handlers, caches } = await worker();
   const [current] = caches.keys();
-  assert.equal(current, 'drum-practice:/drum/:v52');
+  assert.equal(current, 'drum-practice:/drum/:v53');
   const previous = 'drum-practice:/drum/:v31';
   caches.set(previous, {});
   const otherScope = 'drum-practice:/other/:v1';

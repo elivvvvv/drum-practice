@@ -154,3 +154,45 @@ export function steadyBpm(strength, fps, near) {
   const steady = off.filter((sec) => sec <= 0.03).length;
   return parts.length >= count * 0.8 && steady >= parts.length * 0.85 ? bpm : null;
 }
+
+// 아직 한 번도 치지 않은 곡의 첫 박을 짐작한다. 악보가 음원을 거의 다 채워
+// 앞뒤 남는 시간이 두 마디 안일 때만 값을 주고, 아니면 null이다. 늘 사람이 확인해야 한다.
+export function guessFirst(peaks, strength, fps, counts, { bpm, beats }, duration, pickup) {
+  const beat = 60 / bpm;
+  const bar = beats * beat;
+  const room = duration - counts.reduce((sum, count) => sum + count, 0) * bar;
+  if (!(beat > 0) || counts.length < 2 || !(room >= 0 && room <= 2 * bar)) return null;
+
+  let re = 0;
+  let im = 0;
+  for (let i = 0; i < strength.length; i++) {
+    const turn = 2 * Math.PI * ((i + 0.5) / fps) / beat;
+    re += strength[i] * Math.cos(turn);
+    im += strength[i] * Math.sin(turn);
+  }
+  const phase = (Math.atan2(im, re) / (2 * Math.PI) * beat + beat) % beat;
+
+  const sums = new Float64Array(peaks.length + 1);
+  for (let i = 0; i < peaks.length; i++) sums[i + 1] = sums[i] + Math.log(1e-3 + peaks[i]);
+  const level = (from, to) => {
+    const a = Math.max(0, Math.min(peaks.length, Math.round(from * fps)));
+    const b = Math.max(0, Math.min(peaks.length, Math.round(to * fps)));
+    return b > a ? (sums[b] - sums[a]) / (b - a) : Math.log(1e-3);
+  };
+
+  // 못갖춘마디가 아니면 첫 박은 음원 안에 있다.
+  const lowest = pickup ? -(beats - 1) * beat : 0;
+  let best = null;
+  for (let n = Math.ceil((lowest - 0.05 - phase) / beat); phase + n * beat <= room + 0.05; n++) {
+    const first = Math.max(lowest, phase + n * beat);
+    let at = first;
+    let score = 0;
+    // 곡의 흐름은 줄이 바뀌는 곳에서 크게 달라진다.
+    for (let i = 1; i < counts.length; i++) {
+      at += counts[i - 1] * bar;
+      score += Math.abs(level(at, at + bar) - level(at - bar, at));
+    }
+    if (!best || score > best.score) best = { first, score };
+  }
+  return best ? Math.round(best.first * 1000) / 1000 : null;
+}

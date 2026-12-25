@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { linesFromScore, runJob } from '../autofill.js';
+import { guessFirst } from '../beat.js';
+
+const pages = [{ id: 'p1' }, { id: 'p2' }];
+const line = (top, bars = [1, 1, 1, 1], extra = {}) => ({ page: 1, top, bottom: top + 0.05, unsure: '', measures: bars.map((count, i) => ({
+  left: 0.1 + (i * 0.8) / bars.length, right: 0.1 + ((i + 1) * 0.8) / bars.length, bars: count, marks: [] })), ...extra });
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
+
+test('읽은 마디를 빈틈 없는 칸으로 만들고 긴 쉼표는 칸 묶음으로 둔다', () => {
+  const result = linesFromScore({ bpm: 112, beats: 4, lines: [line(0.3, [4, 3, 1]), line(0.45), line(0.6, [8])] }, pages);
+  const [rest, plain, long] = result.lines;
+  assert.deepEqual([rest.count, rest.groups, plain.count, plain.groups, long.count, long.groups], [8, [4, 3, 1], 4, undefined, 8, undefined]);
+  for (const { x, w, cells, count } of result.lines) {
+    assert.equal(cells.length, count);
+    near(cells[0].x, x);
+    cells.slice(1).forEach((cell, i) => near(cell.x, cells[i].x + cells[i].w));
+    near(cells.at(-1).x + cells.at(-1).w, x + w);
+  }
+  near(rest.x, 0.065);
+  assert.deepEqual([result.bpm, result.beats, result.dropped, result.emptyPages], [112, 4, 0, 1]);
+});
+
+test('가까운 줄의 상자는 겹치지 않고, 읽는 순서로 놓는다', () => {
+  const { lines } = linesFromScore({ lines: [line(0.37), line(0.3), line(0.02, [1, 1], { page: 2 })] }, pages);
+  assert.deepEqual(lines.map(({ pageId }) => pageId), ['p1', 'p1', 'p2']);
+  assert.ok(lines[0].y + lines[0].h <= lines[1].y + 1e-9);
+  assert.ok(lines[0].y < 0.3 && lines[1].y + lines[1].h > 0.42);
+});
+
+test('반복 기호는 마디의 앞이나 뒤에 붙이고, 겹치는 기호는 확인하게 한다', () => {
+  const marked = line(0.3, [1, 2]);
+  marked.measures[0].marks = ['start', 'segno', 'segno', 'nonsense'];
+  marked.measures[1].marks = ['repeat', 'ds', 'dc'];
+  const [found] = linesFromScore({ lines: [marked] }, pages).lines;
+  assert.deepEqual(found.marks, [{ bar: 0, kind: 'start' }, { bar: 0, kind: 'segno' }, { bar: 2, kind: 'repeat', times: 2 }, { bar: 2, kind: 'ds' }]);
+  assert.equal(found.unsure, '반복 기호가 헷갈려요');
+});
+
+test('확실하지 않은 줄을 알려 준다', () => {
+  const uneven = line(0.45);
+  uneven.measures[0].right = uneven.measures[1].left = 0.55;
+  uneven.measures[1].right = uneven.measures[2].left = 0.6;
+  const gap = line(0.6);
+  gap.measures[1].left += 0.05;
+  const { lines } = linesFromScore({ lines: [line(0.1, undefined, { unsure: '기둥과 헷갈려요' }), line(0.2), line(0.3), uneven, gap, line(0.95)] }, pages);
+  assert.deepEqual(lines.map(({ unsure }) => unsure), ['기둥과 헷갈려요', '', '', '마디 폭이 다른 줄과 달라요', '마디 사이가 비어 있어요', '바로 위에 빠진 줄이 있을 수 있어요']);
+});
+
+test('쓸 수 없는 줄과 빠르기는 버린다', () => {
+  const bad = [line(0.3, undefined, { page: 3 }), line(1.2), line(0.3, []), line(0.3, [0]), line(0.3, [65]), line(0.3, undefined, { measures: null }), null];
+  const result = linesFromScore({ bpm: 500, beats: 17, lines: bad }, pages);
+  assert.deepEqual([result.lines, result.bpm, result.beats, result.dropped], [[], null, null, bad.length]);
+  assert.deepEqual(linesFromScore(null, pages).lines, []);
+});
+
+const connection = { endpoint: 'https://server.example/drum/mp3', key: 'k' };
+async function job(t, replies, signal) {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push([url, options]);
+    const next = replies.shift();
+    if (!next) throw new TypeError('offline');
+    return new Response(JSON.stringify(next[1]), { status: next[0] });
+  });
+  return { calls, result: runJob(connection, 'score', { pages: [] }, signal, { every: 1 }) };
+}
+const ok = [200, {}];
+const started = [202, { job: 'abc' }];
+
+test('일을 맡기고 끝날 때까지 묻는다. 잠깐 끊겨도 이어서 묻는다', async (t) => {
+  const { calls, result } = await job(t, [ok, started, [200, { state: 'running' }], null, [200, { state: 'done', score: 1 }]]);
+  assert.deepEqual(await result, { state: 'done', score: 1 });
+  assert.deepEqual(calls.map(([url]) => url.replace('https://server.example/drum/', '')), ['score', 'score', 'score/abc', 'score/abc', 'score/abc']);
+  assert.ok(calls.every(([url, options]) => options.headers['X-Key'] === 'k' && !url.includes('k#')));
+});
+
+test('안 되는 까닭을 말하고 손으로 하라고 알린다', async (t) => {
+  for (const [replies, message, status] of [
+    [[], /맥에 연결할 수 없습니다/],
+    [[[401, {}]], /연결 코드가 맞지 않습니다/, 401],
+    [[[404, {}]], /옛 버전/, 404],
+    [[ok, [413, {}]], /너무 큽니다/, 413],
+    [[ok, [429, {}]], /다른 악보/, 429],
+    [[ok, started, [200, { state: 'failed', reason: 'quota', resetsAt: Date.now() / 1000 + 60 }]], /한도가 찼습니다.*부터 다시/],
+    [[ok, started, [200, { state: 'failed', reason: 'quota', resetsAt: null }]], /한도가 풀린 뒤/],
+    [[ok, started, [200, { state: 'failed', reason: 'timeout' }]], /너무 오래/],
+    [[ok, started, [200, { state: 'failed', reason: 'login' }]], /로그인이 풀렸습니다/],
+    [[ok, started, [404, {}]], /읽지 못했습니다/, 404],
+    [[ok, started], /맥에 연결할 수 없습니다/],
+  ]) {
+    const { result } = await job(t, replies);
+    await assert.rejects(result, (error) => message.test(error.message) && error.message.endsWith('직접 표시해도 됩니다.') && error.status === status);
+  }
+});
+
+test('취소하면 묻기를 멈춘다', async (t) => {
+  const abort = new AbortController();
+  const { result } = await job(t, [ok, started], abort.signal);
+  abort.abort();
+  await assert.rejects(result, { name: 'AbortError' });
+});
+
+// 120 BPM, 한 마디 2초. 첫 박은 first, 네 마디마다 크기가 바뀐다.
+function song(first, counts, tail) {
+  const fps = 100;
+  const bars = counts.reduce((a, b) => a + b, 0);
+  const duration = Math.max(0, first) + bars * 2 + tail;
+  const peaks = new Float32Array(Math.round(duration * fps));
+  const strength = new Float32Array(peaks.length);
+  let at = first;
+  counts.forEach((count, i) => {
+    peaks.fill(i % 2 ? 0.9 : 0.2, Math.max(0, Math.round(at * fps)), Math.round((at + count * 2) * fps));
+    at += count * 2;
+  });
+  for (let beat = first; beat < duration; beat += 0.5) if (beat >= 0) strength[Math.round(beat * fps)] = 1;
+  return [peaks, strength, fps, counts, { bpm: 120, beats: 4 }, duration];
+}
+
+test('남는 시간이 적은 곡은 첫 박을 짐작하고, 그렇지 않으면 짐작하지 않는다', () => {
+  const near2 = (a, b) => assert.ok(a !== null && Math.abs(a - b) < 0.1, `${a} != ${b}`);
+  near2(guessFirst(...song(1.5, [4, 4, 4, 4], 0.5), false), 1.5);
+  near2(guessFirst(...song(-1, [1, 4, 4, 4], 1), true), -1);
+  assert.ok(guessFirst(...song(-1, [1, 4, 4, 4], 1), false) >= 0);
+  assert.equal(guessFirst(...song(1.5, [4, 4, 4, 4], 20), false), null);
+  assert.equal(guessFirst(...song(1.5, [4], 0.5), false), null);
+  const short = song(1.5, [4, 4], 0);
+  short[5] = 10;
+  assert.equal(guessFirst(...short, false), null);
+});
