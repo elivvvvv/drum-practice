@@ -1,22 +1,13 @@
 // 메트로놈. 타이머는 예약만 하고 소리는 오디오 시계가 정확한 시각에 낸다.
-import { audio, awake, heardAt, wake } from './sound.js';
+import { audio, awake, heardAt, leadOf, wake } from './sound.js';
 
-// weak: 여린 소리 파일(<id>_weak.wav)이 따로 있다. 없으면 같은 소리를 낮게 낸다.
+// 소리마다 센 소리(<id>.wav)와 여린 소리(<id>_weak.wav)가 있다. 첫 것이 처음 고른 소리다.
 export const CLICKS = [
-  { id: 'metronome', name: '기본', weak: true },
-  { id: 'woodblock', name: '우드블록', weak: true },
-  { id: 'claves', name: '클라베스', weak: true },
-  { id: 'rimclick', name: '림 클릭', weak: true },
-  { id: 'stick', name: '드럼 스틱' },
-  { id: 'hihat', name: '닫힌 하이햇', weak: true },
-  { id: 'cowbell', name: '카우벨', weak: true },
-  { id: 'digital', name: '디지털 클릭' },
-  { id: 'cabasa', name: '카바사' },
-  { id: 'clap', name: '손뼉', weak: true },
+  { id: 'woodblock', name: '우드블록' },
+  { id: 'cowbell', name: '카우벨' },
 ];
 
-const AHEAD = 1.5; // 이만큼 미리 예약한다. 화면이 잠깐 막혀도 박이 빠지지 않는다.
-const KEEP = 0.02; // 이 안에 날 소리는 이미 난 것으로 보고 바꾸지 않는다.
+const AHEAD = 3; // 이만큼 미리 예약한다. 화면이 잠깐 막혀도 박이 빠지지 않는다.
 const LATE = 0.005; // 이보다 늦은 박은 몰아서 내지 않고 건너뛴다.
 // 마디의 몇째 박(beat), 그 박을 split으로 쪼갠 몇째 소리(part)인지로 정하는 크기. part 0이 박이다.
 const usual = (beat, part) => (part ? 0.25 : beat ? 0.5 : 1);
@@ -29,16 +20,18 @@ async function read(name) {
   return new OfflineAudioContext(1, 1, 48000).decodeAudioData(await response.arrayBuffer());
 }
 
-const decoded = new Map(); // id → Promise<[강박, 약박?]>
+const decoded = new Map(); // id → Promise<[강박, 약박]>
 function load(id) {
   if (!decoded.has(id)) {
-    const { weak } = CLICKS.find((click) => click.id === id) ?? {};
-    const loading = Promise.all(weak ? [read(id), read(`${id}_weak`)] : [read(id)]);
+    const loading = Promise.all([read(id), read(`${id}_weak`)]);
     decoded.set(id, loading);
     loading.catch(() => decoded.delete(id)); // 다음에 다시 시도한다.
   }
   return decoded.get(id);
 }
+
+// 고른 소리를 누르기 전에 읽어 둔다.
+export const preload = (id) => { load(id).catch(() => {}); };
 
 export function createMetronome({ onBeat, onWrap, onStop } = {}) {
   let sound = CLICKS[0].id;
@@ -86,14 +79,12 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
   const barOf = (n, piece) => piece.bars + Math.floor(n / piece.beats) - Math.floor(piece.first / piece.beats);
 
   // 가장 큰 소리(1)만 센 소리로 내고 나머지는 여린 소리로 낸다.
-  // 모두 1로 400 BPM 16분을 쳐도 합은 실측 0.98 이하(하이햇)라 깨지지 않는다.
+  // 모두 1로 400 BPM 16분을 쳐도 합은 실측 0.98 이하(지운 소리까지 넣어 가장 큰 값)라 깨지지 않는다.
   function play(time, level) {
     const [hard, soft] = buffers;
     const gentle = level < 1;
-    const source = new AudioBufferSourceNode(context, {
-      buffer: gentle && soft ? soft : hard, playbackRate: gentle && !soft ? 0.85 : 1,
-    });
-    const gain = gentle && soft ? level * 2 : level; // 여린 파일은 이미 절반(-6dB) 크기다.
+    const source = new AudioBufferSourceNode(context, { buffer: gentle ? soft : hard });
+    const gain = gentle ? level * 2 : level; // 여린 파일은 이미 절반(-6dB) 크기다.
     source.connect(new GainNode(context, { gain })).connect(out);
     source.start(Math.max(0, time));
     return source;
@@ -136,7 +127,7 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
   // 아직 나지 않은 예약을 지우고 다음 박부터 새 값으로 다시 예약한다.
   function replan() {
     if (!timer) return;
-    const cut = context.currentTime + KEEP;
+    const cut = context.currentTime + leadOf(context);
     if (turned?.at > cut) {
       turnGap = gap;
       gap = turned.before;
@@ -279,7 +270,7 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
     start({ bpm, beats: count, split: parts = 1, from = 0, at: when = 0 }) {
       setTempo({ bpm, beats: count, split: parts });
       const started = begin(() => {
-        const at = Math.max(when, context.currentTime + 0.06);
+        const at = Math.max(when, context.currentTime + leadOf(context));
         pieces = [{ at, base: at, first: from, shift: -from, gap, split, beats, bars: 0 }];
         next = firstIn(pieces[0]);
       });
@@ -315,7 +306,7 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
     // 다음에 처음으로 돌아가는 박부터 새 BPM. 0이면 바꾸지 않는다.
     changeAtWrap(bpm) {
       if (!bpm && !turnGap && !turned) return;
-      if (turned?.at <= context.currentTime + KEEP) turned = null;
+      if (turned?.at <= context.currentTime + leadOf(context)) turned = null;
       if (turned) {
         gap = turned.before;
         turned = null;

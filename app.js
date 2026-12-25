@@ -3,7 +3,8 @@ import { follow, steadyBpm } from './beat.js';
 import { openRepo } from './db.js';
 import { INK_WIDTH, inkPath, inkPoint, touchesInk } from './ink.js';
 import { createLooper } from './loop.js';
-import { CLICKS, createMetronome } from './metronome.js';
+import { CLICKS, createMetronome, preload } from './metronome.js';
+import { awake as soundAwake, wake } from './sound.js';
 import { createPlayer, mixVolumes } from './player.js';
 import { seekable } from './mp3.js';
 import { editScan } from './scan-ui.js';
@@ -4005,12 +4006,17 @@ for (const [key, min, max] of [['bpm', 20, 400], ['beats', 1, 12], ['split', 1, 
   if (!Number.isInteger(click[key]) || click[key] < min || click[key] > max) click[key] = clickFirst[key];
 }
 click.rest = click.rest === true;
+preload(click.sound);
 
 // 소리가 나는 동안 화면이 꺼지지 않게 한다. 안 되는 기기에서는 그냥 둔다.
 function keepAwake() {
   const want = Boolean(player?.playing || clicker?.running);
   if (want === Boolean(awake)) return;
-  if (want) awake = globalThis.navigator?.wakeLock?.request('screen').catch(() => null);
+  if (want) {
+    // 거절되면 비워 두어 다음에 다시 청한다. iOS는 누름을 뗀 뒤에야 허락한다.
+    const asked = globalThis.navigator?.wakeLock?.request('screen').catch(() => { if (awake === asked) awake = null; return null; });
+    awake = asked;
+  }
   else {
     void awake.then((lock) => lock?.release()).catch(() => {});
     awake = null;
@@ -4106,7 +4112,11 @@ function stopClick() {
 
 const clickFailed = () => showStatus($('#click-state'), '소리를 내지 못했습니다. 다시 누르거나 다른 소리를 골라 주세요.', 'error');
 
+// 누르는 동작 안에서 소리 장치를 미리 켜, [시작]을 누르자마자 소리가 나게 한다.
+const warmSound = () => { if (!soundAwake() && !player?.playing) void wake().catch(() => {}); }; // 못 켜면 시작할 때 알린다.
+
 function openClick() {
+  warmSound();
   if (!$('#click-sounds').children.length) {
     $('#click-sounds').append(...CLICKS.map(({ id, name }) => {
       const button = element('button', { type: 'button', textContent: name });
@@ -4272,7 +4282,9 @@ on('#click-bpm', 'change', () => {
   setTempo({ bpm });
 });
 on('#click-bpm', 'keydown', (event) => { if (event.key === 'Enter') $('#click-bpm').blur(); });
-on('#click-start', 'click', () => {
+function toggleClick() {
+  // 적던 BPM은 시작하기 전에 반영한다.
+  if (document.activeElement?.matches('input')) document.activeElement.blur();
   if (clicker.running) return stopClick();
   showStatus($('#click-state'));
   taster.stop();
@@ -4282,7 +4294,24 @@ on('#click-start', 'click', () => {
   });
   renderClick();
   keepAwake();
+}
+// 소리 장치가 켜져 있으면 손이 닿는 순간 시작하고 멈춘다. 꺼져 있으면 iOS가 소리를 허락하는 click에서 켠다.
+let pressed = false; // 이번 누름을 pointerdown에서 이미 처리했는지
+on('#click-start', 'pointerdown', ({ isPrimary, button }) => {
+  if (!isPrimary) return;
+  pressed = !button && soundAwake();
+  if (pressed) toggleClick();
 });
+on('#click-start', 'click', () => {
+  if (!pressed) return toggleClick();
+  pressed = false;
+  // pointerdown에서 청한 화면 켜짐이 거절됐으면 여기서 다시 청한다.
+  void Promise.resolve(awake).then(keepAwake);
+});
+on('#click-start', 'pointercancel', () => { pressed = false; });
+on('#click-start', 'keydown', () => { pressed = false; }); // 밖에서 뗀 누름이 남아 있지 않게
+// 화면을 나갔다 온 뒤에는 창 안을 처음 만질 때 다시 켠다.
+clickDialog.addEventListener('pointerup', warmSound);
 
 /* ---------- 백업·복원 ---------- */
 const backupDialog = $('#backup-dialog');

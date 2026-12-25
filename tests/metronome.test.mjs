@@ -50,7 +50,7 @@ const run = (seconds, step = 0.0151) => {
 const heard = () => sources.filter(({ cancelled }) => !cancelled).sort((x, y) => x.time - y.time);
 const times = () => heard().filter(({ time }) => time <= context.currentTime).map(({ time }) => time);
 const near = (actual, expected, error = 1e-9) => assert.ok(Math.abs(actual - expected) < error, `${actual} ≠ ${expected}`);
-const strong = ({ buffer, playbackRate }) => !buffer.includes('_weak') && playbackRate === 1;
+const strong = ({ buffer }) => !buffer.includes('_weak');
 const evenly = (list, first, gap) => list.forEach((time, i) => near(time, first + i * gap));
 
 beforeEach(() => {
@@ -62,8 +62,8 @@ beforeEach(() => {
   context.state = 'running';
 });
 
-test('소리는 10가지이고 id가 겹치지 않는다', () => {
-  assert.equal(new Set(CLICKS.map(({ id }) => id)).size, 10);
+test('소리는 우드블록과 카우벨이고 처음은 우드블록이다', () => {
+  assert.deepEqual(CLICKS.map(({ id }) => id), ['woodblock', 'cowbell']);
 });
 
 test('137 BPM으로 10분 동안 박 시각이 밀리지 않고 첫 박만 강하다', async () => {
@@ -94,7 +94,7 @@ test('onBeat는 들리는 순간(출력 지연 뒤)에 차례로 온다', async 
 test('소수 자리에서 시작하면 다음 정수 박부터 나고 beat는 이어진다', async () => {
   const metro = createMetronome();
   await metro.start({ bpm: 60, beats: 4, from: 2.25 });
-  const start = context.currentTime + 0.06;
+  const start = context.currentTime + 0.02;
   assert.equal(metro.beat, 2.25);
   run(1);
   near(heard()[0].time, start + 0.75);
@@ -104,14 +104,14 @@ test('소수 자리에서 시작하면 다음 정수 박부터 나고 beat는 �
   metro.stop();
   await metro.start({ bpm: 60, beats: 4, from: 3.0000000001 });
   assert.equal(metro.beat, 3.0000000001);
-  near(heard().at(-2).time, context.currentTime + 0.06);
+  near(heard().find(({ time }) => time > context.currentTime).time, context.currentTime + 0.02);
   metro.stop();
 });
 
 test('BPM을 바꾸면 다음 박은 제자리, 그 뒤부터 새 간격이다', async () => {
   const metro = createMetronome();
   await metro.start({ bpm: 120, beats: 4 });
-  const start = context.currentTime + 0.06;
+  const start = context.currentTime + 0.02;
   run(2.3);
   const before = metro.beat;
   for (const bpm of [121, 150, 90, 180]) metro.change({ bpm });
@@ -147,7 +147,7 @@ test('구간 반복은 이음매도 같은 간격이고 바퀴마다 onWrap이 �
   let laps = 0;
   const metro = createMetronome({ onBeat: (n) => beats.push(n), onWrap: () => laps++ });
   metro.setLoop(4, 8);
-  await metro.start({ bpm: 137, beats: 4, from: 6 });
+  await metro.start({ bpm: 137, beats: 4, from: 6, at: context.currentTime + 0.06 });
   for (let i = 0; i < 4000; i++) {
     run(0.015);
     assert.ok(metro.beat >= 4 && metro.beat < 8);
@@ -174,7 +174,7 @@ test('한 마디를 반복하면 쪼갠 박까지 두 마디 치고 두 마디 �
   metro.setLoop(4, 8);
   metro.setRest(2, 2);
   await metro.start({ bpm: 240, beats: 4, split: 2, from: 4 });
-  const start = context.currentTime + 0.06;
+  const start = context.currentTime + 0.02;
   run(4.97);
   assert.deepEqual(beats, Array.from({ length: 20 }, (_, i) => 4 + i % 4));
   assert.equal(laps, 4);
@@ -196,7 +196,7 @@ test('재생 중 쉼과 간격을 바꿔도 시작한 마디와 누적 순번을
   const beats = [];
   const metro = createMetronome({ onBeat: (n) => beats.push(n) });
   await metro.start({ bpm: 240, beats: 4, from: 5.5 });
-  const start = context.currentTime + 0.06;
+  const start = context.currentTime + 0.02;
   run(0.98);
   const before = metro.beat;
   metro.setRest(1, 1);
@@ -220,7 +220,7 @@ test('되돌아가기 직전에 BPM을 바꿔도 이음매가 맞는다', async 
   const metro = createMetronome({ onBeat: (n) => beats.push(n), onWrap: () => laps++ });
   metro.setLoop(0, 4);
   await metro.start({ bpm: 120, beats: 4 });
-  const start = context.currentTime + 0.06;
+  const start = context.currentTime + 0.02;
   run(1.9);
   metro.change({ bpm: 60 });
   run(6);
@@ -235,8 +235,9 @@ test('0.4초 막혀도 빠지지 않고, 예약보다 오래 막히면 지난 �
   const metro = createMetronome({ onWrap: () => laps++ });
   metro.setLoop(0, 4);
   await metro.start({ bpm: 400, beats: 4 });
-  const start = context.currentTime + 0.06;
+  const start = context.currentTime + 0.02;
   run(10, 0.4);
+  run(11.2, 2.8);
   evenly(times(), start, 0.15);
   sources = [];
   run(5, 5);
@@ -274,26 +275,29 @@ test('전화 등으로 끊기면 멈추고 onStop이 한 번 온다', async () =
 });
 
 test('소리를 못 읽으면 알리고, 다음에는 다시 읽는다. 읽는 동안 멈추면 시작하지 않는다', async () => {
-  const metro = createMetronome();
+  const fresh = await import('../metronome.js?unread');
+  const metro = fresh.createMetronome();
   broken = true;
-  await assert.rejects(metro.setSound(CLICKS[4].id));
+  await assert.rejects(metro.setSound(CLICKS[1].id));
   await assert.rejects(metro.start({ bpm: 120, beats: 4 }));
   assert.equal(metro.running, false);
   broken = false;
   assert.equal(await metro.start({ bpm: 120, beats: 4 }), true);
-  assert.equal(heard()[0].buffer, `sounds/${CLICKS[4].id}.wav`);
+  assert.equal(heard()[0].buffer, `sounds/${CLICKS[1].id}.wav`);
   run(0.7);
-  await metro.setSound(CLICKS[5].id); // 재생 중 바꾸기
+  await metro.setSound(CLICKS[0].id); // 재생 중 바꾸기
   run(2);
   evenly(times(), times()[0], 0.5);
-  assert.equal(heard()[2].buffer, `sounds/${CLICKS[5].id}_weak.wav`);
+  assert.equal(heard()[2].buffer, `sounds/${CLICKS[0].id}_weak.wav`);
 
+  const late = (await import('../metronome.js?late')).createMetronome();
   let open;
   gate = new Promise((resolve) => { open = resolve; });
-  void metro.setSound(CLICKS[6].id);
-  const starting = metro.start({ bpm: 120, beats: 4, from: 3 });
-  assert.deepEqual([metro.running, metro.beat], [true, 3]);
+  void late.setSound(CLICKS[1].id);
+  const starting = late.start({ bpm: 120, beats: 4, from: 3 });
+  assert.deepEqual([late.running, late.beat], [true, 3]);
   metro.stop();
+  late.stop();
   sources = [];
   open();
   assert.equal(await starting, false);
@@ -307,7 +311,7 @@ const same = (x, y) => x.buffer === y.buffer && x.to.gain.value === y.to.gain.va
 test('칸마다 크기를 따로 정하고 재생 중에도 다음 소리부터 바뀐다', async () => {
   const beats = [];
   const metro = createMetronome({ onBeat: (n) => beats.push(n) });
-  for (const id of ['metronome', 'stick']) { // 여린 파일이 있는 소리와 없는 소리
+  for (const id of ['woodblock', 'cowbell']) {
     metro.setVolume(1);
     metro.setLevels((beat, part) => (part ? 0.25 : beat ? 0.5 : 1));
     await metro.setSound(id);
@@ -348,7 +352,7 @@ test('셋잇단은 10분 동안 밀리지 않고 onBeat는 정수 박에만 온�
 test('쪼갠 채 소수 자리에서 시작하고, 재생 중 바꾸면 자리를 지키며 다음 박부터 바뀐다', async () => {
   const beats = [];
   const metro = createMetronome({ onBeat: (n) => beats.push(n) });
-  await metro.start({ bpm: 60, beats: 4, split: 2, from: 2.5 });
+  await metro.start({ bpm: 60, beats: 4, split: 2, from: 2.5, at: context.currentTime + 0.06 });
   const zero = context.currentTime + 0.06 - 2.5; // 0박의 시각
   run(1.8);
   const place = metro.beat;
@@ -368,7 +372,7 @@ test('16분으로 구간을 반복해도 이음매가 고르고, 지난 구간�
   let laps = 0;
   const metro = createMetronome({ onBeat: (n) => beats.push(n), onWrap: () => laps++ });
   metro.setLoop(4, 8);
-  await metro.start({ bpm: 180, beats: 4, split: 4, from: 4 });
+  await metro.start({ bpm: 180, beats: 4, split: 4, from: 4, at: context.currentTime + 0.06 });
   run(60);
   assert.equal(laps, Math.floor((beats.length - 1) / 4));
   assert.ok(beats.every((n, i) => n === 4 + i % 4));
@@ -482,7 +486,7 @@ test('빨라지기 follow: 갈아타는 이음매 앞뒤로 박이 빠지거나 
   for (const [span, rest] of [[2, 0], [0.5, 0], [2, 1]]) {
     sources = [];
     const metro = createMetronome();
-    await metro.setSound('metronome');
+    await metro.setSound('woodblock');
     metro.setRest(1, rest);
     // 한 마디 네 박
     const clicks = Array.from({ length: 4 }, (_, i) => ({ time: 1 + i * span / 4, beat: i, part: 0, split: 1, bar: 0 }));
@@ -514,7 +518,7 @@ test('빨라지기: 되돌아가는 첫 박부터 새 BPM이고, 미리 예약�
     sources = [];
     let laps = 0;
     const metro = createMetronome({ onWrap: () => { laps++; } });
-    await metro.setSound('metronome');
+    await metro.setSound('woodblock');
     metro.setLoop(0, 4);
     await metro.start({ bpm: bpm / 2, beats: 4, from: 0 });
     metro.changeAtWrap(bpm);
@@ -533,4 +537,32 @@ test('빨라지기: 되돌아가는 첫 박부터 새 BPM이고, 미리 예약�
     got.forEach((time, i) => near(time, first + (i < 4 ? i * gap : 4 * gap + (i - 4) * gap / 2), 1e-6));
     metro.stop();
   }
+});
+
+test('출력 버퍼가 큰 기기에서는 첫 소리를 버퍼보다 뒤에 잡고, 다시 짜도 겹치지 않는다', async () => {
+  const metro = createMetronome();
+  context.baseLatency = 0.08;
+  try {
+    const asked = context.currentTime;
+    await metro.start({ bpm: 400, beats: 4, split: 4 });
+    near(heard()[0].time, asked + 0.09);
+    for (let i = 0; i < 40; i++) { run(0.05); metro.change({ bpm: 400 }); }
+    run(1);
+    evenly(times(), asked + 0.09, 0.0375);
+  } finally {
+    delete context.baseLatency;
+    metro.stop();
+  }
+});
+
+test('겹쳐 기다리면 늦게 누른 것도 2초를 다 기다린다', async () => {
+  const { wake } = await import('../sound.js');
+  frozen = true;
+  const first = assert.doesNotReject(wake());
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  const second = assert.doesNotReject(wake());
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  context.currentTime += 0.01; // 처음 누른 지 2.5초 뒤에 장치가 움직인다.
+  frozen = false;
+  await Promise.all([first, second]);
 });

@@ -1,4 +1,4 @@
-import { audio, heardAt, wake } from './sound.js';
+import { audio, heardAt, leadOf, wake } from './sound.js';
 import { endSec } from './timing.js';
 
 const defaultLoop = { a: null, b: null, rate: 1, prepSec: 0 };
@@ -413,7 +413,7 @@ export function createPlayer(video, { onTime, onCount, onLead, onRate, onStart, 
       const context = audio();
       const ready = Promise.all([chosen.sound && counter.setSound(chosen.sound), wake()]).then(() => true);
       if (!await Promise.race([ready, wait(3, signal)]) || signal.aborted) return 0;
-      const at = context.currentTime + 0.1;
+      const at = context.currentTime + leadOf(context);
       const clicks = times.map((time, beat) => ({ time, beat, part: 0, split: 1 }));
       await counter.follow({ clicks, anchor: { at, a: 0, b: length, rate: loop.rate, loop: false } });
       return at + length / loop.rate;

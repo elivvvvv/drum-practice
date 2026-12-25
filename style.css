@@ -465,7 +465,7 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
 #click-dialog #click-mode-label { margin-bottom: 0; }
 #click-mix label { display: grid; grid-template-columns: 6.5em minmax(0, 1fr); align-items: center; gap: 12px; font-size: 16px; font-weight: 650; }
 #click-mix input { width: 100%; height: 44px; margin: 0; accent-color: var(--blue); touch-action: pan-y; }
-#click-start { width: 100%; }
+#click-start { width: 100%; touch-action: none; } /* 누르는 순간 시작하므로 여기서는 화면을 밀지 않는다. */
 #click-state { margin: 0 0 16px; }
 #click-dialog .seg button { flex: 1; min-width: 0; padding-inline: 4px; }
 #click-dialog h3 { margin: 24px 0 8px; font-size: 16px; }
@@ -505,7 +505,6 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
   #click-dialog { width: 560px; }
   #click-dialog { --top: max(20px, var(--inset-top), 50dvh - 330px); }
   #mark-dialog { --top: max(var(--inset-top), 50dvh - 370px); }
-  #click-sounds { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
 #click-sounds [aria-pressed='true'] { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); color: var(--blue); }
 .screen-header { display: flex; align-items: center; gap: 12px; }
@@ -595,9 +594,8 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
   #scan-dialog { width: min(68rem, 100% - 40px); }
   #click-dialog:not(.practice) { width: min(800px, 100% - 40px); }
   #click-dialog:not(.practice) #click-body { grid-template: auto auto auto 1fr auto / minmax(0, 1fr) minmax(0, 1fr); gap: 16px 32px; }
-  #click-dialog:not(.practice) #click-options { grid-area: 1 / 2 / 5; }
-  #click-dialog:not(.practice) #click-delay-options { grid-column: 1 / -1; }
-  #click-dialog:not(.practice) #click-sounds { grid-template-columns: 1fr 1fr; }
+  #click-dialog:not(.practice) #click-options { grid-area: 1 / 2; }
+  #click-dialog:not(.practice) #click-delay-options { grid-area: 1 / 2; align-self: start; margin-top: 112px; } /* 소리 버튼 바로 아래 */
   .scan-body { grid-template-columns: minmax(0, 1fr) minmax(0, 28%); }
   .scan-controls { align-self: center; }
 }

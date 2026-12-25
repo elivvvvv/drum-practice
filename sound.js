@@ -2,6 +2,7 @@
 let context;
 let live = false; // 이 장치의 시계가 가는 것을 본 적이 있는지
 let stale = false; // 다음에 누를 때 새로 만들지
+let deadline = 0; // 장치를 기다리는 끝 시각. 겹쳐 기다리면 마지막 누름을 따른다.
 
 // 화면을 나갔다 오면 iOS가 장치를 멈춘 채 돌려주기도 한다. 되살리지 않고 새로 만든다.
 globalThis.document?.addEventListener('visibilitychange', () => { if (document.hidden) stale = true; });
@@ -22,6 +23,10 @@ export function audio() {
   return context;
 }
 
+// 지금부터 이만큼 뒤에 첫 소리를 낸다. 이 안에 날 소리는 이미 난 것으로 보고 바꾸지 않는다.
+// 화면 쪽이 읽는 시계는 출력 버퍼(baseLatency)만큼 늦을 수 있어, 버퍼가 큰 기기에서는 함께 늘린다.
+export const leadOf = (context) => Math.max(0.02, (context.baseLatency || 0) + 0.01);
+
 export const awake = () => live && !stale && context.state === 'running';
 
 // 소리 장치가 정말 움직일 때까지 기다린다. 멈춰 있으면 reject하고, 다음에 누를 때 새로 만든다.
@@ -30,7 +35,8 @@ export async function wake() {
   if (awake()) return;
   const from = mine.currentTime;
   void mine.resume().catch(() => {});
-  for (const until = performance.now() + 2000; performance.now() < until;) {
+  deadline = performance.now() + 2000;
+  while (performance.now() < deadline) {
     await new Promise((resolve) => { setTimeout(resolve, 10); });
     if (mine !== context) return wake();
     if (mine.state === 'running' && mine.currentTime > from) {

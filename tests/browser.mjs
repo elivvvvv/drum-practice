@@ -2734,7 +2734,7 @@ async function homeMetronome() {
   await run(spySounds);
   await check('시작 화면 메트로놈 버튼');
   await tap('#open-click');
-  assert.equal(await run(`document.querySelectorAll('#click-sounds button').length`), 10);
+  assert.equal(await run(`document.querySelectorAll('#click-sounds button').length`), 2);
   assert.equal(await run(`document.querySelector('#click-practice').checkVisibility()`), false);
   await check('메트로놈');
   assert.deepEqual(await run(`(() => {
@@ -2748,7 +2748,7 @@ async function homeMetronome() {
   await run(`document.querySelector('#click-sounds button:nth-child(2)').scrollIntoView({ block: 'center' })`);
   await tap('#click-sounds button:nth-child(2)');
   await run(`document.querySelector('#click-body').scrollTop = 0`);
-  await until(`sounds.filter((s) => s.short).length === 1`, '고른 소리를 한 번 들려준다');
+  await until(`sounds.filter((s) => s.short && s.on).length === 1`, '고른 소리를 한 번 들려준다');
   // 한 번 누르면 10단위, 꾹 누르면 계속, 끌면 1씩, 두 번 누르면 100, 짧게 누르면 적기
   await tap('#click-faster');
   assert.equal(await bpmNow(), 110);
@@ -2852,11 +2852,84 @@ async function homeMetronome() {
   await tap('#open-click');
   assert.deepEqual(await run(`[document.querySelector('#click-bpm').value, document.querySelector('#click-beats').textContent,
     document.querySelector('#click-sounds [aria-pressed="true"]').dataset.sound,
-    document.querySelector('#click-split [aria-pressed="true"]').textContent]`), ['241', '3박', 'woodblock', '3셋잇단']);
+    document.querySelector('#click-split [aria-pressed="true"]').textContent]`), ['241', '3박', 'cowbell', '3셋잇단']);
   assert.equal(await accented(), false, '강조 설정을 기억한다');
   await run(`document.querySelector('#click-split').scrollIntoView({ block: 'center' })`);
   await tap('#click-split [data-split="1"]');
+  await run(`document.querySelector('[data-sound="woodblock"]').scrollIntoView({ block: 'center' })`);
+  await tap('[data-sound="woodblock"]');
   await tap('#close-click');
+}
+
+// [시작]은 손이 닿는 순간 움직이고, 한 번 누르면 한 번만 바뀐다.
+async function pressStart() {
+  const saved = await run(`localStorage.getItem('drum-practice.click')`); // 뒤 시험이 이어 쓰는 설정
+  // 지운 소리가 저장돼 있던 기기는 우드블록으로 바로 난다.
+  await run(`localStorage.setItem('drum-practice.click', JSON.stringify({ sound: 'metronome' }))`);
+  await open();
+  await run(spySounds);
+  await tap('#open-click');
+  assert.equal(await run(`document.querySelector('#click-sounds [aria-pressed="true"]').dataset.sound`), 'woodblock');
+  await run(`document.querySelector('#click-start').scrollIntoView({ block: 'center' })`);
+  await wait(400); // 창을 여는 누름에 소리 장치가 켜진다.
+  const label = () => text('#click-start');
+  const point = await center('#click-start');
+  for (const touch of [false, true]) {
+    // 누르고만 있어도 시작하고, 떼도 다시 바뀌지 않는다.
+    await run('sounds.length = 0');
+    await put(touch, 'Pressed', point);
+    await wait(150);
+    assert.equal(await label(), '멈추기', '누르자마자 시작한다');
+    assert.ok(await run(`sounds.some(({ on, short }) => on && short)`), '누르자마자 소리를 낸다');
+    await wait(700);
+    await put(touch, 'Released', point);
+    await wait(80);
+    assert.equal(await label(), '멈추기');
+    await put(touch, 'Pressed', point);
+    await put(touch, 'Released', point);
+    await wait(80);
+    assert.equal(await label(), '시작', '다시 누르면 한 번만 멈춘다');
+  }
+  // 밖으로 끌어 떼도 다음 누름과 키보드가 그대로 된다.
+  await put(false, 'Pressed', point);
+  await put(false, 'Released', [point[0], 2]);
+  await wait(80);
+  assert.equal(await label(), '멈추기');
+  await run(`document.querySelector('#click-start').focus()`);
+  for (const [key, code, typed, expected] of [['Enter', 13, '\r', '시작'], [' ', 32, ' ', '멈추기'], ['Enter', 13, '\r', '시작']]) {
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key, windowsVirtualKeyCode: code, text: typed });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key, windowsVirtualKeyCode: code });
+    await wait(80);
+    assert.equal(await label(), expected, `키보드 ${key}`);
+  }
+  // 적던 BPM은 시작하기 전에 반영한다.
+  await run(`(() => { const input = document.querySelector('#click-bpm'); input.focus(); input.select(); sounds.length = 0; })()`);
+  await send('Input.insertText', { text: '150' });
+  await tap('#click-start');
+  await until(`sounds.filter(({ on }) => on).length > 2`);
+  const gaps = await run(`sounds.filter(({ on }) => on).map(({ when }) => when).map((when, i, all) => all[i + 1] - when).slice(0, -1)`);
+  assert.ok(gaps.every((gap) => Math.abs(gap - 0.4) < 1e-6), gaps.join());
+  await tap('#click-start');
+  // 화면을 나갔다 와서 장치가 꺼져 있으면, 떼는 순간 켜서 한 번만 시작한다.
+  await run(`(() => { Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); delete document.hidden; })()`);
+  await tap('#click-start');
+  await wait(300);
+  assert.equal(await label(), '멈추기');
+  await tap('#click-start');
+  assert.equal(await label(), '시작');
+  // iOS처럼 손을 뗀 뒤에만 화면 켜짐을 허락해도 잠금을 얻는다.
+  await run(`(() => {
+    window.locks = 0;
+    Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: () => window.event?.type === 'pointerdown'
+      ? Promise.reject(new DOMException('시험', 'NotAllowedError'))
+      : Promise.resolve({ release: async () => { locks--; } }).then((lock) => { locks++; return lock; }) } });
+  })()`);
+  await tap('#click-start');
+  await until('locks === 1', '재생 중에는 화면 켜짐 잠금');
+  await tap('#click-start');
+  await until('locks === 0', '멈추면 잠금을 푼다');
+  await tap('#close-click');
+  await run(`((saved) => saved === null ? localStorage.removeItem('drum-practice.click') : localStorage.setItem('drum-practice.click', saved))(${JSON.stringify(saved)})`);
 }
 
 // 창을 끌어내려 닫기. 시작 화면 메트로놈과 연결 창에서 본다.
@@ -3002,9 +3075,9 @@ async function metronomePractice() {
   await chooseClick('click');
   await check('연습 메트로놈 고르기');
   // 소리를 못 읽으면 연습 창에서도 알린다.
-  await run(`window.realFetch = fetch; window.fetch = (url, ...rest) => String(url).includes('claves') ? Promise.reject(new Error('끊김')) : realFetch(url, ...rest)`);
-  await run(`document.querySelector('[data-sound="claves"]').scrollIntoView({ block: 'center' })`);
-  await tap('[data-sound="claves"]');
+  await run(`window.realFetch = fetch; window.fetch = (url, ...rest) => String(url).includes('cowbell') ? Promise.reject(new Error('끊김')) : realFetch(url, ...rest)`);
+  await run(`document.querySelector('[data-sound="cowbell"]').scrollIntoView({ block: 'center' })`);
+  await tap('[data-sound="cowbell"]');
   await until(`document.querySelector('#click-state').checkVisibility() && document.querySelector('#click-state').textContent.startsWith('소리를 내지 못했습니다')`);
   await check('연습 소리 오류');
   await run('window.fetch = realFetch');
@@ -3145,7 +3218,7 @@ async function seamlessLoop() {
     await new Promise((r) => { video.onloadedmetadata = r; });
     const bars = Array.from({ length: 5 }, (_, i) => ({ start: 1 + i, end: null, joinsNext: true }));
     player.setMetronome({ bars, beats: 4, bpm: 240, split: 2, mixed: true });
-    await player.setSound('metronome');
+    await player.setSound('woodblock');
     const until = async (ok) => { for (let i = 0; i < 400 && !ok(); i++) await new Promise((r) => setTimeout(r, 20)); };
     const result = [];
     for (const [name, loop, seek] of [['처음부터', { a: null, b: null, rate: 1 }], ['60%', { a: null, b: null, rate: .6 }],
@@ -3254,8 +3327,8 @@ async function mixing() {
     await wait(200);
     await playing();
   }
-  await run(`document.querySelector('[data-sound="claves"]').scrollIntoView({ block: 'center' })`);
-  await tap('[data-sound="claves"]');
+  await run(`document.querySelector('[data-sound="cowbell"]').scrollIntoView({ block: 'center' })`);
+  await tap('[data-sound="cowbell"]');
   await wait(900);
   await playing();
   assert.deepEqual(await run(`[new Set(sounds.filter(({ short }) => short).map(({ out }) => out)).size, sounds.filter(({ short }) => !short).length]`), [1, 0]);
@@ -5081,7 +5154,7 @@ try {
   await resize(width, height);
   await open();
   await touchSettings();
-  for (const part of [newSong, practice, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, bpmCheck, repeatSigns, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, dragLoop, practiceTools, rampLoop, soundStuck, sheets, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+  for (const part of [newSong, practice, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, bpmCheck, repeatSigns, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }
