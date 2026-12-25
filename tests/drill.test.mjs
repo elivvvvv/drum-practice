@@ -163,3 +163,16 @@ test('저장할 곡 기록은 검사를 통과하고 드릴 전체가 반복 구
     assert.deepEqual(barsForRange(bars, song.loop.a, song.loop.b, duration), { first: 0, last: 3 });
   }
 });
+
+test('바로 치는 연습은 빠진 것 없이 읽힌다', async () => {
+  const { PRESETS } = await import('../drill-presets.js');
+  for (const [name, count] of [['pad', 6], ['kit', 3]]) {
+    const { drills, dropped } = readDrills(PRESETS[name]);
+    assert.deepEqual([drills.length, dropped], [count, 0]);
+    for (const drill of drills) {
+      assert.equal(drill.unsure, '');
+      assert.equal(drill.bars.length, 4);
+      assert.ok(drill.bars.every(({ notes }) => notes.length && notes.every(({ seen }) => seen)), drill.title);
+    }
+  }
+});

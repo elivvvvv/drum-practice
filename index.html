@@ -21,7 +21,7 @@
       </header>
       <p id="library-state" role="status">곡 목록을 불러오는 중입니다.</p>
       <button type="button" id="weak-all" hidden>약한 부분 연습하기<small></small></button>
-      <button type="button" id="open-drill" disabled>영상으로 드릴 만들기<small></small></button>
+      <button type="button" id="open-drill" disabled>드릴 연습<small></small></button>
       <ul id="song-list" class="songs"></ul>
       <footer class="home-foot">
         <div>
@@ -358,9 +358,14 @@
   <dialog class="ask" id="drill-dialog" aria-labelledby="drill-heading">
     <header class="ask-head">
       <button type="button" class="ask-close" id="close-drill" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
-      <h2 id="drill-heading" tabindex="-1" autofocus>영상으로 드릴 만들기</h2>
+      <h2 id="drill-heading" tabindex="-1" autofocus>드릴 연습</h2>
     </header>
     <div class="stack" id="drill-pick">
+      <p>바로 치는 연습</p>
+      <div class="drill-wrap">
+        <button type="button" data-preset="pad">패드 6개</button>
+        <button type="button" data-preset="kit">드럼 세트 3개</button>
+      </div>
       <p>손풀기 영상을 주면 악보와 연습곡을 만듭니다. 짧을수록 잘 읽습니다. 15분까지 됩니다.</p>
       <button type="button" class="go" id="drill-choose">영상 파일 고르기</button>
       <input type="file" id="drill-file" accept="video/*" hidden>

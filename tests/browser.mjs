@@ -5515,6 +5515,35 @@ async function drillVideo() {
   assert.equal(await record(), 100, '연습 기록');
   await tap('#play-toggle');
   await tap('#back-to-songs');
+
+  // 바로 치는 연습: 남은 영상 일은 건드리지 않고, 골라 저장한다.
+  await fake();
+  const video = JSON.stringify({ job: 'c'.repeat(32), saved: [] });
+  await set(`{ offline: true }`);
+  await run(`localStorage.setItem('drum-practice.drill-job', '${video}')`);
+  await tap('#open-drill');
+  await until(`!document.querySelector('#drill-pick').hidden`);
+  await checkTop('바로 치는 연습 고르기');
+  if (shots) await writeFile(path.join(shots, `${view}-드릴고르기.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  await tapIn('[data-preset="kit"]');
+  assert.equal(await text('#drill-page'), '1 / 3');
+  await tapIn('#drill-new');
+  await tapIn('[data-preset="pad"]');
+  assert.equal(await text('#drill-page'), '1 / 6');
+  assert.equal(await text('#drill-new'), '목록으로 돌아가기');
+  await checkTop('패드 연습');
+  if (shots) await writeFile(path.join(shots, `${view}-패드.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  const had = await count();
+  await set(`{}`);
+  await tapIn('#drill-save');
+  await said('저장했습니다');
+  assert.equal(await count(), had + 1);
+  assert.deepEqual(await jobKept(), JSON.parse(video), '영상 일은 그대로');
+  await run(`localStorage.removeItem('drum-practice.drill-job')`);
+  await run(`document.querySelector('#drill-dialog').scrollTop = 0`);
+  await tap('#close-drill');
+  assert.match(await text('#open-drill small'), /패드 연습/, '보기만 한 연습 목록은 닫으면 비운다');
+  await run(`window.fetch = realFetch`);
   await run(`localStorage.removeItem('drum-practice.youtube-connection')`);
   await run(`((value) => (value === null ? localStorage.removeItem('drum-practice.loop-options') : localStorage.setItem('drum-practice.loop-options', value)))(${JSON.stringify(options)})`);
 }
