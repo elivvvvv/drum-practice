@@ -91,7 +91,7 @@
 
       <section class="body" data-step="sync" aria-label="첫 박 맞추기">
         <div class="tune" id="sync-ready">
-          <section class="next" id="sync-first" aria-label="듣기" hidden>
+          <section class="next" id="sync-first" aria-label="재생" hidden>
             <div class="sync-listen-head">
               <div class="count">
                 <label for="tuned-count" id="tuned-label"></label>
@@ -391,11 +391,11 @@
       <p id="drill-unsure" class="warning"></p>
       <div id="drill-score"><canvas role="img" aria-label="드릴 악보"></canvas></div>
       <div class="drill-tempo">
-        <button type="button" id="drill-listen">들어 보기</button>
+        <button type="button" id="drill-listen">재생</button>
         <div class="count" role="group" aria-label="BPM">
-          <button type="button" id="drill-slower" aria-label="5 느리게">−5</button>
+          <button type="button" id="drill-slower" aria-label="10 느리게">−10</button>
           <label class="num-unit"><input class="num" id="drill-bpm" type="number" inputmode="numeric" min="30" max="300" step="1" autocomplete="off" aria-label="BPM"><span aria-hidden="true">BPM</span></label>
-          <button type="button" id="drill-faster" aria-label="5 빠르게">+5</button>
+          <button type="button" id="drill-faster" aria-label="10 빠르게">+10</button>
         </div>
       </div>
       <button type="button" class="go" id="drill-save">이 드릴 저장</button>

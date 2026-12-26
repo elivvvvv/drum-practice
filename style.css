@@ -511,6 +511,7 @@ dialog::backdrop { background: color-mix(in srgb, var(--bg) 50%, transparent); }
   -webkit-appearance: none; appearance: none; flex: none; width: 52px; height: 32px; margin: 0; padding: 2px;
   border-radius: 16px; background: var(--control); cursor: pointer; transition: background 0.15s;
 }
+.switch-row :is(#loop-neighbors, #loop-ramp, #click-delay) { display: grid; align-content: center; height: 44px; border-radius: 22px; }
 .switch-row input::before { content: ''; display: block; width: 28px; height: 28px; border-radius: 50%; background: var(--on-accent); transition: transform 0.15s; }
 .switch-row input:checked { background: var(--blue); }
 .switch-row input:checked::before { transform: translateX(20px); }

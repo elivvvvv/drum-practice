@@ -120,7 +120,7 @@ export function moveLines(written, lines, index, { x, y }, pageIds) {
 // 올라온 줄 위에 적힌 작은 기호가 잘리지 않게 띄우는 자리
 export const PAPER_PAD = 10;
 
-export function paperLayout(pages, width, height) {
+export function paperLayout(pages, width, height, portrait = false) {
   const used = pages.filter(({ lines }) => lines.length).map(({ ratio, lines, ...page }) => ({
     ...page, ratio, lines: [...lines].sort((a, b) => a.y - b.y || a.x - b.x),
   }));
@@ -155,7 +155,7 @@ export function paperLayout(pages, width, height) {
     scale = Math.min(wide, (height - PAPER_PAD) / span);
     // 반으로 자른 줄(id에 ':')은 큰 화면에서도 줄 수를 줄인다. 한 곳의 넓은 여백 때문에 곡 전체가 작아지지 않게 한다.
     const halved = String(used[0].id).includes(':');
-    if (count <= 2 || (!(halved && height > width && width < 600) && height >= 500) || scale >= wide * 0.85) break;
+    if (portrait || count <= 2 || (!(halved && height > width && width < 600) && height >= 500) || scale >= wide * 0.85) break;
   }
   return { crops, scale, rows: rows.map(({ id, top, bottom }) => ({ id, top: top * scale, bottom: bottom * scale })) };
 }

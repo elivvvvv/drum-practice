@@ -3136,6 +3136,7 @@ let weakPicked = [];
 let weakParts = [];
 let sheetPage = 0; // 재생하지 않을 때 보이는 쪽
 let shown = null;
+let sheetPortrait;
 let currentBar = -1;
 let paperView;
 let paperParts;
@@ -3470,7 +3471,7 @@ function markWeakCard(scroll = false) {
   }
 }
 
-function paperGeometry() {
+function paperGeometry(portrait) {
   const { pages, written, lines } = cur;
   const boxes = new Map(written.map((line) => [line.id, [line, ...(line.cells ?? [])]]));
   for (const line of lines) for (const bar of line.bars) boxes.get(line.id).push(bar);
@@ -3480,7 +3481,7 @@ function paperGeometry() {
     const x = Math.min(...items.map((box) => box.x));
     const y = Math.min(...items.map((box) => box.y));
     // 마디 사이에서만, 양쪽에 두 마디 이상 남게 자른다. 어느 마디 칸을 가로지르는 곳은 뺀다.
-    const starts = [...new Set(items.slice(1).map((box) => box.x))];
+    const starts = portrait ? [] : [...new Set(items.slice(1).map((box) => box.x))];
     const cuts = starts.filter((cut) => starts.filter((start) => start < cut).length >= 2 && starts.filter((start) => start >= cut).length >= 2 &&
       !items.slice(1).some((box) => box.x < cut - 0.005 && box.x + box.w > cut + 0.005) &&
       !(line.groups && groupsOf(line).some((group) => group.x < cut - 0.005 && group.x + group.w > cut + 0.005)));
@@ -3488,10 +3489,11 @@ function paperGeometry() {
       h: Math.max(...items.map((box) => box.y + box.h)) - y };
   });
   const full = pages.map(({ id, ratio }) => ({ id, ratio, lines: bounds.filter((line) => line.pageId === id) }));
+  if (portrait) return { portrait, bounds, full };
   const halves = splitLines(bounds);
   const halved = halves.map((strip) => ({ id: strip.id, ratio: pages.find(({ id }) => id === strip.pageId).ratio, lines: [strip] }));
   halved.sort((a, b) => pages.findIndex(({ id }) => id === a.lines[0].pageId) - pages.findIndex(({ id }) => id === b.lines[0].pageId));
-  return { bounds, full, halves, halved };
+  return { portrait, bounds, full, halves, halved };
 }
 
 function drawPaper(split) {
@@ -3536,7 +3538,6 @@ function drawPaper(split) {
 
 // 폭에 막혀 작게 보여서, 줄을 반으로 자르면 확실히 커질 때만 자른다. 낮은 화면은 높이에 막혀 여기 걸리지 않는다.
 function splitPaper() {
-  paperParts ??= paperGeometry();
   // 스크롤바가 생겨도 같은 폭으로 판단한다.
   const { offsetWidth: width, clientHeight: height } = sheet;
   // 반복을 고르는 도구가 나타날 때는 보던 모양을 유지하고, 화면을 돌리면 다시 판단한다.
@@ -3559,13 +3560,13 @@ function hiddenByStrips(strips) {
   })));
 }
 
-function sizePaper() {
+function sizePaper(portrait) {
   const { clientWidth: width, clientHeight: height } = sheet;
-  if (paperView.width === width && paperView.height === height) return false;
+  if (paperView.width === width && paperView.height === height && paperView.portrait === portrait) return false;
   paperView.motion?.cancel();
-  const { crops, rows, scale } = paperLayout(paperView.pages, width, height);
+  const { crops, rows, scale } = paperLayout(paperView.pages, width, height, portrait);
   for (const [i, box] of crops.entries()) paperView.stack.children[i].style.width = `${box.w * scale}px`;
-  Object.assign(paperView, { width, height, rows, max: sheet.scrollHeight - height,
+  Object.assign(paperView, { width, height, portrait, rows, max: sheet.scrollHeight - height,
     order: new Map(rows.map(({ id }, i) => [id, i])) });
   return true;
 }
@@ -3594,17 +3595,17 @@ function scrollPaper(top, lead) {
   }
 }
 
-function followPaper(now, time) {
+function followPaper(now, time, portrait) {
   if (pen) return; // 쓰는 동안에는 악보를 움직이지 않고, 펜을 떼면 따라간다.
   const { index, lead } = player.playing ? paperAhead(now, time) : { index: now, lead: 0 };
   if (!player.playing) paperView.motion?.cancel();
-  const resized = sizePaper();
+  const resized = sizePaper(portrait);
   const row = paperView.order.get(paperView.rowOf(index));
   const changed = row !== paperView.row;
   paperView.row = row;
   if (!changed && !resized && !paperSeek) return;
   // 반복을 고르는 동안 도구가 나타나 높이가 바뀌어도 보던 곳에 둔다.
-  if (picking && !changed && !paperSeek) return;
+  if (!portrait && picking && !changed && !paperSeek) return;
   // 멈춰서 마디를 눌렀을 때 그 줄이 이미 다 보이면 움직이지 않는다.
   const shownRow = paperView.rows[row];
   if (!player.playing && !resized && shownRow.top >= sheet.scrollTop - 0.5 && shownRow.bottom <= sheet.scrollTop + paperView.height + 0.5) return;
@@ -3638,8 +3639,9 @@ function pageCrop({ id, ratio }) {
     h: Math.min(1, Math.max(...items.map((box) => box.y + box.h)) + 0.02) - y };
 }
 
-function drawSheet(first, split) {
+function drawSheet(first, split, portrait) {
   shown = first;
+  sheetPortrait = portrait;
   sheet.classList.toggle('whole', onPaper());
   sheet.classList.toggle('continuous', first === 'paper');
   sheet.classList.toggle('weak', weakView());
@@ -3658,17 +3660,19 @@ function drawSheet(first, split) {
   const width = sheet.clientWidth - parseFloat(style.paddingLeft) * 2;
   const height = sheet.clientHeight - parseFloat(style.paddingTop) * 2;
   const page = pages[first];
-  const crop = pageCrop(page);
+  const crop = portrait ? { x: 0, y: 0, w: 1, h: 1 } : pageCrop(page);
   const image = element('img', { src: page.image.src, alt: '', decoding: 'sync', draggable: false });
-  Object.assign(image.style, {
-    position: 'absolute', maxWidth: 'none', width: `${100 / crop.w}%`, height: `${100 / crop.h}%`,
-    left: `${-100 * crop.x / crop.w}%`, top: `${-100 * crop.y / crop.h}%`,
-  });
   const box = element('div', { className: 'page' }, image);
+  if (!portrait) {
+    Object.assign(image.style, {
+      position: 'absolute', maxWidth: 'none', width: `${100 / crop.w}%`, height: `${100 / crop.h}%`,
+      left: `${-100 * crop.x / crop.w}%`, top: `${-100 * crop.y / crop.h}%`,
+    });
+    box.style.overflow = 'hidden';
+  }
   const ratio = page.ratio * crop.w / crop.h;
   box.style.width = `${Math.min(width, height * ratio)}px`;
   box.style.aspectRatio = ratio;
-  box.style.overflow = 'hidden';
   // 여러 번 치는 마디도 악보에는 한 번만 있다.
   const nums = barNumbers();
   for (const [i, bar] of bars.entries()) {
@@ -3693,13 +3697,16 @@ function markLoop() {
 function updateTime() {
   const time = displayTime();
   const { index, x } = headAt(cur.bars, time);
-  const split = viewOf() === 'page' && splitPaper();
-  const paper = viewOf() === 'page' && (player.playing || split);
+  const portrait = window.innerHeight > window.innerWidth;
+  const page = viewOf() === 'page';
+  if (page && (player.playing || !portrait) && paperParts?.portrait !== portrait) paperParts = paperGeometry(portrait);
+  const split = page && !portrait && splitPaper();
+  const paper = page && (player.playing || split);
   if (shown === 'paper' && !paper && !pen) sheetPage = pageAtTime();
   const top = weakView() ? -1 : paper ? 'paper' : sheetPage;
-  const redraw = !pen && (top !== shown || (paper && paperView.split !== split));
-  if (redraw) drawSheet(top, split);
-  if (paperView) followPaper(index, time);
+  const redraw = !pen && (top !== shown || (paper && paperView.split !== split) || (top >= 0 && sheetPortrait !== portrait));
+  if (redraw) drawSheet(top, split, portrait);
+  if (paperView) followPaper(index, time, portrait);
   scrub.value = time;
   const active = x === null ? -1 : index;
   if (!redraw && active === currentBar) return;
@@ -4245,6 +4252,9 @@ sheet.addEventListener('scroll', () => {
 reducedMotion?.addEventListener('change', () => {
   if (reducedMotion.matches) paperView?.motion?.cancel();
 });
+globalThis.addEventListener?.('resize', () => {
+  if (cur && !practice.hidden) updateTime();
+});
 if (globalThis.ResizeObserver) {
   new ResizeObserver(() => {
     if (!cur || $('#practice').hidden) return;
@@ -4748,7 +4758,7 @@ function renderReview() {
   drawDrill(context, drill, drillLayout, { selected, marks: true });
 
   setNum($('#drill-bpm'), drill.bpm);
-  $('#drill-listen').textContent = preview ? '멈추기' : '들어 보기';
+  $('#drill-listen').textContent = preview ? '멈추기' : '재생';
   const order = drill.bars[selected.bar].notes.indexOf(note);
   $('#drill-note').textContent = [`${selected.bar + 1}마디`, ...note
     ? [`${order + 1}번째`, note.on.map((name) => $(`#drill-drums [data-drum="${name}"]`).textContent).join('+'), note.hand === 'B' ? '양손' : note.hand, !note.seen && '짐작']
@@ -4802,7 +4812,7 @@ const editNote = (patch) => editDrill((drill) => {
 function stopPreview() {
   preview?.stop();
   preview = null;
-  if (drillWork.list) $('#drill-listen').textContent = '들어 보기';
+  if (drillWork.list) $('#drill-listen').textContent = '재생';
 }
 
 // 첫 박부터 드릴 끝까지를 되풀이한다.
@@ -5011,8 +5021,8 @@ on('#drill-title', 'input', () => {
 });
 const changeBpm = (bpm) => editDrill((drill) => (bpm === drill.bpm ? drill : { ...drill, bpm }));
 bindNumber('#drill-bpm', { get: () => currentDrill()?.bpm ?? 80, set: changeBpm, min: 30, max: 300, first: NaN });
-on('#drill-slower', 'click', () => changeBpm(Math.max(30, currentDrill().bpm - 5)));
-on('#drill-faster', 'click', () => changeBpm(Math.min(300, currentDrill().bpm + 5)));
+on('#drill-slower', 'click', () => changeBpm(Math.max(30, currentDrill().bpm - 10)));
+on('#drill-faster', 'click', () => changeBpm(Math.min(300, currentDrill().bpm + 10)));
 on('#drill-listen', 'click', () => (preview ? stopPreview() : void playDrill()));
 on('#drill-score canvas', 'click', (event) => {
   const box = drillCanvas.getBoundingClientRect();

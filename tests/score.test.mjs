@@ -70,6 +70,12 @@ test('이어진 악보는 빈 쪽과 제목을 빼고 같은 배율로 맞추고
   assert.ok(Math.abs((rows[0].bottom - rows[0].top) / (rows[3].bottom - rows[3].top) - 2) < 1e-9);
   assert.ok(scale < 800 / crops[0].w);
 
+  const portrait = paperLayout(pages, 800, 400, true);
+  assert.deepEqual(portrait.crops, crops);
+  assert.ok(Math.abs(portrait.rows[3].bottom - 390) < 1e-9, '세로에서는 악보 영역이 낮아도 네 줄을 맞춘다');
+  assert.ok(portrait.rows[4].bottom - portrait.rows[1].top <= 390);
+  assert.ok(portrait.scale < scale);
+
   const one = paperLayout([pages[0]], 80, 800);
   assert.ok(Math.abs(one.crops[0].w * one.scale - 80) < 1e-9, '줄이 적으면 폭을 채운다');
   assert.deepEqual(paperLayout([pages[1]], 80, 800), { crops: [], scale: 0, rows: [] });
@@ -186,7 +192,7 @@ test('폭에 막힌 줄은 가운데에 가까운 마디 사이에서 반으로 
   assert.equal(strips[2].w, 0.8);
 });
 
-test('폭에 막힌 세로에서만 반 줄이 충분히 커진다', () => {
+test('반 줄로 나눴을 때 배율이 충분히 커지는지 비교한다', () => {
   const lines = Array.from({ length: 6 }, (_, id) => ({ id, pageId: 'a', x: 0.06, y: 0.05 + id * 0.16, w: 0.88, h: 0.1, cuts: [0.5] }));
   const full = [{ id: 'a', ratio: 1, lines }];
   const halved = splitLines(lines).map((line) => ({ id: line.id, ratio: 1, lines: [line] }));
