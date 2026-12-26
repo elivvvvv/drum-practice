@@ -175,6 +175,11 @@ export async function encodeDrillSound({ endpoint, key }, wav, signal) {
   return blob;
 }
 
+export async function drillSound(connection, wav, online = navigator.onLine) {
+  if (!connection || !online) return wav;
+  return encodeDrillSound(connection, wav, AbortSignal.timeout(15_000)).catch(() => wav);
+}
+
 // 맥의 드릴 일을 멈춘다. 연결이 안 되면 맥의 시간 제한에 맡긴다.
 export async function cancelDrill({ endpoint, key }, job) {
   await sender(key)(urlFor(endpoint, `drill/${job}/cancel`), { method: 'POST' });

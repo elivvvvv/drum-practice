@@ -29,7 +29,7 @@ test('없는 미디어를 참조하는 곡을 거부한다', () => {
   const entry = bundle();
   entry.song.mediaId = 'missing';
 
-  assert.throws(() => validateBundle(entry), /미디어/);
+  assert.throws(() => validateBundle(entry), /소리나 영상의 형식/);
 });
 
 test('악보가 없는 곡을 거부한다', () => {
@@ -45,8 +45,8 @@ test('중복 에셋 ID와 지원하지 않는 미디어 형식을 거부한다',
   assert.throws(() => validateBundle(duplicate), /중복/);
 
   const unsupported = bundle();
-  unsupported.assets[2].mime = 'audio/wav';
-  assert.throws(() => validateBundle(unsupported), /MP3/);
+  unsupported.assets[2].mime = 'audio/ogg';
+  assert.throws(() => validateBundle(unsupported), /소리나 영상의 형식/);
 });
 
 test('곡의 악보를 참조하는 마디만 허용한다', () => {

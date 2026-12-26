@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { validateBundle } from '../db.js';
+import { wavOf } from '../drill-sound.js';
 import { syncSongs, SyncError } from '../sync.js';
 
 const sha = (text) => createHash('sha256').update(text).digest('hex');
@@ -70,12 +71,12 @@ function makeDevice() {
     },
     remove(id) { device.state.removed.push(id); songs.delete(id); },
     titles: () => [...songs.values()].map(({ song }) => song.title).sort(),
-    async add(title) {
+    async add(title, sound = new Blob([`${title} sound`], { type: 'audio/mpeg' })) {
       const [id, page, media] = [randomUUID(), randomUUID(), randomUUID()];
       await repo.addAll([{
         song: { id, title, pageIds: [page], mediaId: media, loop: { a: null, b: null, rate: 1, prepSec: 0 } },
         assets: [{ id: page, mime: 'image/png', blob: new Blob([`${title} page`], { type: 'image/png' }) },
-          { id: media, mime: 'audio/mpeg', blob: new Blob([`${title} sound`], { type: 'audio/mpeg' }) }],
+          { id: media, mime: sound.type, blob: sound }],
         bars: [0, 1].map((i) => ({ id: randomUUID(), songId: id, pageId: page, x: i / 2, y: 0, w: 0.5, h: 0.1, start: i * 2 + 0.123456789, end: null, joinsNext: true })),
       }]);
       return id;
@@ -95,6 +96,22 @@ async function pair(t) {
   await ipad.sync();
   return { server, mac, ipad, id };
 }
+
+test('WAV 드릴의 MIME과 파일 바이트를 새 기기에 그대로 보낸다', async (t) => {
+  const { server, mac, ipad, id } = await pair(t);
+  const old = await ipad.repo.load(id);
+  const wav = wavOf(Float32Array.of(0, 0.25, -0.5));
+  const drill = await mac.add('새 드릴', wav);
+  await mac.sync();
+  await ipad.sync();
+  const { song, assets } = await ipad.repo.load(drill);
+  const sound = assets.find((asset) => asset.id === song.mediaId);
+  assert.equal(JSON.parse(server.songs.get(drill)).assets.find(({ id }) => id === song.mediaId).mime, 'audio/wav');
+  assert.equal(sound.mime, 'audio/wav');
+  assert.equal(sound.blob.type, 'audio/wav');
+  assert.deepEqual(await sound.blob.arrayBuffer(), await wav.arrayBuffer());
+  assert.deepEqual(await ipad.repo.load(id), old);
+});
 
 test('앞 줄을 건너뛴 초안의 빈 시각도 기기 사이에 그대로 전달된다', async (t) => {
   const { mac, ipad, id } = await pair(t);

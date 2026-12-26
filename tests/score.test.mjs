@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { boxFrom, defaultLineCount, insertLine, lineAt, moveBox, moveLines, overlaps, paperLayout, paperScroll, pointAt, resizeBox, resizeLines, splitLines } from '../score.js';
+import { boxFrom, defaultLineCount, insertLine, lineAt, moveBox, moveLines, overlaps, paperLayout, paperScroll, pointAt, resizeBox, resizeLines, splitFits, splitLines } from '../score.js';
 import { buildBars } from '../timing.js';
 
 test('이미지 크기와 화면 위치가 바뀌어도 같은 비율 좌표를 구한다', () => {
@@ -184,4 +184,13 @@ test('폭에 막힌 줄은 가운데에 가까운 마디 사이에서 반으로 
   assert.ok(Math.abs(strips[0].w - 0.42) < 1e-9 && Math.abs(strips[1].x - 0.52) < 1e-9);
   assert.ok(Math.abs(strips[0].y - 0.17) < 1e-9 && strips[0].y + strips[0].h <= strips[2].y + 1e-9, '이웃 줄과 겹치지 않는다');
   assert.equal(strips[2].w, 0.8);
+});
+
+test('폭에 막힌 세로에서만 반 줄이 충분히 커진다', () => {
+  const lines = Array.from({ length: 6 }, (_, id) => ({ id, pageId: 'a', x: 0.06, y: 0.05 + id * 0.16, w: 0.88, h: 0.1, cuts: [0.5] }));
+  const full = [{ id: 'a', ratio: 1, lines }];
+  const halved = splitLines(lines).map((line) => ({ id: line.id, ratio: 1, lines: [line] }));
+  assert.equal(splitFits(full, halved, 366, 550), true);
+  assert.equal(splitFits(full, halved, 820, 230), false);
+  assert.equal(splitFits([], [], 366, 550), false);
 });

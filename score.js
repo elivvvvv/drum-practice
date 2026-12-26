@@ -153,9 +153,16 @@ export function paperLayout(pages, width, height) {
       span = Math.max(span, Math.max(...rows.slice(i, i + count).map((row) => row.bottom)) - (i ? rows[i].top : 0));
     }
     scale = Math.min(wide, (height - PAPER_PAD) / span);
-    if (count <= 2 || height >= 500 || scale >= wide * 0.85) break;
+    // 반으로 자른 줄(id에 ':')은 큰 화면에서도 줄 수를 줄인다. 한 곳의 넓은 여백 때문에 곡 전체가 작아지지 않게 한다.
+    const halved = String(used[0].id).includes(':');
+    if (count <= 2 || (!(halved && height > width && width < 600) && height >= 500) || scale >= wide * 0.85) break;
   }
   return { crops, scale, rows: rows.map(({ id, top, bottom }) => ({ id, top: top * scale, bottom: bottom * scale })) };
+}
+
+export function splitFits(full, halved, width, height) {
+  const scale = paperLayout(full, width, height).scale;
+  return scale > 0 && paperLayout(halved, width, height).scale >= scale * 1.3;
 }
 
 // 세로 화면처럼 폭에 막힐 때 쓰는 반 토막 줄. cuts는 마디가 시작하는 x이고, 가운데에 가장 가까운 곳에서 자른다.

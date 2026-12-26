@@ -349,6 +349,7 @@ input.num[type='number'] {
   display: block; padding: 0; overflow: hidden auto; overflow-anchor: none;
   overscroll-behavior: contain; scrollbar-gutter: stable both-edges; touch-action: pan-y;
 }
+.sheet.continuous.pick .hit-bar { touch-action: none; }
 .paper-clip { overflow: clip; }
 .paper-stack .page { margin-inline: auto; overflow: hidden; }
 .paper-stack .page img { position: absolute; max-width: none; }
@@ -769,3 +770,5 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
 @media (orientation: landscape) and (max-height: 500px) and (min-width: 701px) {
   .ctl .r { grid-template-columns: auto auto minmax(0, 1fr); }
 }
+/* 이어진 악보에서는 마디를 고르는 중에도 위아래로 밀어 넘긴다. 옆으로 끌면 고른다. */
+.sheet.continuous.pick .hit-bar { touch-action: pan-y; }

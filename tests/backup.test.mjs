@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { pack, rekey, unpack } from '../backup.js';
+import { wavOf } from '../drill-sound.js';
+
+test('WAV 드릴과 기존 곡을 함께 백업해 형식과 원본 소리를 복원한다', async () => {
+  const original = bundle();
+  let id = 0;
+  const [drill] = rekey([original], () => `드릴 ${++id}`);
+  const wav = wavOf(Float32Array.of(0, 1, -1));
+  Object.assign(drill.assets[2], { mime: wav.type, blob: wav });
+  const [old, restored] = await unpack(pack([original, drill]));
+  assert.deepEqual(old.song, original.song);
+  assert.deepEqual(restored.song, drill.song);
+  assert.deepEqual(restored.bars, drill.bars);
+  assert.equal(restored.assets[2].mime, 'audio/wav');
+  assert.equal(restored.assets[2].blob.type, 'audio/wav');
+  assert.deepEqual(await restored.assets[2].blob.arrayBuffer(), await wav.arrayBuffer());
+});
 
 function bundle() {
   return {

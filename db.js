@@ -103,8 +103,8 @@ export function validateBundle(bundle) {
       throw new Error('악보는 PNG 또는 JPG 파일을 선택해 주세요.');
     }
   }
-  if (!['audio/mpeg', 'audio/mp4', 'video/mp4'].includes(byId.get(song.mediaId)?.mime)) {
-    throw new Error('미디어는 MP3 또는 MP4 파일을 선택해 주세요.');
+  if (!['audio/mpeg', 'audio/mp4', 'video/mp4', 'audio/wav'].includes(byId.get(song.mediaId)?.mime)) {
+    throw new Error('저장할 소리나 영상의 형식이 올바르지 않습니다.');
   }
   if (byId.size !== pages.size + 1) throw new Error('곡에 연결되지 않은 파일이 있습니다.');
   validatePractice(song, bars, song.loop);

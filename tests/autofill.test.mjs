@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cancelDrill, linesFromScore, runJob } from '../autofill.js';
+import { cancelDrill, drillSound, linesFromScore, runJob } from '../autofill.js';
+import { wavOf } from '../drill-sound.js';
 import { guessFirst } from '../beat.js';
 import { isDrillLink, isYouTubeLink } from '../youtube.js';
 
@@ -8,6 +9,34 @@ const pages = [{ id: 'p1' }, { id: 'p2' }];
 const line = (top, bars = [1, 1, 1, 1], extra = {}) => ({ page: 1, top, bottom: top + 0.05, unsure: '', measures: bars.map((count, i) => ({
   left: 0.1 + (i * 0.8) / bars.length, right: 0.1 + ((i + 1) * 0.8) / bars.length, bars: count, marks: [] })), ...extra });
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
+
+test('맥이 M4A를 주면 쓰고, 쓸 수 없으면 같은 WAV를 저장한다', async (t) => {
+  const wav = wavOf(Float32Array.of(0, 0.5, -0.5));
+  const connection = { endpoint: 'https://mac.test/drum/mp3', key: 'test' };
+  let requests = 0;
+  let reply = () => new Response('m4a', { headers: { 'Content-Type': 'audio/mp4' } });
+  t.mock.method(globalThis, 'fetch', async (url, { body, signal }) => {
+    requests++;
+    assert.equal(url, 'https://mac.test/drum/drill/sound');
+    assert.equal(body, wav);
+    assert.ok(signal instanceof AbortSignal);
+    return reply();
+  });
+  assert.equal(await drillSound(null, wav, true), wav);
+  assert.equal(await drillSound(connection, wav, false), wav);
+  assert.equal(requests, 0);
+  const encoded = await drillSound(connection, wav, true);
+  assert.deepEqual([encoded.type, await encoded.text(), requests], ['audio/mp4', 'm4a', 1]);
+  for (const failure of [
+    () => { throw new TypeError('offline'); },
+    () => new Response(null, { status: 502 }),
+    () => new Response('wrong format'),
+  ]) {
+    reply = failure;
+    assert.equal(await drillSound(connection, wav, true), wav);
+  }
+  assert.equal(requests, 4);
+});
 
 test('읽은 마디를 빈틈 없는 칸으로 만들고 긴 쉼표는 칸 묶음으로 둔다', () => {
   const result = linesFromScore({ bpm: 112, beats: 4, lines: [line(0.3, [4, 3, 1]), line(0.45), line(0.6, [8])] }, pages);
