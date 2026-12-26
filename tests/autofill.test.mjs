@@ -211,3 +211,27 @@ test('드릴 링크는 유튜브·쇼츠·인스타 게시물만 받는다', () 
   }
   assert.ok(!isYouTubeLink('https://instagram.com/reel/a'), '반주 받기는 유튜브만');
 });
+
+test('채보는 업로드 전에 크기를 검사하고, 이어 받을 때 원곡을 다시 보내지 않는다', async (t) => {
+  const connection = { endpoint: 'https://mac.test/drum/mp3', key: 'test' };
+  const sent = [];
+  let state = Response.json({ state: 'running', step: 'hits' });
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    sent.push({ url, ...options });
+    return url.endsWith('/chart') ? Response.json({ max: 3 }) : state.clone();
+  });
+  await assert.rejects(runJob(connection, 'chart', new Blob(['four'])), { status: 413 });
+  assert.equal(sent.length, 1);
+  const steps = [];
+  const result = await runJob(connection, 'chart', null, undefined, {
+    job: 'kept', every: 1, onStep: (step) => {
+      steps.push(step);
+      state = Response.json({ state: 'done', chart: { bars: [] } });
+    },
+  });
+  assert.deepEqual(steps, ['hits']);
+  assert.deepEqual(result.chart, { bars: [] });
+  assert.ok(sent.slice(1).every(({ url, body }) => url.endsWith('/chart/kept') && body === undefined));
+  state = new Response(null, { status: 404 });
+  await assert.rejects(runJob(connection, 'chart', null, undefined, { job: 'gone', every: 1 }), { status: 404, final: true });
+});

@@ -16,6 +16,23 @@
     <main class="screen hub home" id="home" aria-labelledby="songs-heading">
       <h1 id="songs-heading" tabindex="-1">내 곡</h1>
       <button type="button" class="go" id="new-song" disabled>새 곡 만들기</button>
+      <details class="home-card" id="chart-create">
+        <summary>노래로 악보 만들기</summary>
+        <div class="stack">
+          <div class="stack" id="chart-source">
+            <button type="button" id="chart-choose" disabled>노래 파일 고르기</button>
+            <input type="file" id="chart-file" accept="audio/mpeg,audio/mp4,audio/wav,audio/x-wav,video/mp4,.mp3,.m4a,.wav,.mp4" hidden>
+            <label for="chart-link">유튜브 링크</label>
+            <div class="row">
+              <input id="chart-link" type="url" placeholder="여기를 눌러 붙여 넣기" autocomplete="off" autocapitalize="none" spellcheck="false">
+              <button type="button" id="chart-get" disabled>소리 가져오기</button>
+            </div>
+          </div>
+          <p id="chart-state" role="status"></p>
+          <button type="button" id="chart-retry" hidden>다시 시도</button>
+          <button type="button" id="chart-cancel" hidden>악보 만들기 취소</button>
+        </div>
+      </details>
       <button type="button" class="home-card home-row" id="weak-all" hidden>
         <span>약한 부분 연습하기</span><small></small><span aria-hidden="true">›</span>
       </button>
@@ -304,10 +321,20 @@
         </div>
       </div>
       <div class="stack" id="drill-review" hidden>
+        <div class="chart-feedback" id="chart-edit-feedback" hidden>
+          <p id="chart-edit-state" role="status"></p>
+          <button type="button" id="chart-photo-undo" hidden>되돌리기</button>
+          <button type="button" id="chart-photo-cancel" hidden>취소</button>
+        </div>
         <div class="drill-paper">
           <div id="drill-score" tabindex="0" aria-label="악보 보기"><canvas role="img" aria-label="연습 악보"></canvas></div>
           <p id="drill-hand-key" hidden>R은 오른손, L은 왼손</p>
           <p id="drill-unsure" class="warning"></p>
+        </div>
+        <div class="count" id="chart-pages" role="group" aria-label="쪽 넘기기" hidden>
+          <button type="button" id="chart-prev" aria-label="앞쪽">‹</button>
+          <output id="chart-page"></output>
+          <button type="button" id="chart-next" aria-label="다음 쪽">›</button>
         </div>
         <div class="drill-actions">
           <div class="drill-tempo" role="group" aria-label="빠르기">
@@ -317,6 +344,10 @@
           </div>
           <button type="button" class="go" id="drill-listen">재생</button>
           <button type="button" class="plain" id="drill-save">내 곡에 저장</button>
+        </div>
+        <div class="drill-wrap" id="chart-photo-actions" hidden>
+          <button type="button" id="chart-photo-pick">사진으로 고치기</button>
+          <input type="file" id="chart-photo" accept="image/*" multiple hidden>
         </div>
         <button type="button" class="plain" id="drill-reading" hidden>영상에서 읽은 연습 열기</button>
         <details id="drill-more">
@@ -390,6 +421,8 @@
       <h2 id="fix-heading" tabindex="-1" autofocus>무엇을 고칠까요?</h2>
     </header>
     <div class="stack">
+      <button type="button" id="fix-chart-photo" hidden>사진으로 고치기</button>
+      <button type="button" id="fix-chart" hidden>손으로 고치기</button>
       <button type="button" id="fix-lines">줄 표시 고치기·지우기</button>
       <button type="button" id="fix-marks">반복 기호 넣기<small>도돌이표·달세뇨·코다</small></button>
       <button type="button" id="fix-sync">첫 박·BPM 고치기</button>

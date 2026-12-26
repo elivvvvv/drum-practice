@@ -135,6 +135,25 @@ export const drillFailure = (reason, status) =>
   Object.assign(new Error(drillMessages[reason] ?? reason), { ...status && { status } });
 const DRILL = { table: drillMessages, fail: drillFailure };
 
+const chartMessages = {
+  ...drillMessages,
+  old: '맥 서버를 업데이트해야 노래로 악보를 만들 수 있습니다.',
+  413: '200MB까지의 노래만 올릴 수 있습니다.',
+  gone: '맥에서 분석 결과를 찾을 수 없습니다. 다시 시작해 주세요.',
+  cancelled: '분석을 취소했습니다.',
+  timeout: '맥에서 분석에 너무 오래 걸렸습니다. 다시 시도해 주세요.',
+  long: '20분까지의 노래만 분석할 수 있습니다.',
+  error: '맥에서 노래를 분석하지 못했습니다.',
+};
+const chartFixMessages = {
+  ...chartMessages,
+  413: messages[413],
+  error: '사진에서 드럼 악보를 읽지 못했습니다.',
+};
+const jobErrors = (table) => ({
+  table, fail: (reason, status) => Object.assign(new Error(table[reason] ?? reason), { status }),
+});
+
 const pause = (ms, signal) => new Promise((resolve, reject) => {
   signal?.throwIfAborted();
   const stop = () => {
@@ -181,16 +200,21 @@ export async function drillSound(connection, wav, online = navigator.onLine) {
 }
 
 // 맥의 드릴 일을 멈춘다. 연결이 안 되면 맥의 시간 제한에 맡긴다.
-export async function cancelDrill({ endpoint, key }, job) {
-  await sender(key)(urlFor(endpoint, `drill/${job}/cancel`), { method: 'POST' });
+export async function cancelJob({ endpoint, key }, path, job) {
+  await sender(key, AbortSignal.timeout(8000))(urlFor(endpoint, `${path}/${job}/cancel`), { method: 'POST' });
 }
+
+export const cancelDrill = (connection, job) => cancelJob(connection, 'drill', job);
 
 // 맥에 일을 맡기고 끝날 때까지 묻는다. path는 'score'나 'drill'처럼 /drum 아래의 이름이다.
 // job을 주면 올리지 않고 그 일의 결과만 이어서 묻는다. onJob은 맡긴 일의 이름을 알려 준다.
 export async function runJob({ endpoint, key }, path, body, signal, { every = 2500, limit, onStep, onJob, job: kept } = {}) {
   const drill = path === 'drill';
-  const { table, fail } = drill ? DRILL : { table: messages, fail: failure };
-  limit ??= (drill ? 16 : 5) * 60 * 1000;
+  const chart = path === 'chart';
+  const chartFix = path === 'chartfix';
+  const { table, fail } = drill ? DRILL : chart ? jobErrors(chartMessages) :
+    chartFix ? jobErrors(chartFixMessages) : { table: messages, fail: failure };
+  limit ??= (chart ? 31 : drill ? 16 : 5) * 60 * 1000;
   const root = urlFor(endpoint, path);
   const request = sender(key, signal);
   const refused = ({ status }) => fail(table[status] ? status : 'error', status);
@@ -202,10 +226,10 @@ export async function runJob({ endpoint, key }, path, body, signal, { every = 25
     if (!ready) throw fail('offline');
     if (ready.status === 404) throw fail('old', 404);
     if (!ready.ok) throw refused(ready);
-    if (drill) {
+    if (drill || chart || chartFix) {
       // 맥이 거절할 파일을 끝까지 올리면 브라우저에는 끊긴 것으로만 보인다.
       const state = await ready.json().catch(() => ({}));
-      if (state.busy === 'score') throw fail(429, 429);
+      if (state.busy && state.busy !== path) throw fail(429, 429);
       if (body instanceof Blob && body.size > state.max) throw fail(413, 413);
     }
     const started = await request(root, { method: 'POST', body: body instanceof Blob ? body : JSON.stringify(body) });
@@ -226,7 +250,7 @@ export async function runJob({ endpoint, key }, path, body, signal, { every = 25
     const state = response?.ok ? await response.json().catch(() => null) : null;
     if (!state) {
       // 404는 맥이 그 일을 잊은 것이다(서버를 다시 켰거나 새 일이 들어왔다).
-      if (drill && response?.status === 404) throw Object.assign(fail('gone', 404), { final: true });
+      if ((drill || chart || chartFix) && response?.status === 404) throw Object.assign(fail('gone', 404), { final: true });
       if (response && !response.ok) throw refused(response);
       if (++lost > 4) throw fail('offline');
       continue;

@@ -52,32 +52,34 @@ function barsPerLine(drill, events, staffWidth) {
 }
 
 // 줄 상자와 음표 자리를 셈한다. 그리기 없이도 저장할 곡의 칸을 만들 수 있다.
-export function layoutDrill(drill, { width = WIDTH, compact = false } = {}) {
+export function layoutDrill(drill, { width = WIDTH, compact = false, per: fixed, chart = false, dense = false } = {}) {
   const total = barTicks(drill.meter);
   const beat = beatTicks(drill.meter);
   const events = drill.bars.map(({ notes }) => pieces(notes, drill.meter));
   const staffWidth = width - 2 * STAFF;
-  const per = barsPerLine(drill, events, staffWidth);
+  const per = fixed ?? barsPerLine(drill, events, staffWidth);
   const rowCount = Math.ceil(drill.bars.length / per);
   const rows = [];
   const notes = [];
   const rests = [];
   const groups = [];
   const firstTop = compact ? 12 : 20;
-  const height = (firstTop + 19.5 * (rowCount - 1) + 9.5 + 2) * S;
+  const spacing = dense ? 14.5 : 19.5;
+  const contentHeight = (firstTop + spacing * (rowCount - 1) + (dense ? 7.5 : 11.5)) * S;
+  const height = dense ? Math.max(contentHeight, width * 4 / 3) : contentHeight;
   for (let row = 0; row < rowCount; row++) {
-    const top = (firstTop + 19.5 * row) * S;
+    const top = (firstTop + spacing * row) * S;
     const count = Math.min(per, drill.bars.length - row * per);
     const barW = (staffWidth - starts(row)) / per;
     const from = STAFF + starts(row);
     const bars = Array.from({ length: count }, (_, i) => ({ left: from + barW * i, right: from + barW * (i + 1) }));
     const edges = [STAFF, ...bars.map(({ right }) => right)];
-    const y = top - (row || compact ? 10 : 14) * S;
-    const h = top + 9.5 * S - y;
+    const y = top - (dense ? (row ? 9.2 : 13) : (row || compact ? 10 : 14)) * S;
+    const h = top + (dense ? 5.25 : 9.5) * S - y;
     const box = (x, w) => ({ x: x / width, y: y / height, w: w / width, h: h / height });
     rows.push({ ...box(STAFF, edges.at(-1) - STAFF), count, cells: bars.map((_, i) => box(edges[i], edges[i + 1] - edges[i])), top, bars });
 
-    bars.forEach(({ left }, i) => {
+    bars.forEach(({ left, right }, i) => {
       const bar = row * per + i;
       const list = events[bar];
       const at = (tick) => left + LEADIN + tick * (barW - LEADIN - TAIL) / total;
@@ -85,6 +87,12 @@ export function layoutDrill(drill, { width = WIDTH, compact = false } = {}) {
       const half = total / 2;
       const four = (start) => beat === 24 && half === 48 &&
         [0, 12, 24, 36].every((tick) => list.some((event) => event.tick === start + tick && event.note && event.len === 12));
+      if (chart && !drill.bars[bar].notes.length) {
+        rests.push({ bar, row, tick: 0, x: (left + right) / 2, y: top + S, whole: true });
+        return;
+      }
+      const showHands = !chart || list.some(({ note, len }) => note &&
+        (len <= 6 || note.on.some((name) => name === 'tom1' || name === 'tom2' || name === 'floor')));
       const mine = notes.length;
       const keys = new Map();
       for (const event of list) {
@@ -95,7 +103,7 @@ export function layoutDrill(drill, { width = WIDTH, compact = false } = {}) {
       }
       for (const members of keys.values()) {
         const played = members.filter((event) => event.note);
-        for (const event of members) if (!event.note) rests.push({ bar, row, x: at(event.tick), y: top + 2 * S, len: event.len });
+        for (const event of members) if (!event.note) rests.push({ bar, row, tick: event.tick, x: at(event.tick), y: top + 2 * S, len: event.len });
         if (!played.length) continue;
         const items = played.map((event) => ({
           bar, row, tick: event.tick, len: event.len, x: at(event.tick), note: event.note,
@@ -109,7 +117,7 @@ export function layoutDrill(drill, { width = WIDTH, compact = false } = {}) {
         for (const item of items) {
           item.beam = shared !== null && FLAGS[item.len] ? shared : beamAt([item]);
           // 보 위로 3, 악센트, o/+, R/L 차례로 쌓는다.
-          let cursor = item.beam - (triplet ? 1.8 : 0.4) * S;
+          let cursor = item.beam - (triplet ? (dense ? 1.55 : 1.8) : 0.4) * S;
           const { accent, hand, on } = item.note;
           item.stack = [];
           const put = (text, tall) => {
@@ -117,9 +125,9 @@ export function layoutDrill(drill, { width = WIDTH, compact = false } = {}) {
             cursor -= tall * S;
           };
           if (accent) put('>', 0.9);
-          if (on.includes('hihat_open')) put('o', 1.2);
-          else if (open && on.includes('hihat')) put('+', 1.2);
-          for (const letter of hand === 'B' ? ['L', 'R'] : hand ? [hand] : []) put(letter, 1.7);
+          if (on.includes('hihat_open')) put('o', dense ? 1 : 1.2);
+          else if (open && on.includes('hihat')) put('+', dense ? 1 : 1.2);
+          if (showHands) for (const letter of hand === 'B' ? ['L', 'R'] : hand ? [hand] : []) put(letter, dense ? 1.15 : 1.7);
           item.high = cursor;
           notes.push(item);
         }
@@ -141,7 +149,7 @@ export function layoutDrill(drill, { width = WIDTH, compact = false } = {}) {
       }
     });
   }
-  return { per, width, height, rows, notes, rests, groups };
+  return { per, width, height, rows, notes, rests, groups, chart, dense };
 }
 
 const INK = '#000';
@@ -150,7 +158,7 @@ const GUESS = '#8a4a00';
 export function drawDrill(context, drill, layout, { selected, marks = false, compact = false } = {}) {
   const g = context;
   const ink = compact ? '#14181f' : INK;
-  const { width, height, rows, notes, rests, groups } = layout;
+  const { width, height, rows, notes, rests, groups, chart, dense } = layout;
   g.fillStyle = '#fff';
   g.fillRect(0, 0, width, height);
   g.lineCap = 'butt';
@@ -173,21 +181,25 @@ export function drawDrill(context, drill, layout, { selected, marks = false, com
     if (fill) g.fill();
     else g.stroke();
   };
-  const write = (value, x, y, size, { face = 'serif', weight = '', align = 'center', style = '' } = {}) => {
+  const write = (value, x, y, size, { face = 'serif', weight = '', align = 'center', style = '', maxWidth } = {}) => {
     g.font = `${style} ${weight} ${size * S}px ${face}`;
     g.textAlign = align;
     g.textBaseline = 'alphabetic';
-    g.fillText(value, x, y);
+    if (maxWidth) g.fillText(value, x, y, maxWidth);
+    else g.fillText(value, x, y);
   };
 
-  const picked = selected && notes.find((item) => item.bar === selected.bar && item.tick === selected.tick);
+  const picked = selected && ([...notes, ...rests].find((item) => item.bar === selected.bar && item.tick === selected.tick) ??
+    (chart ? rests.find((item) => item.whole && item.bar === selected.bar) : null));
   if (picked) {
     paint('#ffbf66');
     g.fillRect(picked.x - 0.9 * S, rows[picked.row].top - 5 * S, 2 * S, 11 * S);
   }
 
   paint(ink);
-  if (!compact) write(drill.title, width / 2, 3.4 * S, 2.6, { face: 'sans-serif', weight: 'bold' });
+  if (!compact) write(drill.title, width / 2, 3.4 * S, 2.6, {
+    face: 'sans-serif', weight: 'bold', maxWidth: chart ? width - 2 * STAFF : undefined,
+  });
   rows.forEach(({ top, bars }, row) => {
     const end = bars.at(-1).right;
     for (let i = 0; i < 5; i++) line(STAFF, top + i * S, end, top + i * S, 0.13 * S);
@@ -203,8 +215,8 @@ export function drawDrill(context, drill, layout, { selected, marks = false, com
     const first = notes.filter((item) => !item.row);
     const label = Math.min(rows[0].top - 6 * S, ...first.map((item) => item.high - 0.3 * S));
     const at = STAFF + starts(0) + LEADIN - 0.6 * S;
-    write(`[${drill.title}]`, at, label, 1.9, { face: 'sans-serif', align: 'left' });
-    const low = label - 2.3 * S;
+    if (!chart) write(`[${drill.title}]`, at, label, 1.9, { face: 'sans-serif', align: 'left' });
+    const low = label - (chart ? 0.8 : 2.3) * S;
     oval(at + 0.6 * S, low - 0.4 * S, 0.62 * S, 0.42 * S);
     line(at + 1.15 * S, low - 0.5 * S, at + 1.15 * S, low - 3.2 * S, 0.15 * S);
     const dotted = beatTicks(drill.meter) === 36;
@@ -212,7 +224,11 @@ export function drawDrill(context, drill, layout, { selected, marks = false, com
     write(`=${drill.bpm}`, at + (dotted ? 2.2 : 1.6) * S, low, 1.9, { align: 'left' });
   }
 
-  for (const { x, y, len } of rests) {
+  for (const { x, y, len, whole } of rests) {
+    if (whole) {
+      g.fillRect(x - 0.8 * S, y, 1.6 * S, 0.5 * S);
+      continue;
+    }
     if (len >= 16) {
       // 4분쉼표
       g.lineWidth = 0.28 * S;
@@ -269,7 +285,7 @@ export function drawDrill(context, drill, layout, { selected, marks = false, com
       } else if (text === '+') {
         line(x - 0.5 * S, y - 0.5 * S, x + 0.5 * S, y - 0.5 * S, 0.15 * S);
         line(x, y - S, x, y, 0.15 * S);
-      } else write(text, x, y, 1.65);
+      } else write(text, x, y, dense ? 1.1 : 1.65);
     }
     if (note.flam) {
       const gx = x - 1.7 * S;
@@ -312,8 +328,26 @@ export function drawDrill(context, drill, layout, { selected, marks = false, com
   }
 }
 
+export function scoreBarAt(layout, x, y) {
+  const row = layout.rows.findIndex((box) => y >= box.y * layout.height && y < (box.y + box.h) * layout.height);
+  const col = layout.rows[row]?.cells.findIndex((box) => x >= box.x * layout.width && x < (box.x + box.w) * layout.width);
+  return col >= 0 ? row * layout.per + col : null;
+}
+
 // 누른 자리(악보 좌표)에서 가장 가까운 음표
-export function noteAt(layout, x, y) {
+export function noteAt(layout, x, y, { rests = false, meter } = {}) {
   const distance = (item) => Math.hypot(item.x - x, (layout.rows[item.row].top + 2 * S - y) / 3);
-  return layout.notes.reduce((best, item) => (!best || distance(item) < distance(best) ? item : best), null);
+  let choices = rests ? [...layout.notes, ...layout.rests] : layout.notes;
+  if (layout.chart) {
+    const bar = scoreBarAt(layout, x, y);
+    choices = choices.filter((item) => item.bar === bar);
+    const whole = choices[0];
+    if (whole?.whole) {
+      const { left, right } = layout.rows[whole.row].bars[bar % layout.per];
+      const total = barTicks(meter);
+      const tick = Math.round((x - left - LEADIN) / (right - left - LEADIN - TAIL) * total / 6) * 6;
+      return { ...whole, tick: Math.min(total - 6, Math.max(0, tick)) };
+    }
+  }
+  return choices.reduce((best, item) => (!best || distance(item) < distance(best) ? item : best), null);
 }

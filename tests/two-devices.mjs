@@ -207,6 +207,45 @@ try {
   await b.sync();
   assert.deepEqual(await a.songs(), await b.songs());
   console.log('꺼짐과 지우기 통과');
+  // 채보를 한 기기에서 열어 음표를 고치면 새 쪽과 원곡이 함께 맞춰진다.
+  const chartTitle = '두 기기 채보';
+  await a.run(`(async () => {
+    const { chartBundle, layoutChart, readChart, renderChartPages } = await import('./chart.js');
+    const newId = () => crypto.randomUUID();
+    const chart = readChart({ meter: '4/4', bpm: 120, bars: [
+      { start: 0.2, beats: [0.2, 0.7, 1.2, 1.7, 2.2], notes: [{ tick: 0, dur: 96, on: ['kick'], seen: false }] },
+    ] });
+    chart.title = '${chartTitle}';
+    chart.pages = layoutChart(chart);
+    const old = (await repo.list()).find(({ title }) => title === '아이패드 곡');
+    const { assets } = await repo.load(old.id);
+    const media = { ...assets.find(({ id }) => id === old.mediaId), id: newId() };
+    const id = newId();
+    const pages = await renderChartPages(chart, newId);
+    await repo.addAll([chartBundle({ id, chart, title: chart.title, pages, media, duration: 10, newId })]);
+  })()`);
+  await a.sync();
+  await b.sync();
+  const firstChart = await b.find(chartTitle);
+  assert.equal(firstChart.song.chart.bars[0].notes[0].seen, false);
+  await b.press(chartTitle);
+  await b.until(`document.querySelector('#play-toggle').disabled === false`);
+  await b.click('#open-fix');
+  await b.click('#fix-chart');
+  await b.run(`document.querySelector('#drill-more').open = document.querySelector('#drill-correction').open = true;`);
+  await b.until(`document.querySelector('#drill-note').textContent.startsWith('1마디')`);
+  await b.click('#drill-drums [data-drum="rim"]');
+  await b.click('#drill-save');
+  await b.until(`!document.querySelector('#practice').hidden`);
+  await b.click('#back-to-songs');
+  await b.sync();
+  await a.sync();
+  const changedChart = await a.find(chartTitle);
+  assert.notDeepEqual(changedChart.song.pageIds, firstChart.song.pageIds);
+  assert.equal(changedChart.song.mediaId, firstChart.song.mediaId);
+  assert.deepEqual(changedChart.starts, firstChart.starts);
+  assert.deepEqual(changedChart.song.chart.bars[0].notes[0].on, ['kick', 'rim']);
+  console.log('두 기기 채보 수정 통과');
   assert.deepEqual(errors, []);
 } catch (error) {
   console.error(error, errors);

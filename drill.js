@@ -25,7 +25,7 @@ const merge = (a, b) => ({
 
 const UNSURE = '박자가 맞지 않아 짐작했어요';
 
-function readBar(raw, meter) {
+export function readBar(raw, meter) {
   const total = barTicks(meter);
   const beat = beatTicks(meter);
   let bad = false;
@@ -97,10 +97,15 @@ export function readDrills(raw) {
 
 const change = (drill, bar, edit) => {
   const { src } = drill.bars[bar];
-  return { ...drill, bars: drill.bars.map((item) => (item.src === src ? { ...item, notes: edit(item.notes) } : item)) };
+  return { ...drill, bars: drill.bars.map((item) => (item.src === src ? { ...item, notes: edit(item.notes), ...drill.pages && { manual: true } } : item)) };
 };
 
-export const setNote = (drill, bar, tick, patch) => change(drill, bar, (notes) => notes.map((note) => (note.tick === tick ? { ...note, ...patch, seen: true } : note)));
+export const setNote = (drill, bar, tick, patch) => change(drill, bar, (notes) => {
+  if (patch.on?.length && !notes.some((note) => note.tick === tick)) {
+    return [...notes, { tick, hand: '', accent: false, flam: false, ...patch, seen: true }].sort((a, b) => a.tick - b.tick);
+  }
+  return notes.map((note) => note.tick === tick ? { ...note, ...patch, seen: true } : note);
+});
 export const removeNote = (drill, bar, tick) => change(drill, bar, (notes) => notes.filter((note) => note.tick !== tick));
 
 // 쉼만 있는 박도 다시 나눌 수 있게 틱으로 박을 고른다. x/8의 점4분음표는 8로 나눠지지 않는다.

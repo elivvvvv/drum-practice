@@ -1,3 +1,4 @@
+import { chartLoopForPages, chartPageId } from './chart.js';
 import { validateNotes } from './ink.js';
 import { KINDS } from './repeats.js';
 
@@ -161,6 +162,28 @@ export async function openRepo() {
     }
   }
 
+  async function updateSong(id, update, readBars = false) {
+    const tx = db.transaction(readBars ? ['songs', 'bars'] : ['songs'], 'readwrite');
+    const done = finished(tx);
+    const songs = tx.objectStore('songs');
+    const song = songs.get(id);
+    const bars = readBars ? tx.objectStore('bars').index('songId').getAll(id) : null;
+    let updated;
+    let failure;
+    (bars ?? song).onsuccess = () => {
+      try {
+        if (!song.result) throw new Error('곡을 찾을 수 없습니다.');
+        updated = update(song.result, bars?.result);
+        songs.put(updated);
+      } catch (error) {
+        failure = error;
+        tx.abort();
+      }
+    };
+    await done.catch((error) => { throw failure ?? error; });
+    return updated;
+  }
+
   return {
     async list() {
       const tx = db.transaction('songs');
@@ -223,10 +246,13 @@ export async function openRepo() {
     },
 
     // 같은 ID의 곡이 있으면 바꾸고, 더 쓰지 않는 파일을 지운다.
-    async saveSong(bundle) {
+    async saveSong(bundle, expected) {
       validateBundle(bundle);
       const { song, assets, bars } = bundle;
       await replaceSong(song.id, (stores, old) => {
+        if (expected && JSON.stringify(old) !== JSON.stringify(expected)) {
+          throw new Error('다른 화면에서 이 곡이 바뀌었습니다. 곡을 다시 열어 주세요.');
+        }
         const kept = new Set(old ? [...old.pageIds, old.mediaId] : []);
         for (const asset of assets) if (!kept.delete(asset.id)) stores.assets.add(asset);
         for (const id of kept) stores.assets.delete(id);
@@ -242,23 +268,27 @@ export async function openRepo() {
       });
     },
 
-    async saveNotes(songId, notes) {
-      const tx = db.transaction('songs', 'readwrite');
-      const done = finished(tx);
-      const songs = tx.objectStore('songs');
-      const old = songs.get(songId);
-      let failure;
-      old.onsuccess = () => {
-        try {
-          if (!old.result) throw new Error('곡을 찾을 수 없습니다.');
-          validateNotes(old.result, notes);
-          songs.put({ ...old.result, notes });
-        } catch (error) {
-          failure = error;
-          tx.abort();
+    async saveNotes(songId, notes, page) {
+      await updateSong(songId, (old) => {
+        if (page) {
+          const id = chartPageId(page.id, page.previousIds, old.pageIds);
+          if (!id) throw new Error('악보 쪽을 찾을 수 없습니다.');
+          notes = { ...old.notes, [id]: notes[page.id] };
         }
-      };
-      await done.catch((error) => { throw failure ?? error; });
+        validateNotes(old, notes);
+        return { ...old, notes };
+      });
+    },
+
+    async saveChartLoop(songId, changes, previousBars, previousIds) {
+      const updated = await updateSong(songId, (old, bars) => {
+        const moved = bars && previousIds.some((id, i) => id !== old.pageIds[i]);
+        const patch = moved ? chartLoopForPages(changes, previousBars, previousIds, bars, old.pageIds) : changes;
+        const loop = { ...old.loop, ...patch };
+        validatePractice(old, [], loop);
+        return { ...old, loop };
+      }, Boolean(changes.weak?.length));
+      return updated.loop;
     },
 
     // score와 tempo를 주지 않으면 그대로 두고, null이면 지운다.

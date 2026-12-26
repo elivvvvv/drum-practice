@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { chartBundle, layoutChart, readChart, replaceChartPages } from '../chart.js';
 import { validateBundle } from '../db.js';
 import { wavOf } from '../drill-sound.js';
 import { syncSongs, SyncError } from '../sync.js';
@@ -111,6 +112,37 @@ test('WAV 드릴의 MIME과 파일 바이트를 새 기기에 그대로 보낸�
   assert.equal(sound.blob.type, 'audio/wav');
   assert.deepEqual(await sound.blob.arrayBuffer(), await wav.arrayBuffer());
   assert.deepEqual(await ipad.repo.load(id), old);
+});
+
+test('채보를 고치면 같은 크기의 새 PNG를 보내고 기존 곡은 그대로 둔다', async (t) => {
+  const { mac, ipad, id, server } = await pair(t);
+  const original = await ipad.repo.load(id);
+  const chart = readChart({ meter: '4/4', bpm: 120, bars: [
+    { start: 0.1, beats: [0.1, 0.6, 1.1, 1.6, 2.1], notes: [{ tick: 0, dur: 96, on: ['kick'] }] },
+  ] });
+  chart.title = '채보';
+  chart.pages = layoutChart(chart);
+  const [chartId, pageId, mediaId] = [randomUUID(), randomUUID(), randomUUID()];
+  const page = { id: pageId, mime: 'image/png', blob: new Blob(['old'], { type: 'image/png' }) };
+  const media = { id: mediaId, mime: 'audio/mpeg', blob: new Blob(['sound'], { type: 'audio/mpeg' }) };
+  const first = chartBundle({ id: chartId, chart, title: chart.title, pages: [page], media, duration: 2, newId: randomUUID });
+  await mac.repo.addAll([first]);
+  await mac.sync();
+  await ipad.sync();
+  const count = server.uploads;
+  const picked = structuredClone(chart);
+  picked.bars[0].notes[0].on = ['rim'];
+  const next = replaceChartPages(first, picked, [{ ...page, id: randomUUID(), blob: new Blob(['new'], { type: 'image/png' }) }]);
+  await mac.repo.saveSong(next);
+  await mac.sync();
+  await ipad.sync();
+  const { song, assets, bars } = await ipad.repo.load(chartId);
+  assert.equal(server.uploads, count + 1);
+  assert.equal(await assets.find(({ id: assetId }) => assetId === song.pageIds[0]).blob.text(), 'new');
+  assert.equal(song.mediaId, mediaId);
+  assert.equal(bars[0].id, first.bars[0].id);
+  assert.deepEqual(song.chart, picked);
+  assert.deepEqual(await ipad.repo.load(id), original);
 });
 
 test('앞 줄을 건너뛴 초안의 빈 시각도 기기 사이에 그대로 전달된다', async (t) => {

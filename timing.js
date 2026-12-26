@@ -65,6 +65,11 @@ export function barsForRange(bars, a, b, duration) {
   return last < 0 ? null : { first, last };
 }
 
+export function pageForTime(bars, pageIds, time, slack = 0) {
+  const index = Math.max(0, bars.findLastIndex(({ start }) => start <= time + slack));
+  return pageIds.indexOf(bars[index].pageId);
+}
+
 export function weakBars(bars, pageIds, points) {
   const indices = new Set();
   for (const { page, x, y } of points) {

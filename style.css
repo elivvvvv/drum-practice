@@ -133,6 +133,11 @@ fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 /* 저장 결과와 오류는 긴 창의 아래에 생기므로 창 바닥에 붙여 늘 보이게 한다. */
 #drill-state:not(:empty) { position: sticky; bottom: 0; padding: 8px 12px; border-radius: 12px; background: var(--raised); }
 #drill-review { gap: 8px 12px; }
+#chart-create { padding: 3px 16px; }
+#chart-create > summary { min-height: 44px; padding-block: 9px; cursor: pointer; }
+#chart-create > .stack { margin: 8px 0 9px; }
+#chart-state:empty { display: none; }
+#chart-pages { justify-content: center; }
 .drill-paper, .drill-actions { display: grid; gap: 6px; align-content: start; }
 #drill-score { overflow: auto; max-height: min(46dvh, 520px); border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 #drill-score canvas { display: block; max-width: 100%; height: auto; margin-inline: auto; }
@@ -852,7 +857,7 @@ body:has(#click-dialog[open]:not(.practice)) .bottom-nav {
 @media (orientation: landscape) and (max-height: 500px) {
   #drill-review { grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
   #drill-score { max-height: 49dvh; }
-  #drill-review > :is(#drill-more, #drill-reading) { grid-column: 1 / -1; }
+  #drill-review > :is(#drill-more, #drill-reading, #chart-pages, #chart-photo-actions) { grid-column: 1 / -1; }
 }
 /* 좁은 가로 화면에서 [원본] 버튼이 [재생] 밑으로 들어가지 않게 한다. */
 @media (orientation: landscape) and (max-height: 500px) and (min-width: 701px) {
@@ -860,3 +865,28 @@ body:has(#click-dialog[open]:not(.practice)) .bottom-nav {
 }
 /* 이어진 악보에서는 마디를 고르는 중에도 위아래로 밀어 넘긴다. 옆으로 끌면 고른다. */
 .sheet.continuous.pick .hit-bar { touch-action: pan-y; }
+
+/* 채보 편집기는 화면 폭을 쓰고, 음표 도구가 길어지면 도구만 스크롤한다. */
+#drills.chart-edit { max-width: 1080px; }
+#drills.chart-edit #drill-review {
+  flex: 1 0 auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: auto minmax(205px, 1fr) auto auto auto; align-items: stretch;
+  gap: 8px 12px;
+}
+.chart-edit :is(#chart-edit-feedback, .drill-paper, #chart-pages, #drill-more) { grid-column: 1 / -1; }
+.chart-edit #chart-edit-feedback { grid-row: 1; }
+.chart-feedback { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 12px; }
+.chart-feedback:has(p:empty):not(:has(button:not([hidden]))) { display: none; }
+.chart-feedback button { min-height: 44px; }
+.chart-edit .drill-paper { grid-row: 2; grid-template-rows: minmax(0, 1fr) auto auto; }
+.chart-edit #drill-score { max-height: none; contain: size; }
+.chart-edit #drill-score.pick-chart-bar canvas { cursor: crosshair; }
+.chart-edit #chart-pages { grid-row: 3; }
+.chart-edit #drill-more { grid-row: 4; max-height: clamp(124px, 24dvh, 240px); overflow: auto; }
+.chart-edit :is(#drill-more, #drill-correction) > summary { display: none; }
+.chart-edit #drill-correction { margin-inline-start: 0; }
+.chart-edit #drill-edit { padding: 0 2px 4px; }
+.chart-edit #chart-photo-actions { grid-area: 5 / 1; justify-content: end; }
+.chart-edit .drill-actions { grid-area: 5 / 2; justify-items: start; }
+.chart-edit :is(#chart-photo-pick, #drill-save) { width: min(100%, 220px); min-height: 48px; padding-inline: 8px; }
+.chart-edit #drill-save { background: var(--button); border-color: var(--control); }
