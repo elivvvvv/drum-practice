@@ -14,7 +14,7 @@ import { createPlayer, mixVolumes } from './player.js';
 import { seekable } from './mp3.js';
 import { editScan } from './scan-ui.js';
 import { cellsOf, expand, groupsOf, hasMarks, orderText, playedGroups, problemOf } from './repeats.js';
-import { boxFrom, defaultLineCount, insertLine, lineAt, MIN_LINE_HEIGHT, MIN_LINE_WIDTH, moveBox, moveLines, overlaps, paperLayout, paperScroll, pointAt, resizeBox, resizeLines } from './score.js';
+import { boxFrom, defaultLineCount, insertLine, lineAt, MIN_LINE_HEIGHT, MIN_LINE_WIDTH, moveBox, moveLines, overlaps, paperLayout, splitLines, paperScroll, pointAt, resizeBox, resizeLines } from './score.js';
 import { syncSongs, SyncError } from './sync.js';
 import { barsForRange, buildBars, countIn, endSec, fillBefore, fillStarts, firstFromTap, firstOf, lateBy, linesOf, lowestFirst, measuredBpm, medianBpm, nextUntimedLine, originalBpm, rateForSpeed, shiftLines, splitBox, stepTen, timeLines, validFirst, weakBars, weakSections } from './timing.js';
 import { ANALYSIS_FPS, analyzeAudio, createWaveform } from './waveform.js';
@@ -3476,42 +3476,66 @@ function drawPaper() {
     const items = boxes.get(id);
     const x = Math.min(...items.map((box) => box.x));
     const y = Math.min(...items.map((box) => box.y));
-    return { id, pageId, x, y, w: Math.max(...items.map((box) => box.x + box.w)) - x,
+    // 마디 사이에서만, 양쪽에 두 마디 이상 남게 자른다. 어느 마디 칸을 가로지르는 곳은 뺀다.
+    const starts = [...new Set(items.slice(1).map((box) => box.x))];
+    const cuts = starts.filter((cut) => starts.filter((start) => start < cut).length >= 2 && starts.filter((start) => start >= cut).length >= 2 &&
+      !items.slice(1).some((box) => box.x < cut - 0.005 && box.x + box.w > cut + 0.005));
+    return { id, line: id, pageId, x, y, cuts, w: Math.max(...items.map((box) => box.x + box.w)) - x,
       h: Math.max(...items.map((box) => box.y + box.h)) - y };
   });
-  const pagesWithLines = pages.map(({ id, ratio }) => ({ id, ratio, lines: bounds.filter((line) => line.pageId === id) }));
+  const full = pages.map(({ id, ratio }) => ({ id, ratio, lines: bounds.filter((line) => line.pageId === id) }));
+  const halves = splitLines(bounds);
+  const halved = halves.map((strip) => ({ id: strip.id, ratio: pages.find(({ id }) => id === strip.pageId).ratio, lines: [strip] }));
+  halved.sort((a, b) => pages.findIndex(({ id }) => id === a.lines[0].pageId) - pages.findIndex(({ id }) => id === b.lines[0].pageId));
+  const split = splitFits(full, halved);
+  const pagesWithLines = split ? halved : full;
+  const strips = split ? halves : bounds;
   const stack = element('div', { className: 'paper-stack' });
   const { crops } = paperLayout(pagesWithLines, 1, 1);
   const seen = new Set();
   const hits = new Map(crops.map((box) => [box.id, []]));
+  const stripOf = (i) => {
+    const { id } = cur.lines[lineOfBar(i)];
+    const middle = bars[i].x + bars[i].w / 2;
+    return strips.filter((strip) => strip.line === id).find((strip) => middle < strip.x + strip.w) ?? strips.findLast((strip) => strip.line === id);
+  };
   for (const [i, num] of barNumbers().entries()) {
     if (seen.has(num)) continue;
     seen.add(num);
     const bar = bars[i];
-    hits.get(bar.pageId).push({ bar, num, i });
+    hits.get(split ? stripOf(i).id : bar.pageId).push({ bar, num, i });
   }
   for (const box of crops) {
-    const page = pages.find(({ id }) => id === box.id);
+    const pageId = split ? strips.find(({ id }) => id === box.id).pageId : box.id;
+    const page = pages.find(({ id }) => id === pageId);
     const image = element('img', { src: page.image.src, alt: '', decoding: 'sync', draggable: false });
     Object.assign(image.style, {
       width: `${100 / box.w}%`, height: `${100 / box.h}%`,
       left: `${-100 * box.x / box.w}%`, top: `${-100 * box.y / box.h}%`,
     });
     const node = element('div', { className: 'page' }, image,
-      ...hits.get(box.id).map(({ bar, num, i }) => hitBar(bar, box, num, i)), inkLayer(box.id, box));
+      ...hits.get(box.id).map(({ bar, num, i }) => hitBar(bar, box, num, i)), inkLayer(pageId, box));
     node.style.aspectRatio = box.w * box.ratio / box.h;
     stack.append(node);
   }
   sheet.replaceChildren(element('div', { className: 'paper-clip' }, stack));
   sheet.scrollTop = 0;
-  paperView = { stack, pages: pagesWithLines, scrollTop: 0, row: -1 };
+  paperView = { stack, pages: pagesWithLines, full, halved, split, rowOf: (i) => (split ? stripOf(i).id : cur.lines[lineOfBar(i)].id), scrollTop: 0, row: -1 };
+  currentBar = undefined;
   markLoop();
+}
+
+// 폭에 막혀 작게 보여서, 줄을 반으로 자르면 확실히 커질 때만 자른다. 낮은 화면은 높이에 막혀 여기 걸리지 않는다.
+function splitFits(full, halved) {
+  const { clientWidth: width, clientHeight: height } = sheet;
+  return paperLayout(halved, width, height).scale >= paperLayout(full, width, height).scale * 1.3;
 }
 
 function sizePaper() {
   const { clientWidth: width, clientHeight: height } = sheet;
   if (paperView.width === width && paperView.height === height) return false;
   paperView.motion?.cancel();
+  if (splitFits(paperView.full, paperView.halved) !== paperView.split) drawPaper();
   const { crops, rows, scale } = paperLayout(paperView.pages, width, height);
   for (const [i, box] of crops.entries()) paperView.stack.children[i].style.width = `${box.w * scale}px`;
   Object.assign(paperView, { width, height, rows, max: sheet.scrollHeight - height,
@@ -3547,15 +3571,14 @@ function followPaper(now, time) {
   if (pen) return; // 쓰는 동안에는 악보를 움직이지 않고, 펜을 떼면 따라간다.
   const { index, lead } = paperAhead(now, time);
   const resized = sizePaper();
-  const row = paperView.order.get(cur.lines[lineOfBar(index)].id);
+  const row = paperView.order.get(paperView.rowOf(index));
   const changed = row !== paperView.row;
   paperView.row = row;
   if (!changed && !resized && !paperSeek) return;
   const range = paperSeek ? null : loopRange();
   let loop;
   if (range && index >= range.first && index <= range.last) {
-    const rows = cur.lines.slice(lineOfBar(range.first), lineOfBar(range.last) + 1)
-      .map(({ id }) => paperView.rows[paperView.order.get(id)]);
+    const rows = paperView.rows.slice(paperView.order.get(paperView.rowOf(range.first)), paperView.order.get(paperView.rowOf(range.last)) + 1);
     loop = { top: Math.min(...rows.map(({ top }) => top)), bottom: Math.max(...rows.map(({ bottom }) => bottom)) };
   }
   // 마디를 누를 때는 움직이는 중에도 실제로 보이는 위치를 기준으로 삼는다.
@@ -3565,6 +3588,17 @@ function followPaper(now, time) {
     top, height: paperView.height, max: paperView.max, loop,
   });
   scrollPaper(target, resized || paperSeek ? 0 : lead);
+}
+
+// 멈춰 있을 때 보이는 부분: 줄과 마디, 펜으로 쓴 것이 들어가는 만큼. 사진의 빈 여백은 뺀다.
+function pageCrop({ id, ratio }) {
+  const ink = inkOf(cur, id).flatMap(({ points }) => points.map(([x, y]) => ({ x: x / INK_WIDTH, y: y * ratio / INK_WIDTH, w: 0, h: 0 })));
+  const items = [...cur.written.filter((line) => line.pageId === id).flatMap((line) => [line, ...(line.cells ?? [])]), ...cur.bars.filter((bar) => bar.pageId === id), ...ink];
+  if (!items.length) return { x: 0, y: 0, w: 1, h: 1 };
+  const x = Math.max(0, Math.min(...items.map((box) => box.x)) - 0.02);
+  const y = Math.max(0, Math.min(...items.map((box) => box.y)) - 0.02);
+  return { x, y, w: Math.min(1, Math.max(...items.map((box) => box.x + box.w)) + 0.02) - x,
+    h: Math.min(1, Math.max(...items.map((box) => box.y + box.h)) + 0.02) - y };
 }
 
 function drawSheet(first) {
@@ -3587,15 +3621,23 @@ function drawSheet(first) {
   const width = sheet.clientWidth - parseFloat(style.paddingLeft) * 2;
   const height = sheet.clientHeight - parseFloat(style.paddingTop) * 2;
   const page = pages[first];
-  const box = element('div', { className: 'page' }, element('img', { src: page.image.src, alt: '', decoding: 'sync', draggable: false }));
-  box.style.width = `${Math.min(width, height * page.ratio)}px`;
-  box.style.aspectRatio = page.ratio;
+  const crop = pageCrop(page);
+  const image = element('img', { src: page.image.src, alt: '', decoding: 'sync', draggable: false });
+  Object.assign(image.style, {
+    position: 'absolute', maxWidth: 'none', width: `${100 / crop.w}%`, height: `${100 / crop.h}%`,
+    left: `${-100 * crop.x / crop.w}%`, top: `${-100 * crop.y / crop.h}%`,
+  });
+  const box = element('div', { className: 'page' }, image);
+  const ratio = page.ratio * crop.w / crop.h;
+  box.style.width = `${Math.min(width, height * ratio)}px`;
+  box.style.aspectRatio = ratio;
+  box.style.overflow = 'hidden';
   // 여러 번 치는 마디도 악보에는 한 번만 있다.
   const nums = barNumbers();
   for (const [i, bar] of bars.entries()) {
-    if (bar.pageId === page.id && nums.indexOf(nums[i]) === i) box.append(hitBar(bar, { x: 0, y: 0, w: 1, h: 1 }, nums[i], i));
+    if (bar.pageId === page.id && nums.indexOf(nums[i]) === i) box.append(hitBar(bar, crop, nums[i], i));
   }
-  box.append(inkLayer(page.id, { x: 0, y: 0, w: 1, h: 1 }));
+  box.append(inkLayer(page.id, crop));
   sheet.replaceChildren(box);
   markLoop();
 }

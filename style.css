@@ -745,3 +745,10 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
 #ai-fill p { margin: 0; }
 .box.unsure { border-style: dashed; border-width: 4px; border-color: #b45f00; }
 .box.unsure b { background: #8a4a00; }
+/* 낮은 가로 화면: 재생 막대와 쪽 넘기기를 한 줄에 두어 악보 자리를 넓힌다. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .ctl:has(#sheet-pager:not([hidden])) { grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; padding-block: 4px; }
+  .ctl:has(#sheet-pager:not([hidden])) > #scrub { grid-area: 1 / 1; align-self: center; }
+  .ctl:has(#sheet-pager:not([hidden])) > .tip-row { grid-area: 1 / 2; display: flex; }
+  .ctl:has(#sheet-pager:not([hidden])) > :is(#loop-options, .r) { grid-column: 1 / -1; }
+}

@@ -1,7 +1,7 @@
 const scope = new URL(self.registration.scope);
 const cachePrefix = `drum-practice:${scope.pathname}:`;
 // 앱 파일을 배포할 때 캐시 버전도 올린다.
-const cacheName = `${cachePrefix}v55`;
+const cacheName = `${cachePrefix}v56`;
 const indexUrl = new URL('./index.html', scope).href;
 const appFiles = new Set([
   './index.html', './style.css', './app.js', './autofill.js', './audio-analysis.js', './backup.js', './beat.js', './db.js', './drill.js', './drill-presets.js', './drill-score.js', './drill-sound.js', './ink.js', './loop.js', './metronome.js', './sound.js', './stretch.js', './stretch-worker.js',

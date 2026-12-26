@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { boxFrom, defaultLineCount, insertLine, lineAt, moveBox, moveLines, overlaps, paperLayout, paperScroll, pointAt, resizeBox, resizeLines } from '../score.js';
+import { boxFrom, defaultLineCount, insertLine, lineAt, moveBox, moveLines, overlaps, paperLayout, paperScroll, pointAt, resizeBox, resizeLines, splitLines } from '../score.js';
 import { buildBars } from '../timing.js';
 
 test('이미지 크기와 화면 위치가 바뀌어도 같은 비율 좌표를 구한다', () => {
@@ -53,7 +53,7 @@ test('새 줄은 읽는 순서에 끼워 넣고 원래 연주 순서는 바꾸�
   assert.equal(overlaps(lines, line('p1', 0, 0.3)), false);
 });
 
-test('이어진 악보는 빈 쪽과 제목을 빼고 같은 배율로 네 줄을 맞춘다', () => {
+test('이어진 악보는 빈 쪽과 제목을 빼고 같은 배율로 맞추고 낮은 화면에서는 줄 수를 줄여 키운다', () => {
   const line = (id, y) => ({ id, x: 0.1, y, w: 0.8, h: 0.125 });
   const pages = [
     { id: 'a', ratio: 0.5, lines: [line(1, 0.125), line(2, 0.375), line(3, 0.625)] },
@@ -65,8 +65,8 @@ test('이어진 악보는 빈 쪽과 제목을 빼고 같은 배율로 네 줄�
   assert.deepEqual(rows.map(({ id }) => id), [1, 2, 3, 4, 5]);
   assert.ok(Math.abs(crops[0].x - 0.08) < 1e-9 && Math.abs(crops[0].w - 0.84) < 1e-9);
   assert.ok(rows[3].top - rows[2].bottom <= rows[2].top - rows[1].bottom);
-  assert.ok(Math.abs(rows[3].bottom - 390) < 1e-9);
-  assert.ok(rows[4].bottom - rows[1].top <= 400);
+  assert.ok(rows[1].bottom <= 390 && rows[3].bottom > 390, '네 줄을 다 넣느라 작아지지 않는다');
+  assert.ok(rows[4].bottom - rows[3].top <= 400, '적어도 두 줄은 보인다');
   assert.ok(Math.abs((rows[0].bottom - rows[0].top) / (rows[3].bottom - rows[3].top) - 2) < 1e-9);
   assert.ok(scale < 800 / crops[0].w);
 
@@ -174,4 +174,14 @@ test('상자가 읽는 순서에서 다른 줄을 넘을 때만 새 자리에 �
     assert.equal(crossed.reordered, true);
     assert.deepEqual(crossed.written.map(({ id }) => id), order);
   }
+});
+
+test('폭에 막힌 줄은 가운데에 가까운 마디 사이에서 반으로 자른다', () => {
+  const line = { id: 1, pageId: 'a', x: 0.1, y: 0.2, w: 0.8, h: 0.1, cuts: [0.1, 0.3, 0.52, 0.7] };
+  const rest = { ...line, id: 2, y: 0.34, cuts: [0.1] };
+  const strips = splitLines([line, rest]);
+  assert.deepEqual(strips.map(({ id, line: of }) => [id, of]), [['1:0', 1], ['1:1', 1], ['2:0', 2]]);
+  assert.ok(Math.abs(strips[0].w - 0.42) < 1e-9 && Math.abs(strips[1].x - 0.52) < 1e-9);
+  assert.ok(Math.abs(strips[0].y - 0.17) < 1e-9 && strips[0].y + strips[0].h <= strips[2].y + 1e-9, '이웃 줄과 겹치지 않는다');
+  assert.equal(strips[2].w, 0.8);
 });

@@ -144,13 +144,35 @@ export function paperLayout(pages, width, height) {
     top += (bottom - y) / ratio;
     return { id, ratio, x, y, w: right - x, h: bottom - y };
   });
-  const count = Math.min(4, rows.length);
-  let span = 0;
-  for (let i = 0; i <= rows.length - count; i++) {
-    span = Math.max(span, Math.max(...rows.slice(i, i + count).map((row) => row.bottom)) - (i ? rows[i].top : 0));
+  // 네 줄이 보이게 맞춘다. 낮은 화면(전화 가로)에서 그러면 폭을 한참 남기고 작아지니 두 줄까지 줄인다.
+  const wide = width / Math.max(...crops.map(({ w }) => w));
+  let scale;
+  for (let count = Math.min(4, rows.length); ; count--) {
+    let span = 0;
+    for (let i = 0; i <= rows.length - count; i++) {
+      span = Math.max(span, Math.max(...rows.slice(i, i + count).map((row) => row.bottom)) - (i ? rows[i].top : 0));
+    }
+    scale = Math.min(wide, (height - PAPER_PAD) / span);
+    if (count <= 2 || height >= 500 || scale >= wide * 0.85) break;
   }
-  const scale = Math.min(width / Math.max(...crops.map(({ w }) => w)), (height - PAPER_PAD) / span);
   return { crops, scale, rows: rows.map(({ id, top, bottom }) => ({ id, top: top * scale, bottom: bottom * scale })) };
+}
+
+// 세로 화면처럼 폭에 막힐 때 쓰는 반 토막 줄. cuts는 마디가 시작하는 x이고, 가운데에 가장 가까운 곳에서 자른다.
+// 위아래는 이웃 줄과의 사이 절반(많아야 0.03)까지 넓혀 구간 이름과 가사가 잘리지 않게 한다.
+export function splitLines(lines) {
+  return lines.flatMap((line) => {
+    const others = lines.filter((other) => other.pageId === line.pageId && other !== line);
+    const room = (gaps) => Math.max(0, Math.min(0.03, ...gaps.filter((gap) => gap >= 0).map((gap) => gap / 2)));
+    const top = Math.max(0, line.y - room(others.map((other) => line.y - other.y - other.h)));
+    const h = Math.min(1, line.y + line.h + room(others.map((other) => other.y - line.y - line.h))) - top;
+    const strip = (x, right, part) => ({ id: `${line.id}:${part}`, line: line.id, pageId: line.pageId, x, y: top, w: right - x, h });
+    const middle = line.x + line.w / 2;
+    const [cut] = line.cuts.filter((x) => Math.abs(x - middle) <= line.w / 4)
+      .sort((a, b) => Math.abs(a - middle) - Math.abs(b - middle));
+    return cut === undefined ? [strip(line.x, line.x + line.w, 0)]
+      : [strip(line.x, cut, 0), strip(cut, line.x + line.w, 1)];
+  });
 }
 
 // 화면에 온전히 보이는 줄 수로 위 반을 정한다. scrollTop의 픽셀 반올림은 허용한다.
