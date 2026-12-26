@@ -5636,7 +5636,7 @@ function finishPhotoFix({ chart, changed, changes, remaining }) {
   }
   const labels = ranges.map(([first, last]) => first === last ? first : `${first}~${last}`);
   drillSay(`${labels.join(', ')}마디를 사진대로 바꿨어요.` +
-    (remaining ? ` 위치가 확실하지 않은 사진 마디 ${remaining}개는 건너뛰었어요.` : ''), 'good');
+    (remaining ? ` 위치가 확실하지 않은 사진 마디 ${remaining}개는 건너뛰었어요. 그 줄만 다시 찍어 올려 주세요.` : ''), 'good');
 }
 
 function placePhotoAt(bar) {

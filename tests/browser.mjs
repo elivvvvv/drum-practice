@@ -5910,6 +5910,8 @@ async function chartSong() {
     start, beats: [0, .5, 1, 1.5, 2].map((beat) => start + beat),
     notes: [{ tick: 0, dur: 24, on: ['kick'], seen: false }, { tick: 24, dur: 72, on: ['snare'], seen: true }],
   }));
+  const photoBar = { notes: bars[0].notes.map((note) => ({ ...note, seen: true })) };
+  const photoBars = [photoBar, photoBar, photoBar, photoBar, { notes: [{ tick: 0, dur: 96, on: [] }] }];
   const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', { source: `
     (() => {
       const connection = 'drum-practice.youtube-connection';
@@ -5928,7 +5930,7 @@ async function chartSong() {
         if (endpoint.endsWith('/chartfix')) return options.method === 'POST' ?
           Response.json({ job: '${photoJob}' }, { status: 202 }) : Response.json({ ready: true });
         if (endpoint.endsWith('/${photoJob}')) return Response.json({ state: 'done', chartfix: {
-          meter: '4/4', bars: ${JSON.stringify([{ notes: bars[0].notes.map((note) => ({ ...note, seen: true })) }])},
+          meter: '4/4', bars: ${JSON.stringify(photoBars)},
         } });
         if (endpoint.endsWith('/${job}')) {
           return Response.json(chartBrowserBoot === 1 ? { state: 'running', step: 'hits' } :
@@ -6001,7 +6003,8 @@ async function chartSong() {
     })()`), true);
     await run(`makePage(1).then((image) => pick('#chart-photo', [new File([image], '사진.png', { type: 'image/png' })]))`);
     await until(`document.querySelector('#chart-photo-undo').checkVisibility()`);
-    assert.match(await text('#chart-edit-state'), /1~36마디를 사진대로 바꿨어요/);
+    assert.equal(await text('#chart-edit-state'),
+      '1~36마디를 사진대로 바꿨어요. 위치가 확실하지 않은 사진 마디 1개는 건너뛰었어요. 그 줄만 다시 찍어 올려 주세요.');
     await click('#chart-photo-undo');
     await click('#chart-next');
     assert.equal(await text('#chart-page'), '2 / 2쪽');

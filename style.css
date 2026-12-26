@@ -890,3 +890,20 @@ body:has(#click-dialog[open]:not(.practice)) .bottom-nav {
 .chart-edit .drill-actions { grid-area: 5 / 2; justify-items: start; }
 .chart-edit :is(#chart-photo-pick, #drill-save) { width: min(100%, 220px); min-height: 48px; padding-inline: 8px; }
 .chart-edit #drill-save { background: var(--button); border-color: var(--control); }
+
+@media (orientation: landscape) and (min-width: 900px) and (min-height: 501px) {
+  #drills.chart-edit #drill-review {
+    flex: 1 1 0; min-height: 0;
+    grid-template-columns: minmax(0, 1fr) 340px;
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+  }
+  #drills.chart-edit .drill-paper { grid-area: 1 / 1 / 4; }
+  /* 높이가 낮은 가로 화면에서도 악보 네 줄이 들어오도록 폭을 제한한다. */
+  #drills.chart-edit #drill-score { container-type: size; }
+  #drills.chart-edit #drill-score canvas { max-width: min(100%, 155cqh); }
+  #drills.chart-edit #chart-pages { grid-area: 4 / 1; }
+  #drills.chart-edit #chart-edit-feedback { grid-area: 1 / 2; justify-content: start; }
+  #drills.chart-edit #drill-more { grid-area: 2 / 2; max-height: none; }
+  #drills.chart-edit #chart-photo-actions { grid-area: 3 / 2; justify-content: start; }
+  #drills.chart-edit .drill-actions { grid-area: 4 / 2; }
+}
