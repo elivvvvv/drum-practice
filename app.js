@@ -35,7 +35,7 @@ const mayClose = (dialog) => dialog.dispatchEvent(new Event('cancel', { cancelab
 
 /* 아래에서 올라오는 창: 머리줄을 끌어내리거나 ✕, 바깥, Esc로 닫는다. */
 const LEAVE = 200; // style.css의 .ask.leaving과 같은 시간(ms)
-function bindAsk(dialog) {
+function bindAsk(dialog, backdrop) {
   const head = dialog.querySelector('.ask-head');
   let pull = null; // 끌고 있는 손가락
   let leaving = null; // 내려가는 중이면 닫을 타이머
@@ -43,6 +43,7 @@ function bindAsk(dialog) {
   const move = (y, dim = 1) => {
     dialog.style.transform = y ? `translateY(${y}px)` : '';
     dialog.style.setProperty('--dim', dim);
+    backdrop?.style.setProperty('--dim', dim);
   };
   const release = () => {
     pull = null;
@@ -74,6 +75,14 @@ function bindAsk(dialog) {
     dismiss();
   });
   head.querySelector('button').addEventListener('click', dismiss);
+  if (backdrop) {
+    backdrop.addEventListener('click', dismiss);
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || !dialog.open || document.querySelector('dialog:modal')) return;
+      event.preventDefault();
+      dismiss();
+    });
+  }
   head.addEventListener('pointerdown', (event) => {
     if (!event.isPrimary || event.button || leaving || event.target.closest('button')) return;
     const y = offset(); // 움직이는 중에 잡으면 그 자리에서 잇는다.
@@ -103,7 +112,8 @@ function bindAsk(dialog) {
 }
 
 for (const dialog of document.querySelectorAll('dialog')) {
-  const dismiss = dialog.matches('.ask') ? bindAsk(dialog) : () => { if (mayClose(dialog)) dialog.close(); };
+  const backdrop = dialog.id === 'click-dialog' ? $('#click-backdrop') : null;
+  const dismiss = dialog.matches('.ask') ? bindAsk(dialog, backdrop) : () => { if (mayClose(dialog)) dialog.close(); };
   const outside = ({ clientX, clientY }) => {
     const { left, right, top, bottom } = dialog.getBoundingClientRect();
     return clientX < left || clientX >= right || clientY < top || clientY >= bottom;
@@ -208,13 +218,88 @@ function toast(message, undo, commit) {
 }
 
 /* ---------- 곡 목록 ---------- */
+const hubTabs = ['home', 'drills', 'records'];
+let hubTab = 'home';
+
+function markTab(id) {
+  for (const button of document.querySelectorAll('#bottom-nav button')) {
+    if (button.dataset.tab === id) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+}
+
 function showScreen(id) {
   fillJob = null;
   speedEdit = grip = null;
   waveform?.hide();
-  for (const name of ['home', 'step', 'practice']) $(`#${name}`).hidden = name !== id;
+  const wasDrills = !$('#drills').hidden;
+  for (const name of [...hubTabs, 'step', 'practice']) $(`#${name}`).hidden = name !== id;
+  $('#bottom-nav').hidden = !hubTabs.includes(id);
+  if (wasDrills && id !== 'drills') {
+    stopPreview();
+    leavePreset();
+  }
   if (id !== 'practice') $('#practice').classList.remove('playing-full');
   video.hidden = !cur?.media?.mime.startsWith('video/') || !(id === 'practice' || (id === 'step' && step === 'sync'));
+}
+
+function showHub(id) {
+  hubTab = id;
+  showScreen(id);
+  markTab(id);
+  if (id === 'drills') {
+    discardAsked = false;
+    paintDrill();
+    resumeDrill();
+  }
+  $(`#${id} h1`).focus({ preventScroll: true });
+}
+
+function selectHub(id) {
+  if (opening || cur || medley || document.querySelector('dialog:modal')) return;
+  if (clickDialog.open) {
+    if (hubTab !== id) history.replaceState({ drumTab: id }, '');
+    closeHubClick();
+    if (hubTab !== id) showHub(id);
+    return;
+  }
+  if (hubTab === id) return;
+  history.pushState({ drumTab: id }, '');
+  showHub(id);
+}
+
+on('#open-songs', 'click', () => selectHub('home'));
+on('#open-drill', 'click', () => selectHub('drills'));
+on('#open-records', 'click', () => selectHub('records'));
+globalThis.addEventListener?.('popstate', ({ state }) => {
+  if (opening || (medley && !cur)) return;
+  if (cur) {
+    if (!document.querySelector('dialog[open]')) {
+      $($('#practice').hidden ? '#step-back' : '#back-to-songs').click();
+    }
+    return;
+  }
+  const id = state?.drumTab;
+  const tab = id === 'metronome' ? state.under : id;
+  const next = hubTabs.includes(tab) ? tab : 'home';
+  if (clickDialog.open && id !== 'metronome') closeHubClick();
+  if (hubTab !== next) showHub(next);
+  else markTab(next);
+  if (id === 'metronome' && !document.querySelector('dialog[open]')) {
+    openClick();
+    markTab(id);
+  }
+});
+
+function renderRecords() {
+  const rows = songs.flatMap(({ song }) => {
+    const record = bestText(song.id);
+    return record ? [element('li', { className: 'home-row' },
+      element('strong', { textContent: song.title }), element('span', { textContent: record }))] : [];
+  });
+  $('#record-list').replaceChildren(...rows);
+  $('#record-card').hidden = !rows.length;
+  $('#records-empty').hidden = Boolean(rows.length);
 }
 
 function renderSongs() {
@@ -235,6 +320,7 @@ function renderSongs() {
   }));
   list.hidden = !songs.length;
   renderWeakAll();
+  renderRecords();
   showStatus($('#library-state'), songs.length ? '' : '아직 곡이 없습니다. 악보 사진과 유튜브 링크만 있으면 됩니다.');
 }
 
@@ -245,7 +331,7 @@ function renderWeakAll() {
   const button = $('#weak-all');
   button.hidden = !items.length;
   const count = items.reduce((sum, { song }) => sum + song.loop.weak.length, 0);
-  button.firstElementChild.textContent = `곡 ${items.length}개 · ${count}마디`;
+  button.querySelector('small').textContent = `곡 ${items.length}개 · ${count}마디`;
 }
 
 function removeSong(item) {
@@ -294,8 +380,8 @@ function goHome() {
   weakAt = weakRound = sheetPage = 0;
   weakPicked = weakParts = [];
   renderSongs();
-  showScreen('home');
-  $('#home h1').focus();
+  if (hubTab !== 'home') history.replaceState({ drumTab: 'home' }, '');
+  showHub('home');
   if (songsStale) void loadSongs();
   scheduleSync();
   return closed;
@@ -665,7 +751,9 @@ async function openSong(item, button) {
   } catch {
     if (cur) void closeLoadedSong(cur);
     cur = null;
-    showStatus($('#library-state'), '곡을 열 수 없습니다. 다시 시도해 주세요.', 'error');
+    const message = '곡을 열 수 없습니다. 다시 시도해 주세요.';
+    if (hubTab === 'drills') toast(message);
+    showStatus($('#library-state'), message, 'error');
   } finally {
     opening = button.disabled = false;
   }
@@ -4415,8 +4503,19 @@ function openClick() {
   clickDialog.classList.toggle('practice', Boolean(cur));
   showStatus($('#click-state'));
   renderClick();
-  clickDialog.showModal();
+  if (cur) clickDialog.showModal();
+  else {
+    clickDialog.show();
+    clickDialog.scrollTop = 0;
+    $(`#${hubTab}`).inert = true;
+  }
   $('#click-body').scrollTop = 0;
+}
+
+function closeHubClick() {
+  stopClickSheet();
+  $(`#${hubTab}`).inert = false;
+  clickDialog.close();
 }
 
 // 고른 소리는 한 번, 음표와 첫 박 강조는 두 박 들려준다. 메트로놈이나 곡이 나고 있으면 그 소리로 듣는다.
@@ -4444,8 +4543,10 @@ function setTempo(changes) {
 }
 
 on('#open-click', 'click', () => {
-  if (opening || medley) return;
+  if (opening || cur || medley || document.querySelector('dialog[open]')) return;
+  if (history.state?.drumTab !== 'metronome') history.pushState({ drumTab: 'metronome', under: hubTab }, '');
   openClick();
+  markTab('metronome');
 });
 // 들으면서 맞출 수 있게 재생은 멈추지 않는다.
 on('#click-toggle', 'click', () => {
@@ -4468,10 +4569,19 @@ function checkMix() {
     else renderClick();
   });
 }
-on('#click-dialog', 'close', () => {
+function stopClickSheet() {
   grip = null;
   taster.stop();
   stopClick();
+}
+
+on('#click-dialog', 'close', () => {
+  if (clickDialog.open) return;
+  stopClickSheet();
+  if (cur) return;
+  $(`#${hubTab}`).inert = false;
+  markTab(hubTab);
+  if (history.state?.drumTab === 'metronome') history.back();
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopClick(); });
 
@@ -4691,40 +4801,86 @@ let drillWork = videoWork; // 패드나 세트를 보고 있을 때도 videoWork
 // 앱이 다시 켜져도 맥의 일을 이어 받도록 일 이름과 저장한 순번을 남긴다.
 const drillJobKey = 'drum-practice.drill-job';
 const forgetDrillJob = () => saveLocal(drillJobKey, null);
+const presetCopy = {
+  pad: [
+    ['한 번씩, 두 번씩', '오른손과 왼손을 번갈아 한 번씩 치고, 이어서 두 번씩 쳐요.'],
+    ['왼손만 치기', '왼손으로 같은 간격을 유지하며 쳐요.'],
+    ['오른손 다음 왼손', '오른손으로 네 번 친 다음, 왼손으로 네 번 쳐요.'],
+    ['두 손으로 동시에 치기', '두 손을 맞춰 치고, 다음 마디에서 두 배로 자주 쳐요.'],
+    ['두 손으로 작게, 그다음 크게', '두 손으로 나란히 치다가 뒤쪽 네 음을 더 세게 쳐요.'],
+    ['같은 박에 더 자주 치기', '한 박에 한 번, 두 번, 네 번, 다시 한 번씩 쳐요.'],
+  ],
+  kit: [
+    ['심벌 열고 닫기', '발로 두 장의 심벌을 닫고, 열린 소리를 낸 다음 다시 닫아요.'],
+    ['발로 치며 심벌 더하기', '발로 큰북을 일정하게 치다가 손으로 심벌을 더해요.'],
+    ['짧게 몰아치고 처음으로', '마지막에 작은북을 네 번 빠르게 치고 첫 박으로 돌아와요.'],
+  ],
+};
+const presetWorks = Object.fromEntries(Object.entries(PRESETS).map(([preset, source]) => [
+  preset, { ...newDrillWork(), preset, list: readDrills(source).drills },
+]));
+
 let drillLayout;
-let preview; // 들어 보는 중인 소리
+let drillPlaying = false;
+let preview;
+let previewRequest = 0;
 let discardAsked = false;
 let dupAsked;
-const drillDialog = $('#drill-dialog');
+const drillScreen = $('#drills');
+const drillPaper = $('.drill-paper');
+const drillStrip = $('#drill-score');
 const drillCanvas = $('#drill-score canvas');
-const DRILL_SCALE = 9 / S; // 화면에서는 오선 한 칸을 9px로
+const drillMore = $('#drill-more');
+const drillCorrection = $('#drill-correction');
+
 function drillSay(message, tone, work = drillWork) {
   work.status = [message, tone];
   if (work === drillWork) showStatus($('#drill-state'), message, tone);
 }
-const currentDrill = () => drillWork.list?.[drillWork.at];
 
-function renderDrillHome() {
-  const { request, list, saved } = videoWork.request || videoWork.list ? videoWork : drillWork;
-  $('#open-drill small').textContent = request ? '영상을 읽는 중입니다'
-    : list ? `드릴 ${list.length}개 확인하기${saved.size ? ` · ${saved.size}개 저장함` : ''}` : '패드 연습, 손풀기 영상 읽기';
+const currentDrill = () => drillPlaying ? drillWork.list[drillWork.at] : null;
+function drillName(work, index) {
+  const { list, preset } = work;
+  const { title } = list[index];
+  return preset && title === PRESETS[preset].drills[index].title ? presetCopy[preset][index][0] : title;
+}
+
+function fillDrillList(node, work) {
+  node.replaceChildren(...work.list.map((drill, index) => {
+    const description = work.preset ? presetCopy[work.preset][index][1]
+      : drill.bars.some(({ notes }) => notes.some(({ hand }) => hand))
+        ? '영상에 나온 손 표시를 따라 쳐요.'
+        : '영상에 나온 리듬을 듣고 따라 쳐요.';
+    const button = element('button', { type: 'button' },
+      element('b', { textContent: drillName(work, index) }),
+      element('small', { textContent: description }));
+    button.addEventListener('click', () => showDrill(index, work));
+    return element('li', {}, button);
+  }));
 }
 
 function paintDrill(work = drillWork) {
-  renderDrillHome();
-  const reading = $('#drill-reading');
-  reading.textContent = videoWork.request ? '연습을 골라도 영상은 계속 읽어요.'
-    : videoWork.list ? '영상을 다 읽었어요. [다른 연습 고르기]를 눌러 확인해 주세요.'
-      : videoWork.status?.[1] === 'error' ? videoWork.status[0] : '';
-  reading.hidden = !drillWork.preset || !reading.textContent;
+  $('#drill-reading').hidden = !drillWork.preset || !videoWork.list;
   if (work !== drillWork) return;
-  const { request, list, progress } = drillWork;
-  $('#drill-pick').hidden = Boolean(list);
-  $('#drill-source').hidden = Boolean(request);
+  const { request, list, progress, saving, status } = videoWork;
+  $('#drill-pick').hidden = drillPlaying;
+  $('#drill-list-back').hidden = !drillPlaying;
+  $('#drill-list-back').disabled = drillWork.saving;
+  if (!drillPlaying) $('#drill-heading').textContent = '연습';
+  $('#drill-source').hidden = Boolean(request || list);
+  $('#drill-video-list').hidden = !list;
   $('#drill-busy').hidden = !request;
-  $('#drill-review').hidden = !list;
+  $('#drill-review').hidden = !drillPlaying;
   $('#drill-progress').textContent = progress;
-  if (list && drillDialog.open) renderReview();
+  $('#drill-new').disabled = saving;
+  $('#drill-new').textContent = discardAsked ? '저장하지 않은 연습을 버리려면 한 번 더 누르세요' : '다른 영상 읽기';
+  showStatus($('#drill-state'), ...(drillPlaying ? drillWork.status ?? [] : status ?? []));
+  if (drillScreen.hidden) return;
+  if (drillPlaying) renderReview();
+  else {
+    for (const [preset, item] of Object.entries(presetWorks)) fillDrillList($(`#drill-${preset}-items`), item);
+    if (list) fillDrillList($('#drill-video-items'), videoWork);
+  }
 }
 
 // 고른 자리가 없으면 첫 음표
@@ -4735,30 +4891,52 @@ function selectedNote(drill) {
   return drillWork.selected = { bar, tick: drill.bars[bar].notes[0]?.tick ?? 0 };
 }
 
-function renderReview() {
-  const { list, at, dropped, saved, saving, undo } = drillWork;
-  const drill = list[at];
-  const selected = selectedNote(drill);
-  const note = drill.bars[selected.bar].notes.find(({ tick }) => tick === selected.tick);
-  $('#drill-page').textContent = `${at + 1} / ${list.length}`;
-  $('#drill-back').disabled = !at || saving;
-  $('#drill-forward').disabled = at === list.length - 1 || saving;
-  if (document.activeElement !== $('#drill-title')) $('#drill-title').value = drill.title;
-  $('#drill-unsure').textContent = [drill.unsure, dropped && `${dropped}개는 읽지 못했습니다.`,
-    drill.bars.some(({ notes }) => notes.some(({ seen }) => !seen)) && '갈색 음표는 짐작한 것입니다. 확인해 주세요.'].filter(Boolean).join(' · ');
-
-  drillLayout = layoutDrill(drill);
+function drawPracticeScore(drill, selected) {
+  const width = drillPaper.clientWidth - 2;
+  if (width <= 0) return;
+  const scale = Math.max(6, Math.min(8, width / 95)) / S;
+  drillLayout = layoutDrill(drill, { width: Math.min(110 * S, width / scale), compact: true });
   const ratio = devicePixelRatio || 1;
-  drillCanvas.style.width = `${drillLayout.width * DRILL_SCALE}px`;
-  drillCanvas.style.height = `${drillLayout.height * DRILL_SCALE}px`;
-  drillCanvas.width = Math.round(drillLayout.width * DRILL_SCALE * ratio);
-  drillCanvas.height = Math.round(drillLayout.height * DRILL_SCALE * ratio);
+  drillCanvas.style.width = `${drillLayout.width * scale}px`;
+  drillCanvas.width = Math.round(drillLayout.width * scale * ratio);
+  drillCanvas.height = Math.round(drillLayout.height * scale * ratio);
   const context = drillCanvas.getContext('2d');
-  context.scale(DRILL_SCALE * ratio, DRILL_SCALE * ratio);
-  drawDrill(context, drill, drillLayout, { selected, marks: true });
+  context.scale(scale * ratio, scale * ratio);
+  drawDrill(context, drill, drillLayout, { selected, marks: true, compact: true });
+}
 
+const correctingScore = () => drillMore.open && drillCorrection.open && !$('#drill-edit').disabled;
+
+function renderReview() {
+  const { at, dropped, saved, saving, undo } = drillWork;
+  const drill = currentDrill();
+  $('#drill-heading').textContent = drillName(drillWork, at) || '연습';
+  $('#drill-hand-key').hidden = !drill.bars.some(({ notes }) => notes.some(({ hand }) => hand));
+  const unsure = drill.bars.some(({ notes }) => notes.some(({ seen }) => !seen));
+  $('#drill-unsure').textContent = [
+    unsure && '물음표(?)는 영상에서 확실히 읽지 못한 음표예요.',
+    drill.unsure,
+    dropped && `영상에서 연습 ${dropped}개를 읽지 못했어요.`,
+  ].filter(Boolean).join(' · ');
+  drillCanvas.setAttribute('aria-label', unsure ? '연습 악보. 물음표는 확실히 읽지 못한 음표예요.' : '연습 악보');
+
+  const done = saved.has(at);
+  $('#drill-edit').disabled = done || saving;
+  $('#drill-list-back').disabled = saving;
+  $('#drill-reading').disabled = saving;
+  $('#drill-bpm').disabled = saving;
   setNum($('#drill-bpm'), drill.bpm);
+  $('#drill-slower').disabled = saving || drill.bpm <= 30;
+  $('#drill-faster').disabled = saving || drill.bpm >= 300;
   $('#drill-listen').textContent = preview ? '멈추기' : '재생';
+  $('#drill-save').disabled = done || saving;
+  $('#drill-save').textContent = done ? '저장했어요' : saving ? '저장하는 중…' : '내 곡에 저장';
+
+  const selected = correctingScore() ? selectedNote(drill) : null;
+  drawPracticeScore(drill, selected);
+  if (!selected) return;
+  if (document.activeElement !== $('#drill-title')) $('#drill-title').value = drill.title;
+  const note = drill.bars[selected.bar].notes.find(({ tick }) => tick === selected.tick);
   const order = drill.bars[selected.bar].notes.indexOf(note);
   $('#drill-note').textContent = [`${selected.bar + 1}마디`, ...note
     ? [`${order + 1}번째`, note.on.map((name) => $(`#drill-drums [data-drum="${name}"]`).textContent).join('+'), note.hand === 'B' ? '양손' : note.hand, !note.seen && '짐작']
@@ -4780,14 +4958,6 @@ function renderReview() {
   for (const button of $('#drill-splits').querySelectorAll('button')) button.hidden = beatTicks(drill.meter) % button.dataset.split !== 0;
   $('#drill-drop-bar').hidden = drill.bars.length === 1;
   $('#drill-undo').disabled = !undo.has(at);
-  const done = saved.has(at);
-  $('#drill-edit').disabled = done || saving;
-  for (const id of ['title', 'bpm', 'slower', 'faster']) $(`#drill-${id}`).disabled = done || saving;
-  $('#drill-save').disabled = done || saving;
-  $('#drill-save').textContent = done ? '저장했습니다' : saving ? '저장하는 중…' : '이 드릴 저장';
-  $('#drill-practice').hidden = !drillWork.practice || saving;
-  $('#drill-new').disabled = saving;
-  $('#drill-new').textContent = discardAsked ? '저장하지 않은 드릴을 버릴까요? 한 번 더 누르기' : drillWork.preset ? '다른 연습 고르기' : '다른 영상 읽기';
 }
 
 // 한 번 되돌릴 수 있게 남기고 다시 그린다.
@@ -4812,19 +4982,22 @@ const editNote = (patch) => editDrill((drill) => {
 function stopPreview() {
   preview?.stop();
   preview = null;
-  if (drillWork.list) $('#drill-listen').textContent = '재생';
+  previewRequest++;
+  $('#drill-listen').textContent = '재생';
 }
 
 // 첫 박부터 드릴 끝까지를 되풀이한다.
 async function playDrill() {
   stopPreview();
-  const drill = currentDrill();
+  const request = previewRequest;
   try {
     await wake();
   } catch (error) {
-    return drillSay(error.message, 'error');
+    if (request === previewRequest) drillSay(error.message, 'error');
+    return;
   }
-  if (currentDrill() !== drill || !drillDialog.open || preview) return;
+  const drill = currentDrill();
+  if (request !== previewRequest || !drill || drillScreen.hidden) return;
   const context = audio();
   const pcm = renderDrill(drill);
   const buffer = context.createBuffer(1, pcm.length, RATE);
@@ -4839,18 +5012,27 @@ async function playDrill() {
   $('#drill-listen').textContent = '멈추기';
 }
 
-function showDrill(at, work = drillWork, practice = null) {
-  if (work === drillWork) {
-    stopPreview();
-    discardAsked = false;
-  }
-  Object.assign(work, { at, selected: null, practice });
+function showDrill(at, work) {
+  Object.assign(work, { at, selected: null });
+  if (work !== videoWork || !drillWork.preset) openDrill(work);
+  else paintDrill(work); // 다른 연습을 치는 동안 끝난 영상은 버튼으로 연다.
+}
+
+function openDrill(work) {
+  stopPreview();
+  drillWork = work;
+  drillPlaying = true;
+  drillMore.open = drillCorrection.open = false;
+  discardAsked = false;
+  dupAsked = null;
   drillSay('', undefined, work);
-  paintDrill(work);
+  paintDrill();
+  drillStrip.scrollTop = drillScreen.scrollTop = 0;
+  if (!drillScreen.hidden) $('#drill-heading').focus({ preventScroll: true });
 }
 
 const STEPS_SAY = { download: '맥이 영상을 받는 중입니다.', frames: '장면을 뽑는 중입니다.', ai: 'AI가 읽는 중입니다.' };
-const STAY = ' 몇 분 걸려요. 창을 닫거나 연습을 골라도 계속 읽어요.';
+const STAY = ' 몇 분 걸려요. 다른 탭으로 가거나 연습을 골라도 계속 읽어요.';
 
 // source가 없으면 남겨 둔 일(kept)을 이어 받는다.
 async function readDrillVideo(source, kept) {
@@ -4882,12 +5064,12 @@ async function readDrillVideo(source, kept) {
     });
     if (work.request !== request) return;
     const { drills, dropped } = readDrills(drill);
-    if (!drills.length) throw Object.assign(new Error('영상에서 드릴을 찾지 못했습니다.'), { final: true });
+    if (!drills.length) throw Object.assign(new Error('영상에서 연습을 찾지 못했습니다.'), { final: true });
     const saved = new Set(kept?.saved);
     const first = drills.findIndex((_, i) => !saved.has(i));
     Object.assign(work, { request: null, list: drills, dropped, saved });
     showDrill(Math.max(0, first), work);
-    if (!drillDialog.open) toast('드릴을 다 읽었습니다.');
+    if (drillScreen.hidden) toast('영상을 다 읽었습니다.');
   } catch (error) {
     if (work.request !== request) return;
     work.request = null;
@@ -4896,8 +5078,8 @@ async function readDrillVideo(source, kept) {
     drillSay(error.message, 'error', work);
     paintDrill(work);
     // 이어 받기는 저절로 다시 하므로, 끝난 것이 아니면 창을 띄우지 않는다.
-    if (error.status === 401 && !kept && work === drillWork) openConnect(error.message, 'warning');
-    else if (!drillDialog.open && (!kept || error.final)) toast(error.message);
+    if (error.status === 401 && !kept && work === drillWork && !drillScreen.hidden) openConnect(error.message, 'warning');
+    else if (drillScreen.hidden && (!kept || error.final)) toast(error.message);
   }
 }
 
@@ -4915,7 +5097,7 @@ async function saveDrill() {
   // 같은 이름이 이미 있으면 한 번 더 눌러야 저장한다.
   if (dupAsked !== drill.title && songs.some(({ song }) => song.title === drill.title)) {
     dupAsked = drill.title;
-    return drillSay(`‘${drill.title}’은(는) 이미 내 곡에 있습니다. 하나 더 만들려면 [이 드릴 저장]을 한 번 더 누르세요.`);
+    return drillSay(`‘${drill.title}’은(는) 이미 내 곡에 있습니다. 하나 더 만들려면 [내 곡에 저장]을 한 번 더 누르세요.`);
   }
   dupAsked = null;
   stopPreview();
@@ -4948,14 +5130,9 @@ async function saveDrill() {
       else if (kept?.job) saveLocal(drillJobKey, { ...kept, saved: [...work.saved] });
     }
     if (drillWork !== work) return;
-    const next = work.list.findIndex((_, i) => !work.saved.has(i));
-    if (!work.preset && next >= 0) showDrill(next, work, item);
-    else {
-      work.practice = item;
-      paintDrill();
-    }
+    paintDrill();
     drillSay(`‘${bundle.song.title}’을(를) 이 기기의 내 곡에 저장했습니다.`, 'good');
-    dropPreset();
+    leavePreset();
   } catch (error) {
     work.saving = false;
     if (drillWork !== work) return;
@@ -4964,30 +5141,37 @@ async function saveDrill() {
   }
 }
 
-on('#open-drill', 'click', () => {
-  discardAsked = false;
-  showStatus($('#drill-state'), ...(drillWork.status ?? []));
-  drillDialog.showModal();
-  paintDrill();
-  resumeDrill();
-});
-// 보기만 한 연습 목록은 닫으면 비운다.
-function dropPreset() {
-  if (drillDialog.open || !drillWork.preset || drillWork.saving || drillWork.undo.size) return;
+function leavePreset() {
+  if (!drillScreen.hidden || !drillWork.preset || drillWork.saving) return;
   drillWork = videoWork;
+  drillPlaying = Boolean(videoWork.list);
+  drillMore.open = drillCorrection.open = false;
   paintDrill();
   resumeDrill();
   applyUpdate();
 }
-drillDialog.addEventListener('close', () => { stopPreview(); dropPreset(); });
+
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopPreview(); });
-for (const button of document.querySelectorAll('[data-preset]')) {
-  button.addEventListener('click', () => {
-    // 맥에 남은 영상 일은 건드리지 않는다.
-    drillWork = { ...newDrillWork(), preset: true, list: readDrills(PRESETS[button.dataset.preset]).drills };
-    showDrill(0);
-  });
+if (globalThis.ResizeObserver) {
+  new ResizeObserver(() => {
+    const drill = currentDrill();
+    if (drill && !drillScreen.hidden) drawPracticeScore(drill, correctingScore() ? selectedNote(drill) : null);
+  }).observe(drillPaper);
 }
+for (const details of [drillMore, drillCorrection]) details.addEventListener('toggle', () => {
+  if (currentDrill() && !drillScreen.hidden) renderReview();
+});
+on('#drill-reading', 'click', () => openDrill(videoWork));
+on('#drill-list-back', 'click', () => {
+  const { at, preset } = drillWork;
+  stopPreview();
+  drillWork = videoWork;
+  drillPlaying = discardAsked = false;
+  paintDrill();
+  const button = $(`#drill-${preset ?? 'video'}-items`).children[at]?.firstElementChild;
+  button?.focus({ preventScroll: true });
+  button?.scrollIntoView({ block: 'nearest' });
+});
 on('#drill-choose', 'click', () => {
   if (!savedConnection()) return openConnect('영상은 맥의 AI가 읽습니다. 처음 한 번만 연결해 주세요.');
   $('#drill-file').click();
@@ -5013,20 +5197,26 @@ on('#drill-cancel', 'click', () => {
   paintDrill();
   drillSay('영상 읽기를 취소했습니다.');
 });
-on('#drill-back', 'click', () => showDrill(drillWork.at - 1));
-on('#drill-forward', 'click', () => showDrill(drillWork.at + 1));
 on('#drill-title', 'input', () => {
   const title = $('#drill-title').value;
-  editDrill((drill) => ({ ...drill, title }), false);
+  editDrill((drill) => ({ ...drill, title: title.trim() ? title : '연습' }), false);
 });
-const changeBpm = (bpm) => editDrill((drill) => (bpm === drill.bpm ? drill : { ...drill, bpm }));
+function changeBpm(bpm) {
+  const drill = currentDrill();
+  if (!drill || drillWork.saving || drill.bpm === bpm) return;
+  drillWork.list[drillWork.at] = { ...drill, bpm };
+  renderReview();
+  if (preview) void playDrill();
+}
 bindNumber('#drill-bpm', { get: () => currentDrill()?.bpm ?? 80, set: changeBpm, min: 30, max: 300, first: NaN });
 on('#drill-slower', 'click', () => changeBpm(Math.max(30, currentDrill().bpm - 10)));
 on('#drill-faster', 'click', () => changeBpm(Math.min(300, currentDrill().bpm + 10)));
 on('#drill-listen', 'click', () => (preview ? stopPreview() : void playDrill()));
 on('#drill-score canvas', 'click', (event) => {
+  if (!correctingScore() || !drillLayout) return;
   const box = drillCanvas.getBoundingClientRect();
-  const note = noteAt(drillLayout, (event.clientX - box.left) / DRILL_SCALE, (event.clientY - box.top) / DRILL_SCALE);
+  const note = noteAt(drillLayout, (event.clientX - box.left) * drillLayout.width / box.width,
+    (event.clientY - box.top) * drillLayout.height / box.height);
   if (!note) return;
   drillWork.selected = { bar: note.bar, tick: note.tick };
   renderReview();
@@ -5041,10 +5231,10 @@ function stepNote(by) {
   if (!note) return;
   drillWork.selected = { bar: note.bar, tick: note.tick };
   renderReview();
-  // 악보 띠를 고른 음표 쪽으로 옮긴다.
-  const strip = $('#drill-score');
-  const x = note.x * DRILL_SCALE;
-  if (x < strip.scrollLeft + 40 || x > strip.scrollLeft + strip.clientWidth - 40) strip.scrollLeft = x - strip.clientWidth / 2;
+  const y = drillLayout.rows[note.row].top * drillCanvas.clientHeight / drillLayout.height;
+  if (y < drillStrip.scrollTop + 40 || y > drillStrip.scrollTop + drillStrip.clientHeight - 40) {
+    drillStrip.scrollTop = y - drillStrip.clientHeight / 2;
+  }
 }
 on('#drill-previous-note', 'click', () => stepNote(-1));
 on('#drill-next-note', 'click', () => stepNote(1));
@@ -5071,39 +5261,30 @@ on('#drill-undo', 'click', () => {
   if (!back) return;
   drillWork.undo.delete(drillWork.at);
   drillWork.selected = back.selected;
-  editDrill((drill) => ({ ...back.drill, title: drill.title }), false); // 이름은 되돌리지 않는다.
+  editDrill((drill) => ({ ...back.drill, title: drill.title, bpm: drill.bpm }), false);
 });
 on('#drill-save', 'click', () => void saveDrill());
-on('#drill-practice', 'click', (event) => {
-  if (!drillWork.practice) return;
-  drillDialog.close();
-  void openSong(drillWork.practice, event.currentTarget);
-});
 on('#drill-new', 'click', () => {
-  // 고치지 않은 연습 목록은 묻지 않고 버린다.
-  if ((!drillWork.preset || drillWork.undo.size) && drillWork.saved.size < drillWork.list.length && !discardAsked) {
+  if (videoWork.saved.size < videoWork.list.length && !discardAsked) {
     discardAsked = true;
-    return renderReview();
+    return paintDrill();
   }
-  stopPreview();
-  if (!drillWork.preset) {
-    forgetDrillJob();
-    videoWork = newDrillWork();
-    $('#drill-link').value = '';
-  }
-  drillWork = videoWork;
+  forgetDrillJob();
+  drillWork = videoWork = newDrillWork();
+  $('#drill-link').value = '';
   discardAsked = false;
-  showStatus($('#drill-state'), ...(drillWork.status ?? []));
   paintDrill();
+  $('#drill-choose').focus();
 });
 
 /* ---------- 시작 ---------- */
+if (globalThis.history?.state?.drumTab) history.replaceState(null, '');
 const worker = globalThis.navigator?.serviceWorker;
 let outdated = false;
 // 새 버전이 준비되면 곡을 열어 두지 않았을 때 바로 바꾼다.
 function applyUpdate() {
   const unfinished = (work) => work.saving || work.request || (work.list && work.saved.size < work.list.length);
-  if (outdated && !cur && !opening && !medley && !settle && !syncing && !unfinished(drillWork) && !unfinished(videoWork) && !document.querySelector('dialog[open]')) location.reload();
+  if (outdated && drillScreen.hidden && !cur && !opening && !medley && !settle && !syncing && !unfinished(drillWork) && !unfinished(videoWork) && !document.querySelector('dialog[open]')) location.reload();
 }
 if (worker?.controller) {
   worker.addEventListener('controllerchange', () => {
@@ -5129,8 +5310,7 @@ try {
   repo = await openRepo();
   readSyncState();
   await loadSongs();
-  $('#new-song').disabled = $('#open-backup').disabled = $('#open-connect').disabled = $('#open-drill').disabled = false;
-  renderDrillHome();
+  $('#new-song').disabled = $('#open-backup').disabled = $('#open-connect').disabled = $('#open-drill').disabled = $('#open-records').disabled = false;
   scheduleSync();
   resumeDrill();
   addEventListener('online', scheduleSync);

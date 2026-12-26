@@ -179,14 +179,16 @@ try {
     input.dispatchEvent(new Event('change'));
   })`);
   await until(`!document.querySelector('#drill-review').hidden`, '드릴을 다 읽음');
-  assert.equal(await run(`document.querySelector('#drill-page').textContent`), '1 / 1');
+  assert.equal(await run(`document.querySelector('#drill-heading').textContent`), 'Triplets 왼손');
+  await tablet.click('#drill-more > summary');
+  await tablet.click('#drill-correction > summary');
   assert.match(await run(`document.querySelector('#drill-note').textContent`), /양손/);
   await tablet.click('#drill-next-note');
   await tablet.click('#drill-hands [data-hand="R"]');
   await tablet.click('#drill-faster');
   await tablet.click('#drill-save');
   await until(`document.querySelector('#drill-state').textContent.includes('저장했습니다')`, '저장');
-  await tablet.click('#close-drill');
+  await tablet.click('#open-songs');
   await until(`!document.querySelector('dialog[open]')`);
   await tablet.sync();
 

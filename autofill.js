@@ -114,7 +114,7 @@ export const failure = (reason, status) =>
 const drillMessages = {
   offline: messages.offline,
   401: messages[401],
-  old: '맥 서버가 옛 버전이라 드릴을 만들 수 없습니다.',
+  old: '맥 서버가 옛 버전이라 영상으로 연습을 만들 수 없습니다.',
   413: '500MB까지의 영상만 됩니다.',
   big: '링크의 영상이 너무 커서 받을 수 없습니다(300MB까지). 영상을 저장해 짧게 자른 뒤 ‘영상 파일 고르기’로 올려 주세요.',
   gone: '읽던 일이 맥에서 사라졌습니다. 영상을 다시 올려 주세요.',

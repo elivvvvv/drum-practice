@@ -24,6 +24,8 @@ test('한 마디 드릴은 네 마디로 늘고, 합이 틀리면 짐작으로 �
   const wrong = read([{ notes: [note(0, 24), note(24, 24)] }]);
   assert.match(wrong.unsure, /박자/);
   assert.ok(wrong.bars[0].notes.every(({ seen }) => !seen));
+  const unmarked = read([even(24, '4/4', () => ({ seen: undefined }))]);
+  assert.ok(unmarked.bars[0].notes.every(({ seen }) => seen), '표시를 받지 못한 음표에는 물음표를 붙이지 않는다');
   // 쉼(on이 빈 것)은 저장하지 않지만 길이에는 센다.
   const rest = read([{ notes: [note(0, 24), note(24, 72, [])] }]);
   assert.equal(rest.unsure, '');
@@ -57,7 +59,7 @@ test('드릴은 16개까지, 빈 것과 이상한 것은 버리고 센다', () =
   const many = readDrills({ drills: Array.from({ length: 18 }, () => ({ title: '', bpm: null, meter: '7/8', bars })) });
   assert.equal(many.drills.length, 16);
   assert.equal(many.dropped, 2);
-  assert.equal(many.drills[1].title, '드릴 2');
+  assert.equal(many.drills[1].title, '연습 2');
   assert.equal(many.drills[0].bpm, 80);
   assert.equal(many.drills[0].meter, '4/4');
   assert.match(many.drills[0].unsure, /빠르기/);

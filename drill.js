@@ -40,7 +40,8 @@ function readBar(raw, meter) {
     const on = [...new Set(named.filter((name) => INSTRUMENTS.includes(name)))];
     if (on.length !== new Set(named).size) bad = true;
     if (on.length) {
-      notes.push({ tick, on, hand: HANDS.includes(item.hand) ? item.hand : '', accent: item.accent === true, flam: item.flam === true, seen: item.seen === true });
+      // 영상 응답에 표시가 없으면 그 음표에 물음표를 붙이지 않는다.
+      notes.push({ tick, on, hand: HANDS.includes(item.hand) ? item.hand : '', accent: item.accent === true, flam: item.flam === true, seen: item.seen !== false });
     }
   }
   let at = 0;
@@ -88,7 +89,7 @@ export function readDrills(raw) {
     reasons.push(...new Set(bars.map((bar) => bar.unsure).filter(Boolean)));
     // 한두 마디짜리는 한 줄이 차게 되풀이한다. src가 같은 마디는 함께 고쳐진다.
     if (bars.length <= 2) bars = Array.from({ length: 4 }, (_, i) => bars[i % bars.length]);
-    const title = String(item.title ?? '').trim().slice(0, 40) || `드릴 ${drills.length + 1}`;
+    const title = String(item.title ?? '').trim().slice(0, 40) || `연습 ${drills.length + 1}`;
     drills.push({ title, bpm, meter, unsure: reasons.filter(Boolean).join(' · '), bars });
   }
   return { drills, dropped };

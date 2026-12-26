@@ -4,7 +4,6 @@ import { barTicks, beatTicks } from './drill.js';
 export const S = 14;
 const WIDTH = 110 * S;
 const STAFF = 3 * S;
-const STAFF_WIDTH = 104 * S;
 const LEADIN = 2.3 * S; // 마디줄에서 첫 음표까지
 const TAIL = 0.8 * S; // 마지막 16분음표 뒤, 마디줄 앞
 // 첫 줄은 박자표만큼 더 들어간다.
@@ -44,36 +43,38 @@ export function pieces(notes, meter) {
 }
 
 // 16분음표는 4마디, 32분음표는 2마디처럼 음표 사이가 좁아지면 한 줄의 마디를 줄인다.
-function barsPerLine(drill, events) {
+function barsPerLine(drill, events, staffWidth) {
   const total = barTicks(drill.meter);
   // 가장 빽빽한 자리. 플램은 앞 꾸밈음 때문에 더 벌어져야 한다.
   const tightest = Math.min(...events.flatMap((list) => list.map((event, i) =>
     ((list[i + 1]?.tick ?? total) - event.tick) / (list[i + 1]?.note?.flam ? 2.6 * S : 1.35 * S))));
-  return [4, 2].find((per) => tightest * ((STAFF_WIDTH - starts(0)) / per - LEADIN - TAIL) / total >= 1) ?? 1;
+  return [4, 2].find((per) => tightest * ((staffWidth - starts(0)) / per - LEADIN - TAIL) / total >= 1) ?? 1;
 }
 
 // 줄 상자와 음표 자리를 셈한다. 그리기 없이도 저장할 곡의 칸을 만들 수 있다.
-export function layoutDrill(drill) {
+export function layoutDrill(drill, { width = WIDTH, compact = false } = {}) {
   const total = barTicks(drill.meter);
   const beat = beatTicks(drill.meter);
   const events = drill.bars.map(({ notes }) => pieces(notes, drill.meter));
-  const per = barsPerLine(drill, events);
+  const staffWidth = width - 2 * STAFF;
+  const per = barsPerLine(drill, events, staffWidth);
   const rowCount = Math.ceil(drill.bars.length / per);
   const rows = [];
   const notes = [];
   const rests = [];
   const groups = [];
-  const height = (20 + 19.5 * (rowCount - 1) + 9.5 + 2) * S;
+  const firstTop = compact ? 12 : 20;
+  const height = (firstTop + 19.5 * (rowCount - 1) + 9.5 + 2) * S;
   for (let row = 0; row < rowCount; row++) {
-    const top = (20 + 19.5 * row) * S;
+    const top = (firstTop + 19.5 * row) * S;
     const count = Math.min(per, drill.bars.length - row * per);
-    const barW = (STAFF_WIDTH - starts(row)) / per;
+    const barW = (staffWidth - starts(row)) / per;
     const from = STAFF + starts(row);
     const bars = Array.from({ length: count }, (_, i) => ({ left: from + barW * i, right: from + barW * (i + 1) }));
     const edges = [STAFF, ...bars.map(({ right }) => right)];
-    const y = top - (row ? 10 : 14) * S;
+    const y = top - (row || compact ? 10 : 14) * S;
     const h = top + 9.5 * S - y;
-    const box = (x, w) => ({ x: x / WIDTH, y: y / height, w: w / WIDTH, h: h / height });
+    const box = (x, w) => ({ x: x / width, y: y / height, w: w / width, h: h / height });
     rows.push({ ...box(STAFF, edges.at(-1) - STAFF), count, cells: bars.map((_, i) => box(edges[i], edges[i + 1] - edges[i])), top, bars });
 
     bars.forEach(({ left }, i) => {
@@ -140,14 +141,15 @@ export function layoutDrill(drill) {
       }
     });
   }
-  return { per, width: WIDTH, height, rows, notes, rests, groups };
+  return { per, width, height, rows, notes, rests, groups };
 }
 
 const INK = '#000';
 const GUESS = '#8a4a00';
 
-export function drawDrill(context, drill, layout, { selected, marks = false } = {}) {
+export function drawDrill(context, drill, layout, { selected, marks = false, compact = false } = {}) {
   const g = context;
+  const ink = compact ? '#14181f' : INK;
   const { width, height, rows, notes, rests, groups } = layout;
   g.fillStyle = '#fff';
   g.fillRect(0, 0, width, height);
@@ -180,12 +182,12 @@ export function drawDrill(context, drill, layout, { selected, marks = false } = 
 
   const picked = selected && notes.find((item) => item.bar === selected.bar && item.tick === selected.tick);
   if (picked) {
-    paint('#ffe27a');
+    paint('#ffbf66');
     g.fillRect(picked.x - 0.9 * S, rows[picked.row].top - 5 * S, 2 * S, 11 * S);
   }
 
-  paint(INK);
-  write(drill.title, width / 2, 3.4 * S, 2.6, { face: 'sans-serif', weight: 'bold' });
+  paint(ink);
+  if (!compact) write(drill.title, width / 2, 3.4 * S, 2.6, { face: 'sans-serif', weight: 'bold' });
   rows.forEach(({ top, bars }, row) => {
     const end = bars.at(-1).right;
     for (let i = 0; i < 5; i++) line(STAFF, top + i * S, end, top + i * S, 0.13 * S);
@@ -197,16 +199,18 @@ export function drawDrill(context, drill, layout, { selected, marks = false } = 
   });
 
   // 첫 줄 위의 [제목]과 빠르기는 음표 표시보다 위에 둔다.
-  const first = notes.filter((item) => !item.row);
-  const label = Math.min(rows[0].top - 6 * S, ...first.map((item) => item.high - 0.3 * S));
-  const at = STAFF + starts(0) + LEADIN - 0.6 * S;
-  write(`[${drill.title}]`, at, label, 1.9, { face: 'sans-serif', align: 'left' });
-  const low = label - 2.3 * S;
-  oval(at + 0.6 * S, low - 0.4 * S, 0.62 * S, 0.42 * S);
-  line(at + 1.15 * S, low - 0.5 * S, at + 1.15 * S, low - 3.2 * S, 0.15 * S);
-  const dotted = beatTicks(drill.meter) === 36;
-  if (dotted) circle(at + 1.8 * S, low - 0.4 * S, 0.18 * S, true);
-  write(`=${drill.bpm}`, at + (dotted ? 2.2 : 1.6) * S, low, 1.9, { align: 'left' });
+  if (!compact) {
+    const first = notes.filter((item) => !item.row);
+    const label = Math.min(rows[0].top - 6 * S, ...first.map((item) => item.high - 0.3 * S));
+    const at = STAFF + starts(0) + LEADIN - 0.6 * S;
+    write(`[${drill.title}]`, at, label, 1.9, { face: 'sans-serif', align: 'left' });
+    const low = label - 2.3 * S;
+    oval(at + 0.6 * S, low - 0.4 * S, 0.62 * S, 0.42 * S);
+    line(at + 1.15 * S, low - 0.5 * S, at + 1.15 * S, low - 3.2 * S, 0.15 * S);
+    const dotted = beatTicks(drill.meter) === 36;
+    if (dotted) circle(at + 1.8 * S, low - 0.4 * S, 0.18 * S, true);
+    write(`=${drill.bpm}`, at + (dotted ? 2.2 : 1.6) * S, low, 1.9, { align: 'left' });
+  }
 
   for (const { x, y, len } of rests) {
     if (len >= 16) {
@@ -234,7 +238,7 @@ export function drawDrill(context, drill, layout, { selected, marks = false } = 
   for (const item of notes) {
     const { x, heads, beam, note, len, row } = item;
     const { top } = rows[row];
-    paint(marks && !note.seen ? GUESS : INK);
+    paint(marks && !note.seen ? GUESS : ink);
     // 짐작한 음표는 색만이 아니라 물음표로도 알린다.
     if (marks && !note.seen) write('?', x, top - 2.6 * S, 1.3, { weight: 'bold' });
     for (const { name, y } of heads) {
@@ -282,7 +286,7 @@ export function drawDrill(context, drill, layout, { selected, marks = false } = 
     }
   }
 
-  paint(INK);
+  paint(ink);
   for (const { beamed, three, row } of groups) {
     for (let level = 1; level <= 3; level++) {
       beamed.forEach((item, i) => {
