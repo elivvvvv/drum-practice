@@ -1,4 +1,4 @@
-import { cancelDrill, encodeDrillSound, linesFromScore, runJob } from './autofill.js';
+import { cancelDrill, drillFailure, encodeDrillSound, linesFromScore, runJob } from './autofill.js';
 import { pack, rekey, unpack } from './backup.js';
 import { follow, guessFirst, steadyBpm } from './beat.js';
 import { openRepo } from './db.js';
@@ -3472,14 +3472,16 @@ function drawPaper() {
   const { pages, written, lines, bars } = cur;
   const boxes = new Map(written.map((line) => [line.id, [line, ...(line.cells ?? [])]]));
   for (const line of lines) for (const bar of line.bars) boxes.get(line.id).push(bar);
-  const bounds = written.map(({ id, pageId }) => {
+  const bounds = written.map((line) => {
+    const { id, pageId } = line;
     const items = boxes.get(id);
     const x = Math.min(...items.map((box) => box.x));
     const y = Math.min(...items.map((box) => box.y));
     // 마디 사이에서만, 양쪽에 두 마디 이상 남게 자른다. 어느 마디 칸을 가로지르는 곳은 뺀다.
     const starts = [...new Set(items.slice(1).map((box) => box.x))];
     const cuts = starts.filter((cut) => starts.filter((start) => start < cut).length >= 2 && starts.filter((start) => start >= cut).length >= 2 &&
-      !items.slice(1).some((box) => box.x < cut - 0.005 && box.x + box.w > cut + 0.005));
+      !items.slice(1).some((box) => box.x < cut - 0.005 && box.x + box.w > cut + 0.005) &&
+      !(line.groups && groupsOf(line).some((group) => group.x < cut - 0.005 && group.x + group.w > cut + 0.005)));
     return { id, line: id, pageId, x, y, cuts, w: Math.max(...items.map((box) => box.x + box.w)) - x,
       h: Math.max(...items.map((box) => box.y + box.h)) - y };
   });
@@ -3578,7 +3580,9 @@ function followPaper(now, time) {
   const range = paperSeek ? null : loopRange();
   let loop;
   if (range && index >= range.first && index <= range.last) {
-    const rows = paperView.rows.slice(paperView.order.get(paperView.rowOf(range.first)), paperView.order.get(paperView.rowOf(range.last)) + 1);
+    // 연주 순서의 줄을 모두 모은다. 도돌이표를 넘으면 화면에서는 뒤 마디가 위에 있다.
+    const rows = Array.from({ length: range.last - range.first + 1 },
+      (_, i) => paperView.rows[paperView.order.get(paperView.rowOf(range.first + i))]);
     loop = { top: Math.min(...rows.map(({ top }) => top)), bottom: Math.max(...rows.map(({ bottom }) => bottom)) };
   }
   // 마디를 누를 때는 움직이는 중에도 실제로 보이는 위치를 기준으로 삼는다.
@@ -3593,8 +3597,10 @@ function followPaper(now, time) {
 // 멈춰 있을 때 보이는 부분: 줄과 마디, 펜으로 쓴 것이 들어가는 만큼. 사진의 빈 여백은 뺀다.
 function pageCrop({ id, ratio }) {
   const ink = inkOf(cur, id).flatMap(({ points }) => points.map(([x, y]) => ({ x: x / INK_WIDTH, y: y * ratio / INK_WIDTH, w: 0, h: 0 })));
-  const items = [...cur.written.filter((line) => line.pageId === id).flatMap((line) => [line, ...(line.cells ?? [])]), ...cur.bars.filter((bar) => bar.pageId === id), ...ink];
+  const items = [...cur.written.filter((line) => line.pageId === id).flatMap((line) => [line, ...(line.cells ?? [])]), ...cur.bars.filter((bar) => bar.pageId === id)];
+  // 줄이 없는 쪽(표지)은 쪽 전체를 보인다. 필기만 있다고 그 부분만 키우지 않는다.
   if (!items.length) return { x: 0, y: 0, w: 1, h: 1 };
+  items.push(...ink);
   const x = Math.max(0, Math.min(...items.map((box) => box.x)) - 0.02);
   const y = Math.max(0, Math.min(...items.map((box) => box.y)) - 0.02);
   return { x, y, w: Math.min(1, Math.max(...items.map((box) => box.x + box.w)) + 0.02) - x,
@@ -4644,6 +4650,7 @@ const forgetDrillJob = () => saveLocal(drillJobKey, null);
 let drillLayout;
 let preview; // 들어 보는 중인 소리
 let discardAsked = false;
+let dupAsked;
 const drillDialog = $('#drill-dialog');
 const drillCanvas = $('#drill-score canvas');
 const DRILL_SCALE = 9 / S; // 화면에서는 오선 한 칸을 9px로
@@ -4724,7 +4731,7 @@ function renderReview() {
   for (const id of ['title', 'bpm', 'slower', 'faster']) $(`#drill-${id}`).disabled = done || saving;
   $('#drill-save').disabled = done || saving;
   $('#drill-save').textContent = done ? '저장했습니다' : saving ? '저장하는 중…' : '이 드릴 저장';
-  $('#drill-new').textContent = discardAsked ? '저장하지 않은 드릴을 버릴까요? 한 번 더 누르기' : drillWork.preset ? '목록으로 돌아가기' : '다른 영상 읽기';
+  $('#drill-new').textContent = discardAsked ? '저장하지 않은 드릴을 버릴까요? 한 번 더 누르기' : drillWork.preset ? '다른 연습 고르기' : '다른 영상 읽기';
 }
 
 // 한 번 되돌릴 수 있게 남기고 다시 그린다.
@@ -4846,6 +4853,12 @@ async function saveDrill() {
   if (!drill || work.saving || work.saved.has(at)) return;
   const connection = savedConnection();
   if (!connection) return openConnect('연습 소리는 맥이 만듭니다. 처음 한 번만 연결해 주세요.');
+  // 같은 이름이 이미 있으면 한 번 더 눌러야 저장한다.
+  if (dupAsked !== drill.title && songs.some(({ song }) => song.title === drill.title)) {
+    dupAsked = drill.title;
+    return drillSay(`‘${drill.title}’은(는) 이미 내 곡에 있습니다. 하나 더 만들려면 [이 드릴 저장]을 한 번 더 누르세요.`);
+  }
+  dupAsked = null;
   stopPreview();
   work.saving = true;
   drillSay('저장하는 중입니다.', 'busy');
@@ -4884,7 +4897,8 @@ async function saveDrill() {
     work.saving = false;
     if (drillWork !== work) return;
     paintDrill();
-    drillSay(error.name === 'QuotaExceededError' ? quotaMessage : error.message, 'error');
+    drillSay(error.name === 'QuotaExceededError' ? quotaMessage
+      : error.message === drillFailure('offline').message ? '저장하려면 맥이 켜져 있어야 합니다. 들어 보기는 지금도 됩니다.' : error.message, 'error');
     if (error.status === 401) openConnect(error.message, 'warning');
   }
 }
@@ -4936,6 +4950,7 @@ on('#drill-cancel', 'click', () => {
   drillWork.request?.abort();
   drillWork.request = null;
   paintDrill();
+  drillSay('영상 읽기를 취소했습니다.');
 });
 on('#drill-back', 'click', () => showDrill(drillWork.at - 1));
 on('#drill-forward', 'click', () => showDrill(drillWork.at + 1));

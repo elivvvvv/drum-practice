@@ -65,7 +65,12 @@ fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .top:has(#open-click) { gap: 8px; }
 #weak-all, #open-drill { padding-block: 8px; }
 #weak-all small, #open-drill small { display: block; color: var(--sub); font-weight: 500; }
-#drill-dialog { width: min(860px, 100% - 16px); max-height: calc(100dvh - max(16px, var(--inset-top)) - var(--inset-bottom)); }
+#drill-dialog { width: min(1060px, 100% - 16px - var(--inset-left) - var(--inset-right)); max-height: calc(100dvh - max(16px, var(--inset-top)) - var(--inset-bottom)); }
+/* 저장 결과와 오류는 긴 창의 아래에 생기므로 창 바닥에 붙여 늘 보이게 한다. */
+#drill-state:not(:empty) { position: sticky; bottom: -24px; margin: 12px -24px -24px; padding: 12px 24px 24px; background: var(--card); }
+#drill-pick [data-preset] { flex: 1; min-height: 72px; font-size: 20px; }
+#drill-edit:enabled .drill-wrap [aria-pressed='true']:disabled { opacity: 1; }
+#drill-new { white-space: normal; word-break: keep-all; }
 #drill-score { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 #drill-score canvas { display: block; }
 .drill-pager, .drill-tempo, .drill-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -76,6 +81,7 @@ fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .drill-wrap [aria-pressed='true'] { border-color: var(--blue); background: #dfe8f8; box-shadow: inset 0 0 0 1px var(--blue); }
 @media (max-width: 500px) {
   #drill-dialog { padding-inline: 12px; }
+  #drill-state:not(:empty) { margin-inline: -12px; padding-inline: 12px; }
   #drill-dialog .ask-head { margin-inline: -12px; padding-inline: 0 12px; }
 }
 .songs { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; min-height: 0; margin: 0; padding: 0; overflow: auto; overscroll-behavior: none; list-style: none; }
@@ -751,4 +757,15 @@ dialog::backdrop { background: rgb(20 24 31 / 50%); }
   .ctl:has(#sheet-pager:not([hidden])) > #scrub { grid-area: 1 / 1; align-self: center; }
   .ctl:has(#sheet-pager:not([hidden])) > .tip-row { grid-area: 1 / 2; display: flex; }
   .ctl:has(#sheet-pager:not([hidden])) > :is(#loop-options, .r) { grid-column: 1 / -1; }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  #drill-dialog { margin-top: max(8px, var(--inset-top)); margin-bottom: var(--inset-bottom); }
+  #drill-review { grid-template-columns: auto minmax(0, 1fr); }
+  #drill-review > * { grid-column: 1 / -1; }
+  #drill-review > .drill-pager { grid-column: 1; }
+  #drill-review > #drill-title { grid-column: 2; }
+}
+/* 좁은 가로 화면에서 [원본] 버튼이 [재생] 밑으로 들어가지 않게 한다. */
+@media (orientation: landscape) and (max-height: 500px) and (min-width: 701px) {
+  .ctl .r { grid-template-columns: auto auto minmax(0, 1fr); }
 }

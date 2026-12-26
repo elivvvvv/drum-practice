@@ -363,7 +363,7 @@
     <div class="stack" id="drill-pick">
       <p>바로 치는 연습</p>
       <div class="drill-wrap">
-        <button type="button" data-preset="pad">패드 6개</button>
+        <button type="button" data-preset="pad">패드 연습 6개</button>
         <button type="button" data-preset="kit">드럼 세트 3개</button>
       </div>
       <p>손풀기 영상을 주면 악보와 연습곡을 만듭니다. 짧을수록 잘 읽습니다. 15분까지 됩니다.</p>
@@ -376,14 +376,14 @@
       </div>
     </div>
     <div class="stack" id="drill-busy" hidden>
-      <p id="drill-progress" role="status"></p>
+      <p id="drill-progress" class="busy" role="status"></p>
       <button type="button" id="drill-cancel">취소</button>
     </div>
     <div class="stack" id="drill-review" hidden>
       <div class="drill-pager">
-        <button type="button" id="drill-back" aria-label="앞 드릴">◀</button>
+        <button type="button" id="drill-back" aria-label="앞 드릴">‹</button>
         <output id="drill-page"></output>
-        <button type="button" id="drill-forward" aria-label="다음 드릴">▶</button>
+        <button type="button" id="drill-forward" aria-label="다음 드릴">›</button>
       </div>
       <input type="text" id="drill-title" aria-label="드릴 이름" maxlength="40" autocomplete="off">
       <p id="drill-unsure" class="warning"></p>
@@ -398,9 +398,9 @@
       </div>
       <fieldset class="stack" id="drill-edit" aria-label="음표 고치기">
         <div class="drill-pager">
-          <button type="button" id="drill-previous-note" aria-label="앞 음표">◀</button>
+          <button type="button" id="drill-previous-note" aria-label="앞 음표">‹</button>
           <output id="drill-note"></output>
-          <button type="button" id="drill-next-note" aria-label="다음 음표">▶</button>
+          <button type="button" id="drill-next-note" aria-label="다음 음표">›</button>
         </div>
         <div class="seg" id="drill-hands" role="group" aria-label="손">
           <button type="button" data-hand="R">R</button>

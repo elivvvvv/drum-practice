@@ -118,7 +118,7 @@ export function layoutDrill(drill) {
           if (accent) put('>', 0.9);
           if (on.includes('hihat_open')) put('o', 1.2);
           else if (open && on.includes('hihat')) put('+', 1.2);
-          for (const letter of hand === 'B' ? ['L', 'R'] : hand ? [hand] : []) put(letter, 1.3);
+          for (const letter of hand === 'B' ? ['L', 'R'] : hand ? [hand] : []) put(letter, 1.7);
           item.high = cursor;
           notes.push(item);
         }
@@ -185,7 +185,7 @@ export function drawDrill(context, drill, layout, { selected, marks = false } = 
   }
 
   paint(INK);
-  write(drill.title, width / 2, 4 * S, 2.6, { face: 'sans-serif', weight: 'bold' });
+  write(drill.title, width / 2, 3.4 * S, 2.6, { face: 'sans-serif', weight: 'bold' });
   rows.forEach(({ top, bars }, row) => {
     const end = bars.at(-1).right;
     for (let i = 0; i < 5; i++) line(STAFF, top + i * S, end, top + i * S, 0.13 * S);
@@ -235,6 +235,8 @@ export function drawDrill(context, drill, layout, { selected, marks = false } = 
     const { x, heads, beam, note, len, row } = item;
     const { top } = rows[row];
     paint(marks && !note.seen ? GUESS : INK);
+    // 짐작한 음표는 색만이 아니라 물음표로도 알린다.
+    if (marks && !note.seen) write('?', x, top - 2.6 * S, 1.3, { weight: 'bold' });
     for (const { name, y } of heads) {
       if (CROSS.has(name)) {
         line(x - 0.55 * S, y - 0.47 * S, x + 0.55 * S, y + 0.47 * S, 0.17 * S);

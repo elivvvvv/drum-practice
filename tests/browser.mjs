@@ -413,7 +413,7 @@ const open = async () => {
 };
 const openSong = async (title) => {
   await run(`[...document.querySelectorAll('.song')].find((b) => b.textContent.includes(${JSON.stringify(title)})).click()`);
-  await until(`document.querySelector('#home').hidden`);
+  await until(`document.querySelector('#home').hidden`)
 };
 const paperAt = (x, y) => run(`(() => { const r = document.querySelector('#paper').getBoundingClientRect(); return [r.x + ${x} * r.width, r.y + ${y} * r.height]; })()`);
 const pressAt = async (point) => {
@@ -5572,7 +5572,7 @@ async function drillVideo() {
   await tapIn('#drill-new');
   await tapIn('[data-preset="pad"]');
   assert.equal(await text('#drill-page'), '1 / 6');
-  assert.equal(await text('#drill-new'), '목록으로 돌아가기');
+  assert.equal(await text('#drill-new'), '다른 연습 고르기');
   await checkTop('패드 연습');
   if (shots) await writeFile(path.join(shots, `${view}-패드.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
   const had = await count();
