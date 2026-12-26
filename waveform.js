@@ -60,7 +60,7 @@ export function createWaveform(root, controls) {
     const middle = 26 + (height - 26) / 2;
     const amplitude = (height - 30) / 2;
     const { peaks } = data;
-    for (const [from, to, color] of [[0, width / 2, '#b0b7c2'], [width / 2, width, '#8a93a3']]) {
+    for (const [from, to, color] of [[0, width / 2, '#aaa69f'], [width / 2, width, '#a0b3ca']]) {
       ctx.strokeStyle = color;
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -78,7 +78,7 @@ export function createWaveform(root, controls) {
       ctx.stroke();
     }
 
-    ctx.strokeStyle = '#c9ced6';
+    ctx.strokeStyle = '#bfbcb6';
     ctx.beginPath();
     for (const tick of ticks) {
       const x = position(tick + (gesture?.together ? offset() : 0), width, time);
@@ -88,7 +88,7 @@ export function createWaveform(root, controls) {
     }
     ctx.stroke();
 
-    ctx.strokeStyle = '#1b5fc4';
+    ctx.strokeStyle = '#82b2ff';
     ctx.lineWidth = 2;
     ctx.beginPath();
     for (const marker of markers) {
@@ -107,7 +107,7 @@ export function createWaveform(root, controls) {
       ctx.lineTo(x, height);
     }
     ctx.stroke();
-    ctx.strokeStyle = '#c8261c';
+    ctx.strokeStyle = '#ff8185';
     ctx.beginPath();
     ctx.moveTo(width / 2, 0);
     ctx.lineTo(width / 2, height);

@@ -47,6 +47,8 @@ test('하위 경로에서 시작 URL, 아이콘, 앱의 모든 자산을 찾고 
   assert.equal(manifest.start_url, './');
   assert.equal(manifest.scope, './');
   assert.equal(manifest.display, 'standalone');
+  assert.equal(manifest.background_color, '#0e131b');
+  assert.equal(manifest.theme_color, '#0e131b');
   assert.equal(new URL(manifest.start_url, scope).href, scope);
   assert.equal(new URL(manifest.scope, scope).href, scope);
   assert.deepEqual(manifest.icons.map(({ sizes }) => sizes).sort(), ['192x192', '512x512']);
@@ -59,6 +61,7 @@ test('하위 경로에서 시작 URL, 아이콘, 앱의 모든 자산을 찾고 
   }
 
   const html = await read('index.html');
+  assert.match(html, /<meta name="theme-color" content="#0e131b">/);
   assert.match(html, /rel="manifest" href="\.\/manifest\.webmanifest"/);
   assert.match(html, /rel="apple-touch-icon" href="\.\/icons\/192\.png"/);
   assert.match(await read('app.js'), /\.register\(['"]\.\/sw\.js['"]\)/);
@@ -89,8 +92,8 @@ test('하위 경로에서 시작 URL, 아이콘, 앱의 모든 자산을 찾고 
 test('캐시가 갱신되면 이 설치 경로의 이전 버전만 삭제한다', async () => {
   const { handlers, caches } = await worker();
   const [current] = caches.keys();
-  assert.equal(current, 'drum-practice:/drum/:v57');
-  const previous = 'drum-practice:/drum/:v56';
+  assert.equal(current, 'drum-practice:/drum/:v58');
+  const previous = 'drum-practice:/drum/:v57';
   caches.set(previous, {});
   const otherScope = 'drum-practice:/other/:v1';
   caches.set(otherScope, {});
