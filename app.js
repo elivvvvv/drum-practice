@@ -2684,10 +2684,13 @@ function bpmChange(found) {
 function renderBpmCheck() {
   if (document.activeElement === $('#bpm')) return; // 적는 중에는 재지 않는다.
   const found = songBpm();
-  $('#bpm-check').hidden = found === null;
+  const change = bpmChange(found);
+  // 바꿀 것이 없으면 BPM 칸 옆 작은 글로만 알려 화면 높이를 늘리지 않는다.
+  $('#bpm-check').hidden = !change;
+  $('#audio-tempo').hidden = found === null || change;
   if (found === null) return;
+  $('#audio-tempo').textContent = `음원 ${found}`;
   $('#bpm-check span').textContent = `음원 원템포 ${found} BPM`;
-  $('#bpm-check button').hidden = !bpmChange(found);
   $('#bpm-check button').textContent = `${found}${/[036]$/.test(found) ? '으로' : '로'} 바꾸기`;
 }
 
