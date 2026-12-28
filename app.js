@@ -5456,8 +5456,8 @@ async function saveWeak(item, bars, weak) {
   renderWeakAll();
   renderPracticeLists();
   try {
-    if (item.song.chart || item.song.printed) await repo.saveChartLoop(item.song.id, { weak }, bars, item.song.pageIds);
-    else await repo.savePractice(item.song.id, bars, item.song.loop);
+    // 막대(bars)는 다시 쓰지 않는다. 그사이 다른 기기에서 바뀐 박자를 옛값으로 덮지 않게.
+    await repo.saveChartLoop(item.song.id, { weak }, bars, item.song.pageIds);
     scheduleSync();
   } catch (error) {
     item.song.loop = before;
