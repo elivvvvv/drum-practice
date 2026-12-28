@@ -297,19 +297,22 @@ export function createPlayer(video, { onTime, onCount, onLead, onRate, onStart, 
   }
 
   // Web Audio에 잇고 나면 연결을 되돌릴 수 없다. 100% 재생에는 원래 video를 쓴다.
-  function mediaForPlayback() {
+  function mediaForPlayback({ prime = false } = {}) {
     if (getMasterVolume() === 1) return native;
     const context = audio();
-    if (routed?.source.context !== context) {
+    if (routed?.context !== context) {
       const element = native.cloneNode(false);
-      const source = context.createMediaElementSource(element);
-      source.connect(audioOutput(context));
       if (routed && routed.element !== video) clearMedia(routed.element);
-      routed?.source.disconnect();
-      routed = { element, source };
+      routed?.source?.disconnect();
+      routed = { element, context };
       keepPitch(element);
     }
     if (routed.element.src !== mediaUrl) routed.element.src = mediaUrl;
+    // 누르는 동작 안에서 video를 켜 두되, 실제로 video가 소리를 낼 때만 잇는다.
+    if (!prime && !routed.source) {
+      routed.source = context.createMediaElementSource(routed.element);
+      routed.source.connect(audioOutput(context));
+    }
     return routed.element;
   }
 
@@ -335,7 +338,7 @@ export function createPlayer(video, { onTime, onCount, onLead, onRate, onStart, 
   }
 
   async function primeMotion({ once = false, useActive = false, from } = {}) {
-    const target = useActive ? video : mediaForPlayback();
+    const target = useActive ? video : mediaForPlayback({ prime: true });
     if (once && primed.has(target)) return;
     if (target !== video && from !== undefined) target.currentTime = from;
     const playback = target.play();
@@ -716,7 +719,7 @@ export function createPlayer(video, { onTime, onCount, onLead, onRate, onStart, 
       document.removeEventListener('visibilitychange', visibilityChanged);
       clearMedia(video);
       if (routed) {
-        routed.source.disconnect();
+        routed.source?.disconnect();
         clearMedia(routed.element);
       }
       if (mediaUrl) URL.revokeObjectURL(mediaUrl);

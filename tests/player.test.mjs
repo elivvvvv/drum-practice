@@ -483,6 +483,38 @@ test('음악이 준비되면 첫 바퀴부터 틈 없는 반복으로 낸다', a
   assert.equal(video.currentTime, 2);
 });
 
+test('음량을 내려도 반복 준비 중에는 video를 미리 켜기만 한다', async (t) => {
+  const { calls, parts, finish, wrap } = loopParts(t, true, true);
+  const { player, video, media, counts } = setup(t, undefined, parts);
+  const fallback = new FakeVideo();
+  t.mock.method(video, 'cloneNode', () => fallback);
+  const context = audio();
+  const routes = [];
+  context.createMediaElementSource = (element) => {
+    routes.push(element);
+    return { context, connect() {}, disconnect() {} };
+  };
+  t.after(() => {
+    delete context.createMediaElementSource;
+    setMasterVolume(1);
+  });
+  setMasterVolume(0.4);
+  player.load(media, null, media);
+  player.setLoop({ ...loop, b: 10 });
+
+  const playing = player.play();
+  assert.equal(fallback.plays, 1, '누르는 동작 안에서 video를 켜 둔다');
+  assert.deepEqual(routes, []);
+  player.updateOutput();
+  finish();
+  await playing;
+  assert.deepEqual(calls.at(-1), ['start', 2]);
+  wrap();
+  assert.equal(counts.at(-1), 1);
+  assert.equal(fallback.plays, 1);
+  assert.deepEqual(routes, []);
+});
+
 test('준비를 기다리는 중에 자리를 옮기면 멈추지 않고 거기서 낸다', async (t) => {
   const { calls, parts, finish } = loopParts(t, true, true);
   const { player, media } = setup(t, undefined, parts);

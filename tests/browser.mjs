@@ -3405,16 +3405,52 @@ async function masterVolume() {
 
     await open();
     await installSpies();
+    await run(`(() => {
+      const proto = OfflineAudioContext.prototype;
+      const decode = proto.decodeAudioData;
+      proto.decodeAudioData = async function (data) {
+        if (data.byteLength === 44 + 16 * 8000) {
+          proto.decodeAudioData = decode;
+          await new Promise((resolve) => { window.releaseLoopDecode = resolve; });
+        }
+        return decode.call(this, data);
+      };
+    })()`);
     await openSong(title);
     await practiceReady();
+    await run(`window.nativeVideo = ${media}`);
     await tap('#click-toggle');
     assert.equal(await value(), 40);
     await tap('#close-click');
     await tap('#loop-toggle');
     await tap('#sheet [data-bar="1"]');
+    assert.equal(await text('#tip'), '2번 마디를 골랐습니다. 더 누르면 넓어집니다.');
+    await tap('#loop-toggle'); // 선택 완료
+    assert.match(await text('#tip'), /^2번 마디 반복 중/);
+    await until('typeof window.releaseLoopDecode === "function"');
     await tap('#play-toggle');
+    await playingFull();
+    await run('releaseLoopDecode()');
     await watchMix([false], [0.4]);
+    await until('sounds.some(({ loops }) => loops)');
+    assert.equal(await run(`(() => {
+      window.loopSound = sounds.find(({ loops }) => loops);
+      const { master, context } = loopSound;
+      const connected = master.to === context.destination;
+      window.loopMeter = context.createAnalyser();
+      master.connect(loopMeter);
+      return connected;
+    })()`), true);
+    await until(`(() => {
+      const { context, when, length } = loopSound;
+      if (context.currentTime < when + 2 * length) return false;
+      const samples = new Float32Array(loopMeter.fftSize);
+      loopMeter.getFloatTimeDomainData(samples);
+      return samples.some((sample) => Math.abs(sample) > 0.002);
+    })()`, '두 바퀴 뒤에도 전체 음량을 거쳐 소리가 난다');
+    assert.equal(await run(`${media} === nativeVideo && nativeVideo.paused && loopSound.stopped === undefined`), true);
     assert.equal(await run('mediaRoutes.length'), 0, '틈 없는 반복은 자체 소리 장치를 쓴다');
+    await run('loopSound.master.disconnect(loopMeter)');
     await tap('#play-toggle');
     await chooseClick('mixed');
     await tap('#close-click');
@@ -3434,7 +3470,8 @@ async function masterVolume() {
     await installSpies();
     await openSong(title);
     await practiceReady();
-    if (await text('#loop-toggle') === '반복 끄기') await tap('#loop-toggle');
+    assert.equal(await text('#loop-toggle'), '반복 끄기');
+    await tap('#loop-toggle');
     await scrubTo(2);
     await tap('#play-toggle');
     await watchMix([true], [0.4]); // 들어가기 전 한 마디
