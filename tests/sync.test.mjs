@@ -311,3 +311,26 @@ test('열어 둔 곡은 바꾸지 않고, 받는 사이 고친 것도 잃지 않
   assert.deepEqual(mac.titles(), ['곡', '곡 (이 기기에서 고친 것)']);
   assert.deepEqual([...ipad.songs.values()].map(({ bars }) => bars[0].start).sort(), [0.6, 0.7]);
 });
+
+test('한 기기에서 음원을 바꾸면 다른 기기도 새 음원과 마디 시각을 받고 필기는 남는다', async (t) => {
+  const server = makeServer(t);
+  const [mac, ipad] = [makeDevice(), makeDevice()];
+  const id = await mac.add('곡');
+  await mac.sync();
+  await ipad.sync();
+  const old = mac.songs.get(id);
+  const media = randomUUID();
+  const blob = new Blob(['new recording'], { type: 'audio/mpeg' });
+  await mac.repo.saveSong({
+    song: { ...old.song, mediaId: media },
+    assets: [old.assets[0], { id: media, mime: blob.type, blob }],
+    bars: old.bars.map((bar) => ({ ...bar, start: bar.start + 1 })),
+  });
+  await mac.sync();
+  await ipad.sync();
+  const got = ipad.songs.get(id);
+  assert.equal(got.song.mediaId, media);
+  assert.equal(await got.assets.find((asset) => asset.id === media).blob.text(), 'new recording');
+  assert.equal(got.bars[0].start, old.bars[0].start + 1);
+  assert.equal(server.songs.size, 1);
+});

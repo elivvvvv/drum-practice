@@ -59,3 +59,30 @@ export async function downloadBackingTrack({ endpoint, key }, link, signal) {
     throw new Error(downloadFailed);
   }
 }
+
+const searchErrors = new Map([
+  [400, '검색어를 확인해 주세요. 200자까지 찾을 수 있어요.'],
+  [401, serverErrors.get(401)],
+  [404, '맥 앱이 옛 버전이라 검색할 수 없습니다. 링크를 붙여 넣어 주세요.'],
+  [429, '맥이 다른 검색을 하고 있습니다. 잠시 후 다시 찾아 주세요.'],
+  [504, '검색이 너무 오래 걸립니다. 다시 찾아 주세요.'],
+]);
+
+export async function searchYoutube({ endpoint, key }, query, signal) {
+  const response = await fetch(endpoint.replace(/\/mp3$/, '/search'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Key': key },
+    body: JSON.stringify({ query }),
+    cache: 'no-store',
+    credentials: 'omit',
+    redirect: 'error',
+    signal,
+  }).catch(() => {
+    throw new Error('맥에 연결할 수 없습니다. 맥이 켜져 있는지와 인터넷 연결을 확인해 주세요.');
+  });
+  const failed = '검색하지 못했습니다. 잠시 후 다시 찾아 주세요.';
+  if (!response.ok) throw Object.assign(new Error(searchErrors.get(response.status) ?? failed), { status: response.status });
+  const { results } = await response.json().catch(() => ({}));
+  if (!Array.isArray(results)) throw new Error(failed);
+  return results.filter((item) => typeof item?.title === 'string' && isYouTubeLink(item.url ?? ''));
+}

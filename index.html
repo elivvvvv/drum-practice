@@ -33,6 +33,10 @@
           <button type="button" id="chart-cancel" hidden>악보 만들기 취소</button>
         </div>
       </details>
+      <details class="home-card" id="find-song">
+        <summary>유튜브에서 노래 찾기</summary>
+        <div id="home-search"></div>
+      </details>
       <section class="home-card" aria-labelledby="library-heading">
         <header class="library-head">
           <h2 id="library-heading">곡 목록</h2>
@@ -92,6 +96,7 @@
 
       <section class="body" data-step="music" aria-label="음악">
         <div class="fields">
+          <div id="music-search"></div>
           <div>
             <label for="youtube-link">유튜브 링크</label>
             <div class="row">
@@ -442,6 +447,7 @@
       <button type="button" id="fix-lines">줄 표시 고치기·지우기</button>
       <button type="button" id="fix-marks">반복 기호 넣기<small>도돌이표·달세뇨·코다</small></button>
       <button type="button" id="fix-sync">첫 박·BPM 고치기</button>
+      <button type="button" id="fix-audio">음원 바꾸기</button>
     </div>
   </dialog>
   <dialog class="ask" id="click-dialog" aria-labelledby="click-heading">
@@ -530,6 +536,24 @@
       <button type="button" id="times-less" aria-label="반복 줄이기">−</button>
       <output id="times"></output>
       <button type="button" id="times-more" aria-label="반복 늘리기">+</button>
+    </div>
+  </dialog>
+  <dialog class="ask" id="audio-dialog" aria-labelledby="audio-heading">
+    <header class="ask-head">
+      <button type="button" class="ask-close" id="close-audio" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+      <h2 id="audio-heading" tabindex="-1" autofocus>음원 바꾸기</h2>
+    </header>
+    <div class="stack">
+      <p>새 음원을 넣은 뒤 첫 박을 다시 맞춰요. 악보·필기·기록은 그대로이고, 다 맞추기 전에는 지금 음원이 남아 있어요.</p>
+      <div id="audio-search"></div>
+      <label for="audio-link">유튜브 링크</label>
+      <div class="row">
+        <input id="audio-link" type="url" placeholder="여기를 눌러 붙여 넣기" autocomplete="off" autocapitalize="none" spellcheck="false">
+        <button type="button" id="audio-get">가져오기</button>
+      </div>
+      <button type="button" class="plain" id="audio-pick">내 음악 파일에서 고르기</button>
+      <input id="audio-file" type="file" accept=".mp3,.m4a,.mp4,audio/mpeg,audio/mp4,audio/x-m4a,video/mp4" hidden>
+      <p id="audio-state" role="status"></p>
     </div>
   </dialog>
   <dialog class="ask" id="chain-dialog" aria-labelledby="chain-heading">

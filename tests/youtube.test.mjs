@@ -68,3 +68,29 @@ test('서버 연결, 인증, 요청 제한과 잘못된 음원을 한국어로 �
     await assert.rejects(request(), /음원을 받지 못했습니다/);
   }
 });
+
+test('검색은 /search에 보내고, 유튜브 주소가 아닌 결과는 버리며, 실패는 까닭을 말한다', async () => {
+  const { searchYoutube } = await import('../youtube.js');
+  const real = globalThis.fetch;
+  const connection = { endpoint: 'https://mac.example/drum/mp3', key: 'k' };
+  try {
+    let asked;
+    globalThis.fetch = async (url, init) => {
+      asked = [url, JSON.parse(init.body), init.headers['X-Key']];
+      return new Response(JSON.stringify({ results: [
+        { url: 'https://www.youtube.com/watch?v=abcdefghijk', title: '드럼', channel: null, duration: null, thumbnail: null },
+        { url: 'https://evil.example/x', title: 'x' },
+      ] }));
+    };
+    assert.deepEqual((await searchYoutube(connection, '드럼')).map(({ title }) => title), ['드럼']);
+    assert.deepEqual(asked, ['https://mac.example/drum/search', { query: '드럼' }, 'k']);
+    for (const [status, message] of [[401, /연결 코드/], [404, /옛 버전/], [429, /다른 검색/], [502, /검색하지 못했/], [504, /오래/]]) {
+      globalThis.fetch = async () => new Response('{}', { status });
+      await assert.rejects(searchYoutube(connection, '드럼'), message);
+    }
+    globalThis.fetch = async () => { throw new TypeError('down'); };
+    await assert.rejects(searchYoutube(connection, '드럼'), /맥에 연결할 수 없습니다/);
+  } finally {
+    globalThis.fetch = real;
+  }
+});

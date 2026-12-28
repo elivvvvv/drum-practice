@@ -6507,6 +6507,96 @@ async function practiceList() {
   await tap('#close-chain');
 }
 
+// 검색해서 새 곡 만들기, 음원 바꾸기(실패·취소는 그대로, 성공하면 악보·필기·약한 부분이 남는다)
+async function searchAndReplace() {
+  await run(`localStorage.clear(); localStorage['drum-practice.click'] = '{"lead":false}';
+    localStorage['drum-practice.youtube-connection'] = 'https://mac.invalid/drum#key'`);
+  const fake = () => run(`(() => {
+    window.realFetch ??= window.fetch;
+    window.musicFails = false;
+    window.fetch = async (url, init) => {
+      if (String(url).endsWith('/drum/search')) return new Response(JSON.stringify({ results: [{ url: 'https://youtu.be/abcdefghijk', title: '<b>찾은</b> 노래', channel: '채널', duration: 75, thumbnail: null }] }));
+      if (String(url).endsWith('/drum/mp3')) return window.musicFails ? new Response('', { status: 502 })
+        : new Response(makeSound(20), { headers: { 'Content-Type': 'audio/mpeg', 'X-Title': 'new' } });
+      if (String(url).startsWith('https://mac.invalid')) return new Response('', { status: 500 });
+      return realFetch(url, init);
+    };
+  })()`);
+  await open();
+  await fake();
+  // 옛 모양의 곡: 악보 표시도 BPM도 없이 마디만 있고, 약한 부분과 필기가 있다.
+  await run(`(async () => {
+    const repo = await (await import('./db.js')).openRepo();
+    for (const { id } of await repo.list()) await repo.deleteSong(id);
+    const page = { id: crypto.randomUUID(), mime: 'image/png', blob: await makePage(1) };
+    const media = { id: crypto.randomUUID(), mime: 'audio/mpeg', blob: makeSound(20) };
+    const id = crypto.randomUUID();
+    const bars = Array.from({ length: 4 }, (_, i) => ({ id: crypto.randomUUID(), songId: id, pageId: page.id, start: 1 + i * 2, end: null, joinsNext: false, x: .1 + i * .2, y: .2, w: .2, h: .2 }));
+    await repo.addAll([{ song: { id, title: '바꿀 곡', pageIds: [page.id], mediaId: media.id, loop: { a: 1, b: 3, rate: 1, prepSec: 0, weak: [{ page: 0, x: .2, y: .3 }] }, notes: { [page.id]: [{ color: '#1759c4', points: [[10, 10, 3], [40, 40, 3]] }] } }, assets: [page, media], bars }]);
+  })()`).catch((error) => { throw error; });
+  await open();
+  await fake();
+  const before = await stored('바꿀 곡');
+  await openSong('바꿀 곡');
+  await until(`!document.querySelector('#open-fix').disabled`);
+  const openAudio = async () => {
+    await tap('#open-fix');
+    await tap('#fix-audio');
+  };
+  const search = async (host) => {
+    await run(`(() => { const box = document.querySelector('${host}'); box.querySelector('input').value = '노래'; box.querySelector('button').click(); })()`);
+    await until(`document.querySelector('${host} li b')?.textContent === '<b>찾은</b> 노래'`);
+  };
+  // 받지 못하면 아무것도 바뀌지 않는다.
+  await openAudio();
+  await search('#audio-search');
+  assert.match(await text('#audio-search li small'), /채널 · 1:15/);
+  await check('음원 바꾸기 검색');
+  await run('window.musicFails = true');
+  await run(`document.querySelector('#audio-search li button').click()`);
+  await until(`document.querySelector('#audio-state').classList.contains('error')`);
+  assert.deepEqual(await stored('바꿀 곡'), before);
+  // 받고 나서 맞추다 그만두어도 그대로다.
+  await run('window.musicFails = false');
+  await run(`document.querySelector('#audio-search li button').click()`);
+  await until(`document.querySelector('#step') && !document.querySelector('#step').hidden && document.querySelector('#step').dataset.step !== 'music'`);
+  await wait(300);
+  await check('음원 바꾸고 다시 맞추기');
+  await tap('#step-back');
+  await until(`!document.querySelector('#practice').hidden`);
+  assert.deepEqual(await stored('바꿀 곡'), before);
+  // 끝까지 맞추면 음원만 바뀐다.
+  await until(`!document.querySelector('#open-fix').disabled`);
+  await openAudio();
+  await run(`pick('#audio-file', [new File([makeSound(20)], 'new.mp3', { type: 'audio/mpeg' })])`);
+  await until(`!document.querySelector('#step').hidden`);
+  await until(`document.querySelector('#video').duration > 0 && document.querySelector('#sync-ready').checkVisibility()`);
+  await typeBpm(120);
+  await tap('#sync-play');
+  await until(`!document.querySelector('#video').paused && document.querySelector('#video').currentTime > .3`);
+  await tap('#pad');
+  await until(`document.querySelector('#first').checkVisibility()`);
+  await setFirst(2);
+  await run(`document.querySelector('#first').blur()`);
+  await until(`!document.querySelector('#step-next').disabled`);
+  await tap('#step-next');
+  await until(`!document.querySelector('#practice').hidden`);
+  const after = await stored('바꿀 곡');
+  assert.notEqual(after.song.mediaId, before.song.mediaId);
+  assert.equal(after.bars.length, 4);
+  near(after.bars.map(({ start }) => start), [2, 4, 6, 8]);
+  assert.deepEqual(after.song.notes, before.song.notes);
+  assert.deepEqual(after.song.loop.weak, before.song.loop.weak);
+  assert.equal(after.song.title, '바꿀 곡');
+  await tap('#back-to-songs');
+  // 홈에서 검색한 노래를 누르면 그 음원으로 새 곡을 만들고 악보 사진으로 이어진다.
+  await run(`document.querySelector('#find-song').open = true`);
+  await search('#home-search');
+  await check('노래 찾기');
+  await run(`document.querySelector('#home-search li button').click()`);
+  await until(`!document.querySelector('#step').hidden && document.querySelector('#take-page').checkVisibility()`);
+}
+
 let failed;
 try {
   await send('Runtime.enable');
@@ -6515,7 +6605,7 @@ try {
   await resize(width, height);
   await open();
   await touchSettings();
-  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, searchAndReplace].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }

@@ -20,7 +20,7 @@ import { boxFrom, defaultLineCount, insertLine, lineAt, MIN_LINE_HEIGHT, MIN_LIN
 import { syncSongs, SyncError } from './sync.js';
 import { barsForRange, buildBars, countIn, endSec, fillBefore, fillStarts, firstFromTap, firstOf, lateBy, linesOf, lowestFirst, measuredBpm, medianBpm, nextUntimedLine, originalBpm, pageForTime, rateForSpeed, shiftLines, splitBox, stepTen, timeLines, validFirst, weakBars, weakSections } from './timing.js';
 import { ANALYSIS_FPS, analyzeAudio, createWaveform } from './waveform.js';
-import { downloadBackingTrack, isDrillLink, isYouTubeLink, parseConnectionCode } from './youtube.js';
+import { downloadBackingTrack, isDrillLink, isYouTubeLink, parseConnectionCode, searchYoutube } from './youtube.js';
 
 const $ = (selector) => document.querySelector(selector);
 const on = (selector, type, listener) => $(selector).addEventListener(type, listener);
@@ -995,7 +995,8 @@ function nextButton(label, enabled = true, why = '') {
 function leave() {
   const from = step;
   const closed = goHome();
-  if (closed.saved && !closed.dirty) toast('여기까지 저장했습니다. 곡을 누르면 이어집니다.');
+  if (closed.replaced) toast('음원은 바꾸지 않았습니다.');
+  else if (closed.saved && !closed.dirty) toast('여기까지 저장했습니다. 곡을 누르면 이어집니다.');
   if ((closed.saved && !closed.dirty) || !closed.pages.length) void closed.held.release();
   else {
     toast(closed.saved ? '바꾼 내용은 저장하지 않았습니다.' : '저장하지 않은 곡을 닫았습니다.', () => {
@@ -1020,14 +1021,17 @@ on('#step-next', 'click', () => ({
   pages: () => showStep('music'), music: saveSong, lines: finishLines, sync: finishSync,
 })[step]());
 
-on('#new-song', 'click', () => {
-  if (opening || medley) return;
+function newSong() {
   void settleToast();
   const id = crypto.randomUUID();
   cur = {
     id, held: hold(id), title: '', pages: [], media: null, bars: [], loop: { ...NO_LOOP },
     written: [], lines: [], again: false, tempo: null, first: null, saved: false, dirty: true, edit: false, link: '',
   };
+}
+on('#new-song', 'click', () => {
+  if (opening || medley) return;
+  newSong();
   showStep('pages');
 });
 
@@ -1195,6 +1199,7 @@ async function takeMusic(load) {
     if (musicRequest !== request) return;
     musicRequest = null;
     setMedia(media, title);
+    return true;
   } catch (error) {
     if (musicRequest !== request) return;
     musicRequest = null;
@@ -1277,6 +1282,146 @@ on('#media', 'change', () => {
     return;
   }
   void takeMusic(() => ({ file, title: file.name.replace(/\.[^.]+$/, '') }));
+});
+
+/* ---------- 유튜브 검색 ---------- */
+const length = (sec) => Number.isFinite(sec) ? `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}` : '';
+
+function searchBox(host, pick) {
+  const input = element('input', { type: 'text', placeholder: '노래 제목이나 가수', ariaLabel: '유튜브에서 찾기', autocomplete: 'off', enterKeyHint: 'search' });
+  const button = element('button', { type: 'button', textContent: '찾기' });
+  const state = element('p', { role: 'status' });
+  const list = element('ul', { className: 'drill-list search-results' });
+  let request;
+  const search = async () => {
+    const query = input.value.trim();
+    if (!query) return input.focus();
+    const connection = savedConnection();
+    if (!connection) return openConnect('검색은 맥이 해 줍니다. 처음 한 번만 연결해 주세요.');
+    request?.abort();
+    const mine = request = new AbortController();
+    list.replaceChildren();
+    showStatus(state, '찾는 중입니다…', 'busy');
+    try {
+      const results = await searchYoutube(connection, query, mine.signal);
+      if (request !== mine) return;
+      showStatus(state, results.length ? '' : '찾은 노래가 없습니다. 다른 말로 찾아 보세요.');
+      list.replaceChildren(...results.map(({ url, title, channel, duration, thumbnail }) => {
+        const row = element('button', { type: 'button' },
+          ...thumbnail ? [element('img', { src: thumbnail, alt: '' })] : [],
+          element('span', {}, element('b', { textContent: title }),
+            element('small', { textContent: [channel, length(duration)].filter(Boolean).join(' · ') })));
+        row.addEventListener('click', () => pick(url));
+        return element('li', {}, row);
+      }));
+    } catch (error) {
+      if (request !== mine) return;
+      showStatus(state, error.message, 'error');
+      if (error.status === 401) openConnect(error.message, 'warning');
+    }
+  };
+  button.addEventListener('click', search);
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.isComposing) void search();
+  });
+  host.replaceChildren(element('div', { className: 'search' }, element('div', { className: 'row' }, input, button), state, list));
+}
+
+function mountSearch() {
+  searchBox($('#music-search'), (url) => {
+    if (musicRequest) return;
+    cur.link = $('#youtube-link').value = url;
+    $('#get-youtube').click();
+  });
+
+  // 고른 노래를 새 곡의 음원으로 받고, 이어서 악보 사진을 넣는다.
+  searchBox($('#home-search'), async (url) => {
+    if (opening || medley || cur) return;
+    const connection = savedConnection();
+    newSong();
+    const song = cur;
+    song.link = url;
+    showStep('music');
+    if (await takeMusic((signal) => downloadBackingTrack(connection, url, signal)) && cur === song && step === 'music') showStep('pages');
+  });
+}
+
+/* ---------- 음원 바꾸기 ---------- */
+const audioDialog = $('#audio-dialog');
+let audioRequest = null;
+
+const setAudioBusy = (busy) => {
+  for (const node of audioDialog.querySelectorAll('input, .search button, #audio-get, #audio-pick')) node.disabled = busy;
+};
+
+// 새 음원을 다 받기 전에는 아무것도 바꾸지 않는다.
+async function takeReplacement(load) {
+  if (audioRequest) return;
+  const song = cur;
+  const request = audioRequest = new AbortController();
+  setAudioBusy(true);
+  showStatus($('#audio-state'), '음악을 가져오는 중입니다…', 'busy');
+  try {
+    const { file } = await load(request.signal);
+    const media = makeAsset(file, fileType(file, mediaTypes));
+    await preparePlayback(media);
+    if (audioRequest !== request || cur !== song) return;
+    audioRequest = null;
+    audioDialog.close();
+    startReplace(media);
+  } catch (error) {
+    if (audioRequest !== request) return;
+    audioRequest = null;
+    setAudioBusy(false);
+    showStatus($('#audio-state'), error.message, 'error');
+    if (error.status === 401) openConnect(error.message, 'warning');
+  }
+}
+
+// 악보와 마디 수는 그대로 두고 시작 시각만 다시 맞춘다. 저장은 맞춘 뒤 complete()가 한다.
+function startReplace(media) {
+  player.pause();
+  picking = null;
+  cur.edit = cur.changed = true;
+  layoutLines(cur);
+  cur.replaced = cur.media;
+  cur.media = media;
+  cur.lines = perform(cur);
+  cur.first = cur.hand = syncStart = null;
+  cur.manual = false;
+  cur.origin = { first: null, tempo: cur.tempo };
+  showStep('sync');
+}
+
+function getReplacement(link) {
+  if (!isYouTubeLink(link)) return showStatus($('#audio-state'), '유튜브 영상의 공유 링크를 넣어 주세요.', 'error');
+  const connection = savedConnection();
+  if (!connection) return openConnect('음악을 가져오려면 처음 한 번만 연결해 주세요.');
+  void takeReplacement((signal) => downloadBackingTrack(connection, link, signal));
+}
+
+on('#fix-audio', 'click', () => {
+  $('#fix-dialog').close();
+  player.pause();
+  $('#audio-link').value = '';
+  showStatus($('#audio-state'));
+  searchBox($('#audio-search'), getReplacement);
+  setAudioBusy(false);
+  audioDialog.showModal();
+});
+on('#audio-get', 'click', () => getReplacement($('#audio-link').value.trim()));
+on('#audio-pick', 'click', () => $('#audio-file').click());
+on('#audio-file', 'change', () => {
+  const file = $('#audio-file').files[0];
+  $('#audio-file').value = '';
+  if (!file) return;
+  if (!file.size || !fileType(file, mediaTypes)) return showStatus($('#audio-state'), '음악은 MP3, M4A, MP4 파일을 골라 주세요.', 'error');
+  void takeReplacement(() => ({ file }));
+});
+on('#close-audio', 'click', () => audioDialog.close());
+audioDialog.addEventListener('close', () => {
+  audioRequest?.abort();
+  audioRequest = null;
 });
 
 /* 악보에 적힌 줄(written)과, 반복 기호대로 펼친 연주 순서(lines) */
@@ -2939,10 +3084,18 @@ async function complete() {
   try {
     const score = scoreOf(song);
     const { tempo } = song;
-    await repo.savePractice(song.id, bars, loop, null, { score, tempo });
+    const { replaced, media } = song;
+    if (replaced) {
+      // 새 음원, 마디 시각, 옛 음원 지우기를 한 번에 저장한다. 실패하면 모두 그대로다.
+      const { song: old } = await repo.load(song.id);
+      const { score: _, tempo: __, draft: ___, ...rest } = old;
+      const record = { ...rest, ...score && { score }, ...tempo && { tempo }, mediaId: media.id, loop };
+      const assets = [...song.pages, media].map(({ id, mime, blob }) => ({ id, mime, blob }));
+      await repo.saveSong({ song: record, assets, bars }, old);
+    } else await repo.savePractice(song.id, bars, loop, null, { score, tempo });
     scheduleSync();
     const { score: _, tempo: __, draft, ...before } = song.song;
-    Object.assign(song, { song: { ...before, loop, ...score && { score }, ...tempo && { tempo } }, bars, loop, edit: true, changed: false });
+    Object.assign(song, { song: { ...before, loop, ...score && { score }, ...tempo && { tempo }, ...replaced && { mediaId: media.id } }, bars, loop, edit: true, changed: false, replaced: null });
     const item = songs.find((item) => item.song.id === song.id);
     item.song.loop = loop;
     item.ready = true;
@@ -3272,19 +3425,24 @@ function startEdit(fix) {
 }
 
 function cancelEdit() {
-  const { changed } = cur;
+  const { changed, media, replaced } = cur;
   const old = linesState(cur);
   const song = cur;
   const from = step;
   const oldSync = { beats, fillFrom, fillGroup, taps, resumeFrom, syncStart };
   const time = video.currentTime;
   player.pause();
+  if (replaced) {
+    cur.media = replaced;
+    cur.replaced = null;
+    mountMedia();
+  }
   showPractice();
   if (!changed) return;
   toast('고치던 것은 저장하지 않았습니다.', () => {
     if (cur !== song) return;
     player.pause();
-    Object.assign(cur, old, { changed, edit: true });
+    Object.assign(cur, old, { changed, edit: true, media, replaced });
     showStep(from);
     if (from === 'sync') {
       ({ beats, fillFrom, fillGroup, taps, resumeFrom, syncStart } = oldSync);
@@ -3298,6 +3456,7 @@ on('#open-fix', 'click', () => {
   player.pause();
   const chart = Boolean(cur.song?.chart);
   $('#fix-chart').hidden = $('#fix-chart-photo').hidden = !chart;
+  $('#fix-audio').hidden = chart || Boolean(exerciseSide(cur.song));
   for (const id of ['lines', 'marks', 'sync']) $(`#fix-${id}`).hidden = chart;
   $('#fix-dialog').showModal();
 });
@@ -6198,6 +6357,7 @@ try {
   resumeDrill();
   resumeChart();
   setInterval(tick, 1000);
+  mountSearch();
   addEventListener('online', resumeChart);
   addEventListener('online', scheduleSync);
   addEventListener('online', resumeDrill);
