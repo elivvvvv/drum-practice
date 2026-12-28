@@ -5456,7 +5456,7 @@ async function saveWeak(item, bars, weak) {
   renderWeakAll();
   renderPracticeLists();
   try {
-    if (item.song.chart) await repo.saveChartLoop(item.song.id, { weak }, bars, item.song.pageIds);
+    if (item.song.chart || item.song.printed) await repo.saveChartLoop(item.song.id, { weak }, bars, item.song.pageIds);
     else await repo.savePractice(item.song.id, bars, item.song.loop);
     scheduleSync();
   } catch (error) {
