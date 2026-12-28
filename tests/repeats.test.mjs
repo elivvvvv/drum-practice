@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { barRuns, expand, groupsOf, orderText, playedGroups, printedBars, problemOf } from '../repeats.js';
+import { barRuns, expand, groupsOf, orderText, playedGroups, printedBars, problemOf, redrawRows, repeatPasses } from '../repeats.js';
 import { linesOf } from '../timing.js';
 
 // '1:start 4:repeat' → 한 줄 4마디인 악보의 마디 번호에 기호를 붙인다.
@@ -104,4 +104,31 @@ test('마디 수가 다른 큰 칸과 일부만 연주한 칸', () => {
   assert.deepEqual(groupsOf(line).map(({ first, count, w }) => [first, count, Number(w.toFixed(3))]), [[0, 4, 0.2], [4, 3, 0.3], [7, 1, 0.5]]);
   assert.deepEqual(playedGroups(line, [2, 3, 7]).map(({ index, offset, count }) => [index, offset, count]), [[0, 0, 4], [2, 2, 1]]);
   assert.equal(groupsOf({ ...line, groups: undefined, cells: undefined }).length, 1);
+});
+
+test('회차는 줄 중간 도돌이표, 세뇨, 코다의 시작 마디에만 붙는다', () => {
+  const lines = score(16, '2:start 4:end1 4:repeat 5:end2 6:segno 7:tocoda 8:ds 12:coda');
+  const rows = expand(lines);
+  const nums = rows.flatMap(({ nums }) => nums);
+  const bars = nums.map((num) => ({ x: num }));
+  const labels = repeatPasses(lines, rows, printedBars(lines, nums, bars));
+  assert.deepEqual(nums.flatMap((num, i) => labels.has(i) ? [[num, labels.get(i)]] : []), [
+    [2, '2번 마디(시작 마디) · 1/2회째'], [2, '2번 마디(시작 마디) · 2/2회째'],
+    [6, '6번 마디(시작 마디) · 1/2회째'], [6, '6번 마디(시작 마디) · 2/2회째'],
+    [12, '12번 마디(시작 마디) · 1/1회째'],
+  ]);
+});
+
+test('다시 그린 악보로 옮길 마디는 원본 위치와 연주 순서가 모두 맞아야 한다', () => {
+  const old = score(8, '2:start 4:repeat');
+  const photo = score(8, '2:start 4:repeat');
+  const drawn = photo.map((row) => ({ ...row, pageId: 'new', y: row.y + .3 }));
+  const bars = expand(old).flatMap(({ pageId, cells }) => cells.map((cell) => ({ ...cell, pageId })));
+  const mapped = redrawRows(old, photo, drawn, false, bars);
+  assert.deepEqual(mapped.map(({ nums }) => nums), expand(old).map(({ nums }) => nums));
+  assert.ok(mapped.every(({ pageId }) => pageId === 'new'));
+  assert.equal(redrawRows(old, photo, score(8), false, bars), null, '도돌이표가 빠졌다');
+  assert.equal(redrawRows(old, [...photo].reverse(), drawn, false, bars), null, '줄 위치가 맞지 않는다');
+  assert.equal(redrawRows(old, photo, drawn, false, bars.slice(0, -1)), null, '저장된 마디 수가 다르다');
+  assert.equal(redrawRows(old, photo, drawn, false, bars.with(2, { ...bars[2], x: .02 })), null, '저장된 마디 위치가 다르다');
 });

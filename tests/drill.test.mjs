@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { validateBundle } from '../db.js';
-import { barTicks, beatsOf, drillBundle, dropBar, LEAD, METERS, readDrills, removeNote, setNote, splitBeat } from '../drill.js';
+import { barTicks, beatsOf, confirmBars, drillBundle, dropBar, LEAD, METERS, readDrills, removeNote, reviewBars, setNote, splitBeat } from '../drill.js';
 import { HEADS, layoutDrill, noteAt, pieces } from '../drill-score.js';
 import { renderDrill, wavOf, RATE } from '../drill-sound.js';
 import { barsForRange } from '../timing.js';
@@ -177,4 +177,25 @@ test('바로 치는 연습은 빠진 것 없이 읽힌다', async () => {
       assert.ok(drill.bars.every(({ notes }) => notes.length && notes.every(({ seen }) => seen)), drill.title);
     }
   }
+});
+
+test('여러 줄의 물음표를 한 번에 지우고 다음 마디나 앞에 남은 마디를 찾는다', () => {
+  const uncertain = { span: 1, notes: [note(0, 24, ['snare'], { seen: false })] };
+  const structure = { ...uncertain, check: '반복 횟수 확인', issue: '음표 확인', span: 2 };
+  const unchecked = [{ bars: [uncertain, structure] }, { bars: [uncertain, uncertain] }];
+  const issues = reviewBars(unchecked);
+  assert.deepEqual(issues.map(({ number }) => number), [1, 2, 4, 5]);
+
+  const { changed, next } = confirmBars(unchecked, issues.slice(1, 3));
+  assert.deepEqual([...changed.keys()], [0, 1]);
+  assert.equal(next.number, 5);
+  assert.equal(changed.get(0).bars[1].check, structure.check);
+  assert.equal(changed.get(0).bars[1].issue, undefined);
+  assert.equal(changed.get(1).bars[0].notes[0].seen, true);
+  assert.equal(unchecked[1].bars[0].notes[0].seen, false, '이전 줄을 그대로 되돌릴 수 있다');
+
+  const partial = unchecked.map((row, i) => changed.get(i) ?? row);
+  const last = confirmBars(partial, [next]);
+  assert.equal(last.next.number, 1);
+  assert.equal(confirmBars([partial[0], last.changed.get(1)], [last.next]).next, undefined);
 });

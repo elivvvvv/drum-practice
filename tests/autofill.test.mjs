@@ -148,16 +148,31 @@ function song(first, counts, tail) {
   return [peaks, strength, fps, counts, { bpm: 120, beats: 4 }, duration];
 }
 
-test('남는 시간이 적은 곡은 첫 박을 짐작하고, 그렇지 않으면 짐작하지 않는다', () => {
+test('긴 전주와 후주, 못갖춘마디에서도 유일한 첫 박을 짐작한다', () => {
   const near2 = (a, b) => assert.ok(a !== null && Math.abs(a - b) < 0.1, `${a} != ${b}`);
   near2(guessFirst(...song(1.5, [4, 4, 4, 4], 0.5), false), 1.5);
   near2(guessFirst(...song(-1, [1, 4, 4, 4], 1), true), -1);
   assert.ok(guessFirst(...song(-1, [1, 4, 4, 4], 1), false) >= 0);
-  assert.equal(guessFirst(...song(1.5, [4, 4, 4, 4], 20), false), null);
+  near2(guessFirst(...song(1.5, [4, 4, 4, 4], 20), false), 1.5);
+  const long = song(13.5, [4, 3, 5, 4], 19);
+  long[0].fill(0.07, 0, 1350);
+  long[0].fill(0.08, 4550);
+  for (let i = 21; i < 1350; i += 54) long[1][i] = 10;
+  for (let i = 4567; i < long[1].length; i += 56) long[1][i] = 10;
+  near2(guessFirst(...long, false), 13.5);
   assert.equal(guessFirst(...song(1.5, [4], 0.5), false), null);
   const short = song(1.5, [4, 4], 0);
   short[5] = 10;
   assert.equal(guessFirst(...short, false), null);
+});
+
+test('무음이거나 비슷한 시작이 여럿이면 첫 박을 짐작하지 않는다', () => {
+  const [peaks, strength, ...timing] = song(0, [4, 4, 4], 20);
+  peaks.fill(0.2);
+  assert.equal(guessFirst(peaks, strength, ...timing, false), null);
+  peaks.fill(0);
+  strength.fill(0);
+  assert.equal(guessFirst(peaks, strength, ...timing, false), null);
 });
 
 test('드릴은 파일을 그대로 보내고, 드릴 말로 알리고, 시간이 지나 깨어나도 한 번 더 묻는다', async (t) => {

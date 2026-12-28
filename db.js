@@ -169,18 +169,22 @@ export async function openRepo() {
   db.onversionchange = () => db.close();
 
   // 곡의 마디를 비우고 새 내용을 한 트랜잭션으로 쓴다. 실패하면 모두 되돌린다.
-  async function replaceSong(songId, write) {
+  async function replaceSong(songId, write, { expectedBars, preserve = false } = {}) {
     const tx = db.transaction(['songs', 'assets', 'bars'], 'readwrite');
     const done = finished(tx);
     const stores = { songs: tx.objectStore('songs'), assets: tx.objectStore('assets'), bars: tx.objectStore('bars') };
     const song = stores.songs.get(songId);
-    const oldIds = stores.bars.index('songId').getAllKeys(songId);
+    const index = stores.bars.index('songId');
+    const oldBars = expectedBars ? index.getAll(songId) : index.getAllKeys(songId);
     let failure;
 
     // 요청 콜백 안에서 쓰기를 등록해 같은 트랜잭션을 사용한다.
-    oldIds.onsuccess = () => {
+    oldBars.onsuccess = () => {
       try {
-        for (const id of oldIds.result) stores.bars.delete(id);
+        if (expectedBars && JSON.stringify(oldBars.result.sort((a, b) => a.start - b.start)) !== JSON.stringify(expectedBars)) {
+          throw new Error('다른 화면에서 마디 시각이 바뀌었습니다. 곡을 다시 열어 주세요.');
+        }
+        if (!preserve) for (const bar of oldBars.result) stores.bars.delete(expectedBars ? bar.id : bar);
         write(stores, song.result);
       } catch (error) {
         failure = error;
@@ -278,19 +282,22 @@ export async function openRepo() {
     },
 
     // 같은 ID의 곡이 있으면 바꾸고, 더 쓰지 않는 파일을 지운다.
-    async saveSong(bundle, expected) {
+    async saveSong(bundle, expected, expectedBars) {
       validateBundle(bundle);
       const { song, assets, bars } = bundle;
-      await replaceSong(song.id, (stores, old) => {
+      const originalId = expected?.id ?? song.id;
+      const preserve = originalId !== song.id;
+      await replaceSong(originalId, (stores, old) => {
         if (expected && JSON.stringify(old) !== JSON.stringify(expected)) {
           throw new Error('다른 화면에서 이 곡이 바뀌었습니다. 곡을 다시 열어 주세요.');
         }
-        const kept = new Set(old ? assetIdsOf(old) : []);
+        const kept = new Set(old && !preserve ? assetIdsOf(old) : []);
         for (const asset of assets) if (!kept.delete(asset.id)) stores.assets.add(asset);
         for (const id of kept) stores.assets.delete(id);
         for (const bar of bars) stores.bars.add(bar);
-        stores.songs.put(song);
-      });
+        if (preserve) stores.songs.add(song);
+        else stores.songs.put(song);
+      }, { expectedBars, preserve });
     },
 
     async deleteSong(songId) {

@@ -154,6 +154,20 @@ export function printedBars(written, nums, bars) {
   return printed;
 }
 
+export function repeatPasses(written, rows, printed) {
+  const starts = new Set(sectionsOf(flatten(written)).map(({ start }) => start + 1));
+  for (const { via, nums } of rows) {
+    if (via === 'ds' || via === 'dc' || via === 'coda') starts.add(nums[0]);
+  }
+  const labels = new Map();
+  for (const num of starts) {
+    const positions = printed[num - 1].positions;
+    positions.forEach((index, pass) =>
+      labels.set(index, `${num}번 마디(시작 마디) · ${pass + 1}/${positions.length}회째`));
+  }
+  return labels;
+}
+
 export function barRuns(nums) {
   const runs = [];
   for (const num of nums) {
@@ -204,4 +218,35 @@ export function problemOf(lines) {
     if (ends[0].at < endings[0].at || (endings.length > 1 && endings[0].until === Infinity)) return '1번 괄호가 끝나는 마디에 도돌이표 끝을 넣어 주세요.';
   }
   return '';
+}
+
+// 사진의 같은 줄과 같은 마디를 가리키고, 연주 순서도 같아야 시각을 옮긴다.
+export function redrawRows(written, photo, drawn, again, bars) {
+  if (problemOf(photo) || problemOf(written) || problemOf(drawn)) return null;
+  if (!written.length && !bars.length) return expand(drawn, again);
+
+  const nearby = (a, b) => {
+    const overlap = (start, size, other, otherSize) =>
+      Math.min(start + size, other + otherSize) - Math.max(start, other);
+    return overlap(a.x, a.w, b.x, b.w) >= Math.max(a.w, b.w) * 0.55 &&
+      overlap(a.y, a.h, b.y, b.h) >= Math.min(a.h, b.h) * 0.65;
+  };
+  if (written.length !== photo.length || photo.length !== drawn.length ||
+      written.some((line, i) => {
+        const read = photo[i];
+        return line.pageId !== read.pageId || line.count !== read.count || read.count !== drawn[i].count ||
+          !cellsOf(line).every((cell, j) => nearby(cell, cellsOf(read)[j]));
+      })) return null;
+
+  const before = expand(written, again);
+  const after = expand(drawn, again);
+  if (before.length !== after.length || before.some(({ nums, via }, i) =>
+    nums.join() !== after[i].nums.join() || via !== after[i].via)) return null;
+
+  if (bars.length) {
+    const cells = before.flatMap(({ pageId, cells }) => cells.map((cell) => ({ ...cell, pageId })));
+    if (bars.length !== cells.length || bars.some((bar, i) =>
+      bar.pageId !== cells[i].pageId || !nearby(bar, cells[i]))) return null;
+  }
+  return after;
 }

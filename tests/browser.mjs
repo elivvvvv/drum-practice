@@ -400,16 +400,17 @@ window.makePage = (rows = 5, w = 1000, h = 1400, positions, title) => {
   }
   return new Promise((r) => c.toBlob(r, 'image/png'));
 };
-window.makeSound = (sec, clicks = true) => {
+window.makeSound = (sec, clicks = true, bpm = 120) => {
   const rate = 8000, data = new DataView(new ArrayBuffer(44 + sec * rate));
   const str = (o, s) => [...s].forEach((ch, i) => data.setUint8(o + i, ch.charCodeAt()));
   str(0, 'RIFF'); data.setUint32(4, 36 + sec * rate, true); str(8, 'WAVEfmt '); data.setUint32(16, 16, true); data.setUint16(20, 1, true); data.setUint16(22, 1, true);
   data.setUint32(24, rate, true); data.setUint32(28, rate, true); data.setUint16(32, 1, true); data.setUint16(34, 8, true); str(36, 'data'); data.setUint32(40, sec * rate, true);
+  const beat = 60 * rate / bpm;
   let seed = 1101;
   for (let i = 0; i < sec * rate; i++) {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     const noise = (seed / 2 ** 32 - .5) * 4;
-    const click = clicks && i % 4000 < 300 ? 60 * Math.sin(i * .5) : 0;
+    const click = clicks && i % beat < 300 ? 60 * Math.sin(i * .5) : 0;
     data.setUint8(44 + i, 128 + noise + click);
   }
   return new Blob([data.buffer], { type: 'audio/mpeg' });
@@ -1064,6 +1065,7 @@ async function newSong() {
     ? Promise.resolve(new Response(null, { status: 404 })) : previous(url, options))(fetch)`);
   await tap('#step-next');
   await until(`document.querySelector('#sheet-fallback').checkVisibility()`);
+  await run(`window.confirm = () => true;`);
   await tap('#sheet-fallback');
   await until(`document.querySelector('#paper').checkVisibility()`);
   await check('줄 표시 전');
@@ -1316,6 +1318,7 @@ async function aiFill() {
   await run(`pick('#media', [new File([makeSound(45)], 'AI 곡.wav', { type: 'audio/wav' })])`);
   await run(`(() => { const n = document.querySelector('#media'); if (!document.querySelector('#title').value) { pick('#media', [new File([makeSound(45)], 'AI 곡.mp3', { type: 'audio/mpeg' })]); } })()`);
   await until(`!document.querySelector('#title-field').hidden`);
+  await run(`window.confirm = () => true;`);
   await tap('#sheet-fallback');
   await until(`document.querySelector('#paper').checkVisibility()`);
   const boxes = () => run(`[...document.querySelectorAll('.box b')].map((node) => node.textContent)`);
@@ -1371,22 +1374,14 @@ async function aiFill() {
   await tap('#step-next');
   await until(`document.querySelector('#step').dataset.step === 'sync'`);
   assert.equal(await run(`document.querySelector('#bpm').value`), '100');
-  // 45초 음원에 13마디(31.2초)라 첫 박은 짐작하지 않고 직접 치게 둔다.
-  await until(`document.querySelector('#toast').textContent.includes('첫 박에 한 번만')`);
+  // 120 BPM 음원에서 100 BPM 조율의 첫 박을 채우거나 빠르기를 바꾸지 않는다.
+  await waveReady();
   assert.equal(await run(`document.querySelector('#step-next').hidden`), true);
+  assert.equal(await run(`document.querySelector('#ai-first').hidden`), true);
+  assert.equal(await run(`document.querySelector('#bpm').value`), '100');
   await check('AI 첫 박 화면');
-  assert.equal(await run(`document.querySelector('#ai-first').hidden`), true, '남는 시간이 많으면 짐작하지 않는다');
-  // 마디가 음원을 거의 채우면 짐작하고, 마디 수를 고치면 다시 짐작한다.
-  await typeBpm(70);
-  await until(`!document.querySelector('#ai-first').hidden`);
   await tap('#step-back');
   assert.deepEqual(await boxes(), ['1', '2?', '3'], '줄 화면으로 돌아와도 표시가 남는다');
-  await run(`document.querySelector('.box button').click()`);
-  await tap('#step-next');
-  await until(`document.querySelector('#step').dataset.step === 'sync'`);
-  assert.equal(await run(`document.querySelector('#ai-first').hidden`), true, '줄을 지우면 마디가 모자라 짐작하지 않는다');
-  assert.equal(await run(`document.querySelector('#bpm').value`), '70', '직접 고친 BPM은 그대로');
-  await tap('#step-back');
   // 줄을 못 찾으면 이유를 보여 주고 단추가 돌아온다.
   while (await run(`document.querySelectorAll('.box').length`)) await run(`document.querySelector('.box button').click()`);
   await run(`aiReply = { state: { state: 'done', score: { bpm: 100, beats: 4, lines: [] } } }`);
@@ -1461,6 +1456,7 @@ async function playbackCopy() {
   const gotMusic = () => until(`document.querySelector('#youtube-state').textContent.startsWith('✓')`);
   const toLines = async () => {
     const fallback = await run(`document.querySelector('#sheet-fallback').checkVisibility()`);
+    if (fallback) await run(`window.confirm = () => true;`);
     await tap(fallback ? '#sheet-fallback' : '#step-next');
     await until(`document.querySelector('#paper').checkVisibility()`);
   };
@@ -2174,18 +2170,18 @@ async function bpmCheck() {
   await run(`(async () => {
     const repo = await (await import('./db.js')).openRepo();
     const page = { id: crypto.randomUUID(), mime: 'image/png', blob: await makePage(1) };
-    const media = { id: crypto.randomUUID(), mime: 'audio/mpeg', blob: makeSound(60) };
-    const step = 240 / 118;
+    const media = { id: crypto.randomUUID(), mime: 'audio/mpeg', blob: makeSound(60, true, 144) };
+    const step = 240 / 127;
     const bars = Array.from({ length: 24 }, (_, i) => ({ id: crypto.randomUUID(), pageId: page.id,
       x: .05 + i % 4 * .225, y: .1 + Math.floor(i / 4) * .13, w: .225, h: .08, start: 4 + i * step, end: i === 23 ? 4 + 24 * step : null, joinsNext: true }));
     const song = { id: crypto.randomUUID(), title: '${title}', pageIds: [page.id], mediaId: media.id,
-      loop: { a: null, b: null, rate: 1, prepSec: 0 }, tempo: { bpm: 118, beats: 4 } };
+      loop: { a: null, b: null, rate: 1, prepSec: 0 }, tempo: { bpm: 127, beats: 4 } };
     await repo.addAll([{ song, assets: [page, media], bars: bars.map((bar) => ({ ...bar, songId: song.id })) }]);
   })()`);
   if (view === '전화') await resize(375, height);
   await open();
   await openSong(title);
-  const shown = () => run(`document.querySelector('#bpm-check').checkVisibility()`);
+  const shown = () => run(`document.querySelector('#bpm-check button').checkVisibility()`);
   const bars = async () => (await stored(title)).bars.map(({ start }) => start).sort((a, b) => a - b);
   const before = await stored(title);
   await tap('#open-fix');
@@ -2193,32 +2189,35 @@ async function bpmCheck() {
   await ready();
   await waveReady();
   await until(`document.querySelector('#bpm-check').checkVisibility()`);
-  assert.equal(await text('#bpm-check span'), '음원은 120입니다');
-  assert.equal(await text('#bpm-check button'), '120으로 바꾸기');
+  assert.equal(await text('#bpm-check span'), '음원 원템포 144 BPM');
+  assert.equal(await text('#bpm-check button'), '144로 바꾸기');
   await check('음원과 다른 BPM');
   assert.deepEqual(await stored(title), before, '누르기 전에는 아무것도 바꾸지 않는다');
   await tap('#bpm-check button');
-  assert.equal(await run(`document.querySelector('#bpm').value`), '120');
+  assert.equal(await run(`document.querySelector('#bpm').value`), '144');
   assert.equal(await shown(), false);
   await toastClear();
   await tap('#toast button');
-  assert.equal(await run(`document.querySelector('#bpm').value`), '118');
+  assert.equal(await run(`document.querySelector('#bpm').value`), '127');
   assert.equal(await shown(), true);
-  await typeBpm(121);
-  assert.equal(await text('#bpm-check button'), '120으로 바꾸기');
-  await typeBpm(60);
+  await typeBpm(142);
+  assert.equal(await text('#bpm-check button'), '144로 바꾸기');
+  await typeBpm(72);
   assert.equal(await shown(), false, '절반 BPM에는 권하지 않는다');
-  await typeBpm(118);
+  await typeBpm(288);
+  assert.equal(await shown(), false, '두 배 BPM에는 권하지 않는다');
+  await typeBpm(127);
   await tap('#bpm-check button');
   await tap('#step-next');
   await until(`!document.querySelector('#practice').hidden`);
-  near(await bars(), Array.from({ length: 24 }, (_, i) => 4 + i * 2), 0.001);
+  near(await bars(), Array.from({ length: 24 }, (_, i) => 4 + i * 240 / 144), 0.001);
   await tap('#open-fix');
   await tap('#fix-sync');
   await ready();
   await waveReady();
   await wait(300);
-  assert.equal(await shown(), false, '맞는 BPM에는 알림이 없다');
+  assert.equal(await shown(), false, '같은 BPM이면 바꾸기 버튼을 숨긴다');
+  assert.equal(await text('#bpm-check span'), '음원 원템포 144 BPM');
   await tap('#step-back');
   await tap('#back-to-songs');
   if (view === '전화') await resize(width, height);
@@ -5566,12 +5565,18 @@ async function repeatBarTaps() {
     await until(`${playState} && ${full} && !document.querySelector('#video').paused`);
     await at(first(16) + .1);
     await current(13);
-    assert.equal(await text('#score-pass'), '코다 · 13번 마디 · 1/2회째');
+    assert.equal(await text('#score-pass'), '13번 마디(시작 마디) · 1/2회째');
     const size = async () => (await positions('#sheet', '#sheet .page img')).map(({ width, height }) => [width, height]);
     const before = await size();
     await at(first(17) + .1);
-    await until(`document.querySelector('#score-pass').textContent === '13번 마디 · 2/2회째'`);
+    await until(`document.querySelector('#score-pass').textContent === '13번 마디(시작 마디) · 2/2회째'`);
     assert.deepEqual(await size(), before, '같은 마디에서 차례만 바뀌어도 표시하고 악보 크기는 유지한다');
+    await at(first(18) + .1);
+    await current(14);
+    assert.equal(await text('#score-pass'), '', '코다 다음 마디는 회차를 표시하지 않는다');
+    await at(first(12) + .1);
+    await current(2);
+    assert.equal(await text('#score-pass'), '', '여러 번 연주되는 구간 중간 마디도 회차를 표시하지 않는다');
     await tap('#play-toggle');
 
     await scrubTo(first(0));
@@ -5612,7 +5617,7 @@ async function repeatBarTaps() {
     await hit(1);
     await current(1);
     assert.equal(await text('#loop-toggle'), '반복 끄기', '재생 중에도 반복 안의 2회째로 이동한다');
-    assert.equal(await text('#score-pass'), '1번 마디 · 2/3회째');
+    assert.equal(await text('#score-pass'), '1번 마디(시작 마디) · 2/3회째');
     await hit(13);
     await current(13);
     assert.equal(await text('#loop-toggle'), '마디 반복');
@@ -6645,17 +6650,9 @@ async function searchAndReplace() {
   await until(`document.querySelector('#take-page').checkVisibility() && !document.querySelector('#page-search').checkVisibility()`);
 }
 
-async function printedSong() {
-  const title = '사진 악보 다시 그리기';
-  const oldTitle = '예전 사진 악보';
-  const oldId = 'old-photo-fixture';
-  const ink = [{ color: '#d3261c', points: [[100, 100, 2], [130, 100, 2]] }];
-  const click = (selector) => run(`document.querySelector(${JSON.stringify(selector)}).click()`);
-  const visible = (selector) => run(`document.querySelector(${JSON.stringify(selector)}).checkVisibility()`);
-  const connection = 'drum-practice.youtube-connection';
-
-  const mock = (meterChanged = false) => run(`(() => {
-    localStorage.setItem('${connection}', 'https://sheet-test.example/drum#test');
+const sheetConnection = 'drum-practice.youtube-connection';
+const mockPrinted = ({ meterChanged = false, checks = false } = {}) => run(`(() => {
+    localStorage.setItem('${sheetConnection}', 'https://sheet-test.example/drum#test');
     window.sheetFetch ??= fetch;
     window.sheetRequests = [];
     const measure = (left, right, bars, marks = [], symbol = '') => ({ left, right, bars, marks, symbol });
@@ -6682,12 +6679,20 @@ async function printedSong() {
         meter: '4/4', meterChanged: ${meterChanged}, bpm: 120, beats: 4, lines,
       } });
       if (link.endsWith('/notes')) return Response.json({ state: 'done', sheetnotes: { meter: '4/4', lines: [
-        { number: 1, bars: [{ number: 1, notes: notes(['kick']) }, { number: 2, notes: notes(['snare'], 72) }] },
-        { number: 2, bars: [{ number: 1, notes: notes([]) }, { number: 2, notes: notes(['hihat']) }] },
+        { number: 1, bars: [{ number: 1, notes: notes(['kick']).map((note) => ({ ...note, seen: !${checks} })) }, { number: 2, notes: notes(['snare'], 72) }] },
+        { number: 2, bars: [{ number: 1, notes: notes([]) }, { number: 2, notes: notes(['hihat']).map((note) => ({ ...note, seen: !${checks} })) }] },
       ] } });
       return new Response(null, { status: 503 });
     };
   })()`);
+
+async function printedSong() {
+  const title = '사진 악보 다시 그리기';
+  const oldTitle = '예전 사진 악보';
+  const oldId = 'old-photo-fixture';
+  const ink = [{ color: '#d3261c', points: [[100, 100, 2], [130, 100, 2]] }];
+  const click = (selector) => run(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const visible = (selector) => run(`document.querySelector(${JSON.stringify(selector)}).checkVisibility()`);
   const addPhotoAndMusic = async (name, scan = false) => {
     await tap('#new-song');
     await run(`makePage(3).then((blob) => pick('${scan ? '#capture-page' : '#pages'}', [new File([blob], '사진.png', { type: 'image/png' })]))`);
@@ -6715,7 +6720,7 @@ async function printedSong() {
     await repo.addAll([{ song, assets: [page, media], bars }]);
   })()`);
   const old = await stored(oldTitle);
-  await mock();
+  await mockPrinted();
   await addPhotoAndMusic(title, true);
   await until(`document.querySelector('#sheet-reference canvas').width > 0 && document.querySelector('#sheet-reference').checkVisibility()`);
   assert.equal(await stored(title), null, '확인하기 전에는 곡을 저장하지 않는다');
@@ -6770,7 +6775,7 @@ async function printedSong() {
     const bars = ${JSON.stringify(first.bars)};
     const [{ x, y, w, h }] = bars;
     await repo.saveChartLoop(song.id, { weak: [{ page: 0, x: x + w / 2, y: y + h / 2 }] }, bars, song.pageIds);
-    localStorage.removeItem('${connection}');
+    localStorage.removeItem('${sheetConnection}');
   })()`);
   await open();
   await openSong(title);
@@ -6849,7 +6854,7 @@ async function printedSong() {
 
   // 검색한 노래로 시작해도 음원과 곡 이름을 지닌 채 사진 악보를 그린다.
   await open();
-  await mock();
+  await mockPrinted();
   await tap('#new-song');
   await run(`(() => { const box = document.querySelector('#page-search-box'); box.querySelector('input').value = '노래'; box.querySelector('button').click(); })()`);
   await until(`document.querySelector('#page-search-box li button')`);
@@ -6876,16 +6881,236 @@ async function printedSong() {
   })()`), ['audio/mpeg', true]);
   await click('#step-exit');
 
-  await mock(true);
+  await mockPrinted({ meterChanged: true });
   await addPhotoAndMusic('박자 바뀌는 곡');
   await until(`document.querySelector('#sheet-fallback').checkVisibility()`);
   assert.match(await text('#step-state'), /박자가 바뀌/);
   assert.deepEqual(await run(`sheetRequests.map(([kind]) => kind)`), ['score']);
+  await run(`window.confirm = (message) => { window.fallbackPrompt = message; return false; };`);
   await tap('#sheet-fallback');
+  assert.equal(await run('fallbackPrompt'), '다시 그리지 않고 원본 사진으로 저장할까요?');
+  assert.equal(await stored('박자 바뀌는 곡'), null);
+  assert.equal(await run(`document.querySelector('#title').value`), '박자 바뀌는 곡');
+  await run(`window.confirm = () => true;
+    const fallback = document.querySelector('#sheet-fallback');
+    fallback.click(); fallback.click();`);
   await until(`document.querySelector('#paper').checkVisibility()`);
   assert.equal((await stored('박자 바뀌는 곡')).song.printed, undefined);
   await click('#step-exit');
-  await run(`localStorage.removeItem('${connection}'); window.fetch = sheetFetch;`);
+  await run(`localStorage.removeItem('${sheetConnection}'); window.fetch = sheetFetch;`);
+}
+
+async function photoRedraw() {
+  const title = '저장한 사진 다시 그리기';
+  const inkTitle = '필기 있는 사진 다시 그리기';
+  const click = (selector) => run(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const visible = (selector) => `document.querySelector(${JSON.stringify(selector)}).checkVisibility()`;
+  const review = () => until(visible('#sheet-reference'));
+  const begin = async () => {
+    await click('#open-fix');
+    await click('#fix-redraw');
+  };
+  await open();
+  await run(`(async () => {
+    const repo = await (await import('./db.js')).openRepo();
+    const { expand } = await import('./repeats.js');
+    for (const [title, ink] of [[${JSON.stringify(title)}, false], [${JSON.stringify(inkTitle)}, true]]) {
+      const page = { id: crypto.randomUUID(), mime: 'image/png', blob: await makePage(2) };
+      const media = { id: crypto.randomUUID(), mime: 'audio/mpeg', blob: makeSound(35) };
+      const id = crypto.randomUUID();
+      const box = { pageId: page.id, x: .085, w: .835, h: .156 };
+      const lines = [
+        { ...box, y: .192, count: 2, marks: [{ bar: 0, kind: 'start' }, { bar: 1, kind: 'repeat' }] },
+        { ...box, y: .492, count: 3,
+          cells: [[.085, .2175], [.3025, .2175], [.52, .4]].map(([x, w]) => ({ x, w, y: .492, h: .156 })) },
+      ];
+      const bars = expand(lines).flatMap(({ cells }) => cells).map((cell, i) => ({ ...cell,
+        id: crypto.randomUUID(), songId: id, pageId: page.id, start: 1 + i * 2, end: i === 6 ? 15 : null, joinsNext: true,
+      }));
+      const notes = { [page.id]: [{ color: '#d3261c', points: [[100, 100, 2], [130, 100, 2]] }] };
+      await repo.addAll([{ song: { id, title, pageIds: [page.id], mediaId: media.id, tempo: { bpm: 120, beats: 4 },
+        score: { lines }, loop: { a: 1, b: 5, rate: 1, prepSec: 0 }, ...ink && { notes } }, assets: [page, media], bars }]);
+    }
+  })()`);
+  await resize(820, 1180);
+  await open();
+  await mockPrinted({ checks: true });
+  await run(`window.confirm = () => true;`);
+  await openSong(title);
+  await practiceReady();
+  const original = await stored(title);
+  await begin();
+  await until(visible('#redraw-dialog'));
+  await click('#redraw-cancel');
+  assert.deepEqual(await stored(title), original);
+
+  await begin();
+  await review();
+  assert.match(await text('#sheet-warning-count'), /3개/);
+  await click('#sheet-warning-list button');
+  await click('#sheet-confirm-bar');
+  assert.match(await text('#drill-note'), /^2마디/);
+  await click('#sheet-undo-confirmation');
+  assert.match(await text('#sheet-warning-count'), /3개/);
+  await click('#sheet-select');
+
+  // 악보를 가로로 끌어 두 마디를 잡고, 목록에서 줄을 넘어 세 마디를 잡는다.
+  const ends = await run(`(() => {
+    const box = document.querySelector('#drill-score canvas').getBoundingClientRect();
+    return [.23, .70].map((x) => [box.x + box.width * x, box.y + box.height * .5]);
+  })()`);
+  await mouse('mousePressed', ends[0]);
+  await mouse('mouseMoved', ends[1]);
+  await mouse('mouseReleased', ends[1]);
+  assert.equal(await text('#sheet-selected-count'), '2마디');
+  const from = await center('#sheet-warning-list li:first-child .selection-handle');
+  const to = await center('#sheet-warning-list li:last-child .selection-handle');
+  const finger = (type, point) => send('Input.dispatchTouchEvent', { type, touchPoints: point ? [{ x: point[0], y: point[1] }] : [] });
+  await finger('touchStart', from);
+  await finger('touchMove', to);
+  await finger('touchEnd');
+  assert.equal(await text('#sheet-selected-count'), '3마디');
+  assert.equal(await run(`document.querySelectorAll('#sheet-warning-list [aria-pressed="true"]').length`), 3);
+  await click('#sheet-confirm-selection');
+  assert.equal(await run(visible('#sheet-warnings')), false);
+  assert.match(await text('#chart-edit-state'), /모두 확인/);
+  await click('#sheet-undo-confirmation');
+  assert.match(await text('#sheet-warning-count'), /3개/);
+
+  // 곡 메타데이터가 같아도 새 마디 시각이 생겼으면 이전 작업은 커밋할 수 없다.
+  await run(`(async () => {
+    const repo = await (await import('./db.js')).openRepo();
+    const bundle = await repo.load(${JSON.stringify(original.song.id)});
+    bundle.bars[1].start += .02;
+    await repo.saveSong(bundle);
+  })()`);
+  const concurrent = await stored(title);
+  await click('#drill-save');
+  await until(`document.querySelector('#chart-edit-state').textContent.includes('마디 시각이 바뀌었습니다')`);
+  assert.deepEqual(await stored(title), concurrent);
+  await click('#drill-list-back');
+  await practiceReady();
+
+  const best = { [original.song.id]: { whole: 65 } };
+  await click('#back-to-songs');
+  await run(`localStorage.setItem('drum-practice.best', ${JSON.stringify(JSON.stringify(best))});`);
+  await open();
+  await mockPrinted();
+  await run(`window.confirm = () => true;`);
+  await openSong(title);
+  await practiceReady();
+  await begin();
+  await review();
+  await click('#drill-save');
+  await until(`document.querySelector('#toast span').textContent.includes('다시 그려 저장')`);
+  const saved = await stored(title);
+  assert.equal(saved.song.id, original.song.id);
+  assert.equal(saved.song.mediaId, original.song.mediaId);
+  assert.deepEqual(saved.song.printed.sourceIds, original.song.pageIds);
+  assert.deepEqual(saved.song.tempo, original.song.tempo);
+  assert.deepEqual(saved.song.loop, original.song.loop);
+  const timing = (entry) => entry.bars.map(({ id, start, end }) => [id, start, end]);
+  assert.deepEqual(timing(saved), timing(concurrent));
+  assert.deepEqual(await run(`JSON.parse(localStorage.getItem('drum-practice.best'))`), best);
+
+  await click('#back-to-songs');
+  await openSong(inkTitle);
+  await practiceReady();
+  const annotated = await stored(inkTitle);
+  await begin();
+  await review();
+  await click('#drill-save');
+  await until(`document.querySelector('#toast span').textContent.includes('(새 악보)')`);
+  const copy = await stored(inkTitle + ' (새 악보)');
+  assert.ok(copy?.song.printed);
+  assert.notEqual(copy.song.id, annotated.song.id);
+  assert.deepEqual(await stored(inkTitle), annotated);
+  await click('#back-to-songs');
+  await run(`localStorage.removeItem('${sheetConnection}'); window.fetch = sheetFetch;`);
+  await resize(width, height);
+}
+
+async function autoFirst() {
+  const title = '긴 전주와 후주 첫 박';
+  const click = (selector) => run(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const visible = (selector) => `document.querySelector(${JSON.stringify(selector)}).checkVisibility()`;
+  const pausedDecode = () => run(`(() => {
+    const context = OfflineAudioContext.prototype;
+    window.realDecode ??= context.decodeAudioData;
+    window.resumeDecode = null;
+    context.decodeAudioData = function (buffer) {
+      return new Promise((resume) => { window.resumeDecode = resume; }).then(() => realDecode.call(this, buffer));
+    };
+  })()`);
+  const create = async (name) => {
+    await click('#new-song');
+    await run(`makePage(2).then((blob) => pick('#pages', [new File([blob], '사진.png', { type: 'image/png' })]))`);
+    await until(`document.querySelectorAll('#page-list li').length === 1`);
+    await click('#step-next');
+    await run(`(async () => {
+      const data = new Uint8Array(await makeSound(36, false).arrayBuffer());
+      for (let i = 0; i < data.length - 44; i++) {
+        const sec = i / 8000;
+        const level = sec < 10 || sec >= 24 ? .015 : sec < 14 || sec >= 18 ? .12 : .54;
+        data[i + 44] = 128 + 126 * (level + (sec % .5 < .028 ? .15 : 0)) * Math.sin(i * .62);
+      }
+      pick('#media', [new File([data], ${JSON.stringify(name + '.wav')}, { type: 'audio/wav' })]);
+    })()`);
+    await until(visible('#title-field'));
+    await click('#step-next');
+    await until(visible('#sheet-reference'));
+    await run(`window.confirm = () => true;`);
+    await click('#drill-save');
+  };
+  await open();
+  await mockPrinted();
+  await pausedDecode();
+  await create(title);
+  await ready();
+  assert.equal(await run(visible('#ai-first')), false);
+  await until('Boolean(window.resumeDecode)');
+  await run('resumeDecode()');
+  await until(visible('#ai-first'));
+  near([await run(`document.querySelector('#first').valueAsNumber`)], [10], .08);
+  await until(`(async () => {
+    const repo = await (await import('./db.js')).openRepo();
+    return (await repo.list()).find(({ title }) => title === ${JSON.stringify(title)}).draft.lines[0].start !== null;
+  })()`);
+  await click('#ai-first button');
+  await ready();
+  assert.equal(await run(visible('#ai-first')), false);
+  await click('#step-back');
+  await until(visible('#sheet-reference'));
+  await click('#drill-list-back');
+  await ready();
+  assert.equal(await run(visible('#ai-first')), false, '되돌린 첫 박을 다시 넣지 않는다');
+  await click('#step-exit');
+
+  await open();
+  await mockPrinted();
+  await openSong(title);
+  await ready();
+  await waveReady();
+  assert.equal(await run(visible('#ai-first')), false, '저장된 곡을 다시 열 때에는 넣지 않는다');
+  await click('#step-exit');
+
+  await pausedDecode();
+  await create(title + ' 손으로 맞춘 버전');
+  await ready();
+  await click('#sync-play');
+  await until(`!document.querySelector('#video').paused`);
+  await at(8);
+  await click('#pad');
+  await until(visible('#first'));
+  const first = await run(`document.querySelector('#first').valueAsNumber`);
+  await until('Boolean(window.resumeDecode)');
+  await run('resumeDecode()');
+  await waveReady();
+  assert.equal(await run(visible('#ai-first')), false);
+  assert.equal(await run(`document.querySelector('#first').valueAsNumber`), first);
+  await click('#step-exit');
+  await run(`OfflineAudioContext.prototype.decodeAudioData = realDecode;
+    localStorage.removeItem('${sheetConnection}'); window.fetch = sheetFetch;`);
 }
 
 async function beginPhotoOnly(title) {
@@ -7037,7 +7262,7 @@ try {
   await resize(width, height);
   await open();
   await touchSettings();
-  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, searchAndReplace, printedSong, marks, noAudio].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, searchAndReplace, printedSong, marks, noAudio, photoRedraw, autoFirst].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }
