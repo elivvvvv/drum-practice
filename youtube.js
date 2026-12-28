@@ -23,7 +23,7 @@ export function isDrillLink(link) {
     /^https:\/\/(?:www\.)?instagram\.com(?::443)?\/(?:p|reels?)\/[\w-]+/i.test(link));
 }
 
-const downloadFailed = '음원을 받지 못했습니다. 영상 링크를 확인하고 다시 시도해 주세요.';
+const downloadFailed = '음원을 받지 못했습니다. 다시 누르거나 다른 영상을 골라 주세요.';
 // 서버가 아직 옛 버전이면 M4A를 청해도 MP3로 답한다.
 const extensions = { 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3' };
 const serverErrors = new Map([

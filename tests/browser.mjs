@@ -6525,6 +6525,8 @@ async function practiceList() {
   assert.deepEqual(await run(`[...document.querySelectorAll('#chain-items .order')].slice(0, 2).map((node) => node.textContent)`), ['2', '1']);
   await check('골라서 이어 치기');
   await tap('#chain-start');
+  await until(`document.querySelector('#chain-now').textContent === '4'`, '한 마디 세기 시작');
+  assert.equal(await run(`document.querySelector('#chain-paper').childElementCount`), 1);
   await until(`/^1\\/2 · /.test(document.querySelector('#chain-now').textContent)`);
   await check('이어 치는 중');
   await tap('#chain-stop');

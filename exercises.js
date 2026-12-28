@@ -58,6 +58,13 @@ export function swipeRow(row, label, remove) {
   Object.assign(button, { type: 'button', className: 'swipe-delete', textContent: '지우기', hidden: true });
   button.setAttribute('aria-label', `${label} 지우기`);
   const open = (value) => {
+    if (value) {
+      const previous = row.closest('.screen')?.querySelector('.swiped');
+      if (previous && previous !== row) {
+        previous.classList.remove('swiped');
+        previous.querySelector('.swipe-delete').hidden = true;
+      }
+    }
     button.hidden = !value;
     row.classList.toggle('swiped', value);
   };

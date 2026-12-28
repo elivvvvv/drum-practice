@@ -3,7 +3,7 @@ import { pack, rekey, unpack } from './backup.js';
 import { follow, guessFirst, steadyBpm } from './beat.js';
 import { applyChartFix, chartInkHistory, finishPrintedSheet, printedSheet, readSheetBatch, reflowChart, renderChartPages, renderSheetPages, replaceChartPages, replaceSheetPages, sheetBatches, sheetBundle, sheetIssues, sheetScore, undoChartFix } from './chart.js';
 import { openRepo } from './db.js';
-import { barTicks, beatTicks, confirmBars, drillBundle, dropBar, LEAD, readDrills, removeNote, reviewBars, setNote, splitBeat } from './drill.js';
+import { barTicks, beatsOf, beatTicks, confirmBars, drillBundle, dropBar, LEAD, readDrills, removeNote, reviewBars, setNote, splitBeat } from './drill.js';
 import { drawDrill, layoutDrill, noteAt, PRINTED_DURATIONS, scoreBarAt, S } from './drill-score.js';
 import { RATE, renderDrill, wavOf } from './drill-sound.js';
 import { PRESETS } from './drill-presets.js';
@@ -11,7 +11,7 @@ import { addLog, dayKey, exerciseSide, logDays, logLine, passName, swipeRow } fr
 import { INK_WIDTH, inkPath, inkPoint, touchesInk } from './ink.js';
 import { createLooper } from './loop.js';
 import { CLICKS, createMetronome, preload } from './metronome.js';
-import { audio, audioOutput, awake as soundAwake, setMasterVolume, wake } from './sound.js';
+import { audio, audioOutput, awake as soundAwake, heardAt, leadOf, setMasterVolume, wake } from './sound.js';
 import { createPlayer, mixVolumes } from './player.js';
 import { seekable } from './mp3.js';
 import { cropStaff, editScan, scorePageCanvas, staffJpegs } from './scan-ui.js';
@@ -343,8 +343,9 @@ function renderRecords() {
   $('#record-list').replaceChildren(...rows);
   $('#record-card').hidden = !rows.length;
   const days = logDays(logRead());
+  const year = String(new Date().getFullYear());
   $('#log-list').replaceChildren(...days.slice(0, 30).map(([day, items]) => element('section', { className: 'home-card' },
-    element('h2', { textContent: `${Number(day.slice(5, 7))}월 ${Number(day.slice(8))}일` }),
+    element('h2', { textContent: `${day.slice(0, 4) === year ? '' : `${day.slice(0, 4)}년 `}${Number(day.slice(5, 7))}월 ${Number(day.slice(8))}일` }),
     element('ul', {}, ...items.map((item) => element('li', {},
       element('b', { textContent: item.name }), element('span', { textContent: logLine(item) })))))));
   $('#records-empty').hidden = Boolean(rows.length || days.length);
@@ -4338,7 +4339,7 @@ function updateControls() {
   const preview = range && picking && neighbors ? rangeName(pickedRange(range)) : '';
   tip.classList.toggle('order', name.includes('→') || preview.includes('→'));
   tip.textContent = picking
-    ? name ? `${name}를 골랐습니다. ${preview ? `${preview}를 반복합니다.` : '더 누르면 넓어집니다.'}`
+    ? name ? `${name}를 골랐습니다.${preview ? ` ${preview}를 반복합니다.` : name.includes('→') ? '' : ' 더 누르면 넓어집니다.'}`
       : `반복할 마디를 누르거나 ${paperView ? '옆으로' : '쭉'} 끄세요.`
     : name ? `${name} 반복 중${ramp.on ? ` · ${ramp.every}번마다 ${ramp.step}% 빠르게` : ''}` : hasLoop() ? `${cur.loop.a.toFixed(1)}–${cur.loop.b.toFixed(1)}초 반복 중` : '';
 }
@@ -5584,31 +5585,44 @@ function renderChain() {
 // 한 연습의 소리(첫 박부터 끝까지)와 악보 그림
 async function chainPart(choice, context) {
   if (choice.drill) {
-    const pcm = renderDrill(choice.drill);
+    const drill = { ...choice.drill, title: choice.name };
+    const pcm = renderDrill(drill);
     const buffer = context.createBuffer(1, pcm.length, RATE);
     buffer.copyToChannel(pcm, 0);
-    const layout = layoutDrill(choice.drill);
+    const layout = layoutDrill(drill);
     const paper = element('canvas', { width: layout.width, height: layout.height });
-    drawDrill(paper.getContext('2d'), choice.drill, layout);
-    return { ...choice, buffer, from: LEAD, length: pcm.length / RATE - 1 - LEAD, paper };
+    drawDrill(paper.getContext('2d'), drill, layout);
+    const beats = beatsOf(drill.meter);
+    const step = 60 / drill.bpm;
+    const lead = { length: beats * step, times: Array.from({ length: beats }, (_, i) => i * step) };
+    return { ...choice, buffer, from: LEAD, length: pcm.length / RATE - 1 - LEAD, paper, lead };
   }
   const { song, assets, bars } = await repo.load(choice.item.song.id);
   const byId = new Map(assets.map((asset) => [asset.id, asset]));
   const buffer = await context.decodeAudioData(await byId.get(song.mediaId).blob.arrayBuffer());
   const from = bars[0].start;
+  const lead = countIn(bars, song.tempo?.beats ?? 4, from, buffer.duration, song.tempo);
   const paper = element('img', { alt: '연습 악보', src: URL.createObjectURL(byId.get(song.pageIds[0]).blob) });
-  return { ...choice, buffer, from, length: endSec(bars, bars.length - 1, buffer.duration) - from, paper };
+  return { ...choice, buffer, from, length: endSec(bars, bars.length - 1, buffer.duration) - from, paper, lead };
 }
 
 function stopChain() {
   if (!chain) return;
   clearTimeout(chain.timer);
+  chain.counter?.stop();
   for (const source of chain.sources) source.stop();
   for (const { paper } of chain.parts) if (paper.src) URL.revokeObjectURL(paper.src);
   chain = null;
   $('#chain-pick').hidden = false;
   $('#chain-play').hidden = true;
+  chainDialog.scrollTop = 0;
   keepAwake();
+}
+
+function chainFailed(run) {
+  if (chain !== run) return;
+  stopChain();
+  showStatus($('#chain-status'), '소리를 준비하지 못했습니다. 다시 시도해 주세요.', 'error');
 }
 
 async function startChain() {
@@ -5616,8 +5630,10 @@ async function startChain() {
   const choices = chainPicked.map((key) => chainChoices().find((choice) => choice.key === key)).filter(Boolean);
   if (!choices.length) return;
   const run = chain = { sources: [], parts: [], at: -1, start: Infinity };
+  showStatus($('#chain-status'));
   $('#chain-pick').hidden = true;
   $('#chain-play').hidden = false;
+  chainDialog.scrollTop = 0;
   $('#chain-now').textContent = '소리를 준비하는 중입니다.';
   $('#chain-paper').replaceChildren();
   keepAwake();
@@ -5626,11 +5642,30 @@ async function startChain() {
     const context = audio();
     for (const choice of choices) {
       const part = await chainPart(choice, context);
-      if (chain !== run) return;
+      if (chain !== run) {
+        if (part.paper.src) URL.revokeObjectURL(part.paper.src);
+        return;
+      }
       run.parts.push(part);
     }
-    run.start = context.currentTime + 0.3;
-    let when = run.start;
+    const first = run.parts[0];
+    const { length, times } = first.lead;
+    const counter = run.counter = createMetronome({
+      onBeat: (beat) => { $('#chain-now').textContent = times.length - beat; },
+      onStop: () => chainFailed(run),
+    });
+    counter.setLevels(clickLevel);
+    await counter.setSound(click.sound);
+    if (chain !== run) return;
+    const at = context.currentTime + Math.max(0.3, leadOf(context));
+    const clicks = times.map((time, beat) => ({ time, beat, part: 0, split: 1 }));
+    if (!await counter.follow({ clicks, anchor: { at, a: 0, b: length, rate: 1, loop: false } })) {
+      return chainFailed(run);
+    }
+    if (chain !== run) return;
+    $('#chain-paper').replaceChildren(first.paper);
+    let when = at + length;
+    run.start = when;
     for (const part of run.parts) {
       const source = context.createBufferSource();
       source.buffer = part.buffer;
@@ -5640,16 +5675,19 @@ async function startChain() {
       run.sources.push(source);
     }
     showChain();
-  } catch {
-    if (chain !== run) return;
-    stopChain();
-    toast('소리를 준비하지 못했습니다. 다시 시도해 주세요.');
-  }
+  } catch { chainFailed(run); }
 }
 
 function showChain() {
   if (!chain?.parts.length || chain.start === Infinity) return;
-  const now = audio().currentTime;
+  const now = heardAt();
+  if (now < chain.start) {
+    clearTimeout(chain.timer);
+    chain.timer = setTimeout(showChain, (chain.start - now) * 1000 + 20);
+    return;
+  }
+  chain.counter?.stop();
+  chain.counter = null;
   const { parts } = chain;
   const turn = (i) => parts[i].until - (parts[i + 1] ? 60 / parts[i + 1].bpm : 0);
   const at = parts.findIndex((_, i) => now < turn(i));
@@ -5658,7 +5696,7 @@ function showChain() {
   if (at < 0) {
     note(chainEntry(chain.parts.at(-1)), 0, 1);
     stopChain();
-    return toast('이어 치기를 마쳤습니다.');
+    return showStatus($('#chain-status'), '이어 치기를 마쳤습니다.');
   }
   if (at === chain.at) return;
   for (const part of chain.parts.slice(Math.max(0, chain.at), at)) note(chainEntry(part), 0, 1);
@@ -5671,6 +5709,7 @@ const chainEntry = ({ key, name, bpm }) => ({ id: key, name, bpm: Math.round(bpm
 
 on('#chain-open', 'click', () => {
   chainPicked = [];
+  showStatus($('#chain-status'));
   renderChain();
   chainDialog.showModal();
 });
@@ -5776,7 +5815,7 @@ function renderReview() {
   drillCanvas.setAttribute('aria-label', unsure ? '연습 악보. 물음표는 확실히 읽지 못한 음표예요.' : '연습 악보');
 
   const done = saved.has(at);
-  $('#drill-edit').disabled = done || saving || Boolean(chartEdit?.pendingPhoto);
+  $('#sheet-confirm-bar').disabled = $('#drill-edit').disabled = done || saving || Boolean(chartEdit?.pendingPhoto);
   $('#drill-list-back').disabled = saving;
   $('#drill-reading').disabled = saving;
   $('#drill-bpm').disabled = saving;

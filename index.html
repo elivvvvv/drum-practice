@@ -56,6 +56,7 @@
       <div class="say">
         <h2 id="step-title" tabindex="-1"></h2>
         <p id="step-help"></p>
+        <div id="ai-first" data-step="sync" role="status" hidden><span></span><button type="button">되돌리기</button></div>
         <p id="step-state" role="status"></p>
         <button type="button" id="step-redraw" hidden>악보로 다시 그리기</button>
         <div id="ai-fill" data-step="lines" hidden>
@@ -128,7 +129,6 @@
               <input class="num" id="bpm" type="number" inputmode="decimal" min="30" max="300" step="any" placeholder="눌러서 적기" autocomplete="off">
             </div>
             <div id="bpm-check" role="status" hidden><span></span><button type="button"></button></div>
-            <div id="ai-first" role="status" hidden><span></span><button type="button">되돌리기</button></div>
             <div><span id="beats-label">한 마디</span>
               <div class="count" role="group" aria-labelledby="beats-label">
                 <button type="button" id="beats-less" aria-label="박 줄이기">−</button>
@@ -247,12 +247,12 @@
           </div>
         </div>
         <div id="loop-options" hidden>
-          <label class="switch-row"><span>앞뒤 한 마디 함께</span><input type="checkbox" role="switch" id="loop-neighbors"></label>
-          <label class="switch-row"><span>반복할수록 빨라지기</span><input type="checkbox" role="switch" id="loop-ramp"></label>
+          <label class="switch-row"><span class="loop-label">앞뒤 한 마디 함께</span><span class="loop-short" aria-hidden="true">앞뒤</span><input type="checkbox" role="switch" id="loop-neighbors" aria-label="앞뒤 한 마디 함께"></label>
+          <label class="switch-row"><span class="loop-label">반복할수록 빨라지기</span><span class="loop-short" aria-hidden="true">가속</span><input type="checkbox" role="switch" id="loop-ramp" aria-label="반복할수록 빨라지기"></label>
           <div class="option-numbers" id="ramp-numbers" hidden>
-            <span><label class="num-unit"><input class="num" id="ramp-start" type="number" inputmode="numeric" min="25" max="95" autocomplete="off" aria-label="시작 빠르기"></label>%에서 시작</span>
+            <span><label class="num-unit"><input class="num" id="ramp-start" type="number" inputmode="numeric" min="25" max="95" autocomplete="off" aria-label="시작 빠르기"></label>%<span class="loop-label">에서 시작</span></span>
             <span><label class="num-unit"><input class="num" id="ramp-every" type="number" inputmode="numeric" min="1" max="20" autocomplete="off" aria-label="몇 번마다"></label>번마다</span>
-            <span><label class="num-unit"><input class="num" id="ramp-step" type="number" inputmode="numeric" min="1" max="50" autocomplete="off" aria-label="올릴 빠르기"></label>% 빠르게</span>
+            <span><span class="loop-short" aria-hidden="true">+</span><label class="num-unit"><input class="num" id="ramp-step" type="number" inputmode="numeric" min="1" max="50" autocomplete="off" aria-label="올릴 빠르기"></label>%<span class="loop-label"> 빠르게</span></span>
           </div>
         </div>
         <div class="r">
@@ -368,6 +368,7 @@
             <button type="button" id="drill-faster" aria-label="10 BPM 빠르게">빠르게</button>
           </div>
           <button type="button" class="go" id="drill-listen">재생</button>
+          <button type="button" id="sheet-confirm-bar" hidden>이 마디 확인했어요</button>
           <button type="button" class="plain" id="drill-save">연습에 저장</button>
         </div>
         <div class="drill-wrap" id="chart-photo-actions" hidden>
@@ -425,7 +426,6 @@
               </div>
               <div class="drill-wrap">
                 <button type="button" id="drill-drop-bar">이 마디 빼기</button>
-                <button type="button" id="sheet-confirm-bar" hidden>이 마디 확인했어요</button>
                 <button type="button" id="drill-undo">되돌리기</button>
               </div>
             </fieldset>
@@ -575,6 +575,7 @@
       <button type="button" class="ask-close" id="close-chain" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
       <h2 id="chain-heading" tabindex="-1" autofocus>골라서 이어 치기</h2>
     </header>
+    <p id="chain-status" role="status"></p>
     <div class="stack" id="chain-pick">
       <p>칠 순서대로 누르세요.</p>
       <ul class="drill-list" id="chain-items"></ul>
