@@ -41,6 +41,7 @@ test('표시가 없는 옛 연습도 하나도 빠지지 않고 가려내고, �
     { title: 'Wherever', pageIds: ['a'], tempo: { bpm: 108, beats: 4 }, score: { lines: [line] }, loop },
     { title: '손으로 맞추는 곡', pageIds: ['a'], score: { lines: [line] }, loop },
     { title: '노래 악보', pageIds: ['a'], tempo: { bpm: 90, beats: 4 }, chart: {}, score: { lines: [{ ...line, start: 0.25 }] }, loop },
+    { title: '패드 · 다시 그린 악보', pageIds: ['a'], tempo: { bpm: 90, beats: 4 }, printed: {}, loop },
   ]) assert.equal(exerciseSide(song), null, song.title);
 });
 

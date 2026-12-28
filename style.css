@@ -933,6 +933,13 @@ body:has(#click-dialog[open]:not(.practice)) .bottom-nav {
 .chart-edit :is(#chart-photo-pick, #drill-save) { width: min(100%, 220px); min-height: 48px; padding-inline: 8px; }
 .chart-edit #drill-save { background: var(--button); border-color: var(--control); }
 
+#sheet-reference { margin: 0; min-width: 0; }
+#sheet-reference figcaption { margin-bottom: 4px; }
+#sheet-reference canvas { display: block; width: 100%; height: auto; border-radius: 8px; }
+#sheet-warnings { max-width: 100%; }
+#sheet-warning-list { max-height: 24dvh; overflow: auto; padding-inline-start: 24px; }
+
+
 @media (orientation: landscape) and (min-width: 900px) and (min-height: 501px) {
   #drills.chart-edit #drill-review {
     flex: 1 1 0; min-height: 0;
@@ -948,4 +955,28 @@ body:has(#click-dialog[open]:not(.practice)) .bottom-nav {
   #drills.chart-edit #drill-more { grid-area: 2 / 2; max-height: none; }
   #drills.chart-edit #chart-photo-actions { grid-area: 3 / 2; justify-content: start; }
   #drills.chart-edit .drill-actions { grid-area: 4 / 2; }
+}
+
+#drills.sheet-edit #drill-review { grid-template-rows: auto auto auto auto auto; }
+#drills.sheet-edit .drill-paper { grid-template-rows: auto; }
+#drills.sheet-edit #drill-score { align-self: start; contain: none; container-type: normal; }
+#drills.sheet-edit #drill-score canvas { max-width: 100%; }
+
+/* 사진 악보 확인: 두 줄을 같은 크기로 키워 옆으로 함께 밀어 보고, 화면은 통째로 내린다. */
+#drills.sheet-edit .drill-paper { display: block; overflow-x: auto; }
+#drills.sheet-edit #drill-score { contain: none; container-type: normal; max-height: none; overflow: visible; }
+#drills.sheet-edit #drill-score canvas, #drills.sheet-edit #sheet-reference canvas { display: block; width: max(100%, 720px) !important; max-width: none; height: auto; }
+#drills.sheet-edit :is(#sheet-reference figcaption, #drill-hand-key, #drill-unsure) { position: sticky; left: 0; }
+#drills.sheet-edit #drill-more { max-height: none; overflow: visible; }
+#drills.sheet-edit .drill-actions { position: sticky; bottom: 0; z-index: 2; padding-block: 8px; background: var(--bg, #0f131c); }
+#drills.sheet-edit #drill-save, #drills.sheet-edit #drill-save:hover { background: var(--red); border-color: var(--red); color: var(--on-accent); }
+#sheet-warning-count { min-height: 44px; line-height: 44px; color: var(--warn); font-weight: 700; }
+.sheet-edit select { min-height: 44px; }
+@media (orientation: landscape) and (min-width: 900px) and (min-height: 501px) {
+  #drills.sheet-edit #drill-more { overflow: auto; }
+  #drills.sheet-edit .drill-actions { position: static; }
+}
+@media (orientation: portrait) {
+  #drills.sheet-edit .drill-actions { grid-column: 1 / -1; justify-items: stretch; }
+  #drills.sheet-edit #drill-save { width: 100%; }
 }

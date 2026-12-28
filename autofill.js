@@ -12,7 +12,8 @@ function readLine(raw, pages) {
   const page = pages[raw?.page - 1];
   const { top, bottom } = raw ?? {};
   if (!page || !fraction(top) || !fraction(bottom) || !(top < bottom)) return null;
-  const measures = Array.isArray(raw.measures) ? [...raw.measures].sort((a, b) => a.left - b.left) : [];
+  const measures = Array.isArray(raw.measures) && raw.measures.every((item) => item && typeof item === 'object')
+    ? [...raw.measures].sort((a, b) => a.left - b.left) : [];
   const valid = measures.length && measures.every(({ left, right, bars }) =>
     fraction(left) && fraction(right) && right > left && Number.isInteger(bars) && bars >= 1);
   const count = valid ? measures.reduce((sum, { bars }) => sum + bars, 0) : 0;
@@ -32,7 +33,7 @@ function padded(line, others) {
   return { y: top, h: bottom - top };
 }
 
-export function linesFromScore(score, pages) {
+export function linesFromScore(score, pages, { printed = false } = {}) {
   const raws = Array.isArray(score?.lines) ? score.lines : [];
   const read = raws.map((raw) => readLine(raw, pages));
   const found = read.filter(Boolean);
@@ -56,12 +57,14 @@ export function linesFromScore(score, pages) {
     let clash = false;
     const marks = [];
     let offset = 0;
-    for (const { bars, marks: kinds } of measures) {
+    for (const { bars, marks: kinds, times } of measures) {
       for (const kind of Array.isArray(kinds) ? kinds : []) {
         const bar = offset + (AT_END.has(kind) ? bars - 1 : 0);
         if (!KINDS.includes(kind) || marks.some((mark) => mark.bar === bar && mark.kind === kind)) continue;
         if (RIVALS.some((group) => group.includes(kind) && marks.some((mark) => mark.bar === bar && group.includes(mark.kind)))) clash = true;
-        else marks.push({ bar, kind, ...kind === 'repeat' && { times: 2 } });
+        else marks.push({ bar, kind, ...kind === 'repeat' && {
+          times: printed && Number.isInteger(times) && times >= 2 && times <= 8 ? times : 2,
+        } });
       }
       offset += bars;
     }
@@ -75,6 +78,11 @@ export function linesFromScore(score, pages) {
       pageId, ...box, count, cells, unsure,
       ...measures.length > 1 && measures.some(({ bars }) => bars > 1) && { groups: measures.map(({ bars }) => bars) },
       ...marks.length && { marks },
+      ...printed && { measures: measures.map(({ bars, symbol, volta, times, marks: kinds }) => ({
+        span: bars, symbol: symbol === 'same' ? 'same' : bars > 1 ? 'rest' : '',
+        ...['1', '2', '3'].includes(volta) && { volta },
+        ...times > 2 && (times > 8 || !kinds?.includes('repeat')) && { badTimes: true },
+      })) },
     };
     if (!overlaps(lines, next)) lines = insertLine(lines, next, order);
   }
@@ -150,6 +158,12 @@ const chartFixMessages = {
   413: messages[413],
   error: '사진에서 드럼 악보를 읽지 못했습니다.',
 };
+const sheetMessages = {
+  ...chartFixMessages,
+  timeout: messages.timeout,
+  old: '맥 서버를 업데이트해야 악보를 새로 그릴 수 있습니다.',
+  cancelled: '악보 읽기를 취소했습니다.',
+};
 const jobErrors = (table) => ({
   table, fail: (reason, status) => Object.assign(new Error(table[reason] ?? reason), { status }),
 });
@@ -208,12 +222,13 @@ export const cancelDrill = (connection, job) => cancelJob(connection, 'drill', j
 
 // 맥에 일을 맡기고 끝날 때까지 묻는다. path는 'score'나 'drill'처럼 /drum 아래의 이름이다.
 // job을 주면 올리지 않고 그 일의 결과만 이어서 묻는다. onJob은 맡긴 일의 이름을 알려 준다.
-export async function runJob({ endpoint, key }, path, body, signal, { every = 2500, limit, onStep, onJob, job: kept } = {}) {
+export async function runJob({ endpoint, key }, path, body, signal, { every = 2500, limit, onStep, onJob, job: kept, photo = false } = {}) {
   const drill = path === 'drill';
   const chart = path === 'chart';
   const chartFix = path === 'chartfix';
+  const sheet = path === 'sheetnotes';
   const { table, fail } = drill ? DRILL : chart ? jobErrors(chartMessages) :
-    chartFix ? jobErrors(chartFixMessages) : { table: messages, fail: failure };
+    sheet || photo ? jobErrors(sheetMessages) : chartFix ? jobErrors(chartFixMessages) : { table: messages, fail: failure };
   limit ??= (chart ? 31 : drill ? 16 : 5) * 60 * 1000;
   const root = urlFor(endpoint, path);
   const request = sender(key, signal);
@@ -226,7 +241,7 @@ export async function runJob({ endpoint, key }, path, body, signal, { every = 25
     if (!ready) throw fail('offline');
     if (ready.status === 404) throw fail('old', 404);
     if (!ready.ok) throw refused(ready);
-    if (drill || chart || chartFix) {
+    if (drill || chart || chartFix || sheet) {
       // 맥이 거절할 파일을 끝까지 올리면 브라우저에는 끊긴 것으로만 보인다.
       const state = await ready.json().catch(() => ({}));
       if (state.busy && state.busy !== path) throw fail(429, 429);
@@ -250,7 +265,7 @@ export async function runJob({ endpoint, key }, path, body, signal, { every = 25
     const state = response?.ok ? await response.json().catch(() => null) : null;
     if (!state) {
       // 404는 맥이 그 일을 잊은 것이다(서버를 다시 켰거나 새 일이 들어왔다).
-      if ((drill || chart || chartFix) && response?.status === 404) throw Object.assign(fail('gone', 404), { final: true });
+      if ((drill || chart || chartFix || sheet) && response?.status === 404) throw Object.assign(fail('gone', 404), { final: true });
       if (response && !response.ok) throw refused(response);
       if (++lost > 4) throw fail('offline');
       continue;

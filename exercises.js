@@ -6,7 +6,7 @@ const PREFIX = { '패드 · ': 'pad', '세트 · ': 'kit' };
 // 연습이면 'pad'나 'kit', 곡이면 null. 표시가 없는 옛 연습은 이름과 모양으로 가린다.
 export function exerciseSide(song) {
   if (song?.exercise === 'pad' || song?.exercise === 'kit') return song.exercise;
-  if (!song?.tempo || song.chart || song.pageIds?.length !== 1) return null;
+  if (!song?.tempo || song.chart || song.printed || song.pageIds?.length !== 1) return null;
   const named = PREFIX[String(song.title).slice(0, 5)];
   if (named) return named;
   // 손으로 맞추는 곡의 악보에는 시작 시각이 없다. 연습으로 만든 것만 첫 줄이 LEAD에서 시작한다.

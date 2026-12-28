@@ -11,6 +11,50 @@ function release(canvas) {
   if (canvas) canvas.width = canvas.height = 0;
 }
 
+export function scorePageSize(width, height) {
+  const scale = Math.min(1, 2000 / Math.max(width, height));
+  return [Math.round(width * scale), Math.round(height * scale)];
+}
+
+export function lineCrop({ x, y, w, h }, width, height) {
+  const left = Math.max(0, Math.floor(x * width));
+  const top = Math.max(0, Math.floor(y * height));
+  return [left, top, Math.min(width, Math.ceil((x + w) * width)) - left,
+    Math.min(height, Math.ceil((y + h) * height)) - top];
+}
+
+export function scorePageCanvas(image) {
+  const canvas = canvasAt(...scorePageSize(image.naturalWidth, image.naturalHeight));
+  const { width, height } = canvas;
+  const context = canvas.getContext('2d', { alpha: false });
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, width, height);
+  context.drawImage(image, 0, 0, width, height);
+  return canvas;
+}
+
+export function cropStaff(canvas, page, box) {
+  const width = page.naturalWidth ?? page.width;
+  const height = page.naturalHeight ?? page.height;
+  const crop = lineCrop(box, width, height);
+  [, , canvas.width, canvas.height] = crop;
+  canvas.getContext('2d', { alpha: false }).drawImage(page, ...crop, 0, 0, canvas.width, canvas.height);
+}
+
+export function staffJpegs(image, rows) {
+  const page = scorePageCanvas(image);
+  const canvas = canvasAt(1, 1);
+  try {
+    return rows.map(({ crop, bars }) => {
+      cropStaff(canvas, page, crop);
+      return { image: canvas.toDataURL('image/jpeg', 0.85).split(',')[1], slots: bars.map(({ span, symbol }) => [span, symbol]) };
+    });
+  } finally {
+    release(canvas);
+    release(page);
+  }
+}
+
 export async function decodePage(file, maxSide = 2200) {
   const image = document.createElement('img');
   const url = URL.createObjectURL(file);
@@ -249,8 +293,14 @@ export function editScan(file, { root, allowRetake }) {
     if (!output || pending || ending) return;
     use.disabled = enhance.disabled = back.disabled = retakeButton.disabled = true;
     status.textContent = 'JPEG 악보를 만드는 중입니다.';
-    pending = jpeg(output, file.name).then(
-      (saved) => finish({ action: 'use', file: saved }),
+    const save = async () => {
+      const saved = await jpeg(output, file.name);
+      if (!enhance.checked) return { action: 'use', file: saved };
+      output.getContext('2d', { alpha: false }).putImageData(new ImageData(warped.data, warped.width, warped.height), 0, 0);
+      return { action: 'use', file: saved, readingFile: await jpeg(output, file.name) };
+    };
+    pending = save().then(
+      finish,
       () => finish({ action: 'error', message: 'JPEG 악보를 만들 수 없습니다. 더 작은 사진으로 다시 시도해 주세요.' }),
     ).finally(() => {
       use.disabled = enhance.disabled = back.disabled = retakeButton.disabled = false;

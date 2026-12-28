@@ -1,4 +1,5 @@
 import { chartLoopForPages, chartPageId } from './chart.js';
+import { barTicks, HANDS, INSTRUMENTS, METERS } from './drill.js';
 import { validateNotes } from './ink.js';
 import { KINDS } from './repeats.js';
 
@@ -17,6 +18,34 @@ function isBox({ x, y, w, h }) {
 
 function isLineCount(count) {
   return Number.isInteger(count) && count >= 1 && count <= 64;
+}
+
+const sourceIdsOf = (song) => song.printed?.sourceIds ?? [];
+const assetIdsOf = (song) => [...song.pageIds, song.mediaId, ...sourceIdsOf(song)];
+
+function validatePrinted(song, assets) {
+  if (song.printed == null) return;
+  const { sourceIds, pages, meter, bpm, beats } = song.printed;
+  const valid = METERS.includes(meter) && (bpm === null || (bpm >= 30 && bpm <= 300)) &&
+    Number.isInteger(beats) && beats >= 1 && beats <= 16 &&
+    Array.isArray(sourceIds) && sourceIds.length === song.pageIds.length && sourceIds.length <= 12 &&
+    new Set(assetIdsOf(song)).size === 2 * song.pageIds.length + 1 &&
+    sourceIds.every((id) => ['image/png', 'image/jpeg'].includes(assets.get(id)?.mime)) &&
+    Array.isArray(pages) && pages.length === sourceIds.length && pages.every((rows) =>
+      Array.isArray(rows) && rows.length > 0 && rows.every((row) => row && row.crop && isBox(row.crop) &&
+        Array.isArray(row.bars) && row.bars.length > 0 && row.bars.every((bar, i) =>
+          bar && bar.src === i && isLineCount(bar.span) && ['', 'rest', 'same'].includes(bar.symbol) &&
+          (bar.volta === undefined || ['1', '2', '3'].includes(bar.volta)) &&
+          (bar.issue === undefined || typeof bar.issue === 'string') &&
+          Array.isArray(bar.signs) && bar.signs.every((mark) => mark && KINDS.includes(mark.kind) &&
+            (mark.times === undefined || (Number.isInteger(mark.times) && mark.times >= 2 && mark.times <= 8))) &&
+          Array.isArray(bar.notes) && bar.notes.every((note, j) => note &&
+            Number.isInteger(note.tick) && note.tick >= 0 && note.tick < barTicks(meter) &&
+            (!j || note.tick > bar.notes[j - 1].tick) && (note.dur === undefined || (Number.isInteger(note.dur) && note.dur > 0)) &&
+            Array.isArray(note.on) && note.on.length && note.on.every((name) => INSTRUMENTS.includes(name)) &&
+            HANDS.includes(note.hand) && typeof note.seen === 'boolean')) &&
+        isLineCount(row.bars.reduce((sum, { span }) => sum + span, 0))));
+  if (!valid) throw new Error('그린 악보 정보가 올바르지 않습니다.');
 }
 
 // 아직 만드는 중인 곡의 줄. 시작을 모두 맞추면 마디로 바꾸고 지운다.
@@ -107,7 +136,8 @@ export function validateBundle(bundle) {
   if (!['audio/mpeg', 'audio/mp4', 'video/mp4', 'audio/wav'].includes(byId.get(song.mediaId)?.mime)) {
     throw new Error('저장할 소리나 영상의 형식이 올바르지 않습니다.');
   }
-  if (byId.size !== pages.size + 1) throw new Error('곡에 연결되지 않은 파일이 있습니다.');
+  validatePrinted(song, byId);
+  if (byId.size !== pages.size + 1 + sourceIdsOf(song).length) throw new Error('곡에 연결되지 않은 파일이 있습니다.');
   validatePractice(song, bars, song.loop);
   validateDraft(song, song.draft);
   validateScore(song, song.score);
@@ -211,7 +241,7 @@ export async function openRepo() {
       let files = [];
       song.onsuccess = () => {
         if (song.result) {
-          files = [...song.result.pageIds, song.result.mediaId].map((id) => assets.get(id));
+          files = assetIdsOf(song.result).map((id) => assets.get(id));
         }
       };
       await done;
@@ -253,7 +283,7 @@ export async function openRepo() {
         if (expected && JSON.stringify(old) !== JSON.stringify(expected)) {
           throw new Error('다른 화면에서 이 곡이 바뀌었습니다. 곡을 다시 열어 주세요.');
         }
-        const kept = new Set(old ? [...old.pageIds, old.mediaId] : []);
+        const kept = new Set(old ? assetIdsOf(old) : []);
         for (const asset of assets) if (!kept.delete(asset.id)) stores.assets.add(asset);
         for (const id of kept) stores.assets.delete(id);
         for (const bar of bars) stores.bars.add(bar);
@@ -263,7 +293,7 @@ export async function openRepo() {
 
     async deleteSong(songId) {
       await replaceSong(songId, (stores, old) => {
-        if (old) for (const id of [...old.pageIds, old.mediaId]) stores.assets.delete(id);
+        if (old) for (const id of assetIdsOf(old)) stores.assets.delete(id);
         stores.songs.delete(songId);
       });
     },
