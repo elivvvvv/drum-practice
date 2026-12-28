@@ -1,5 +1,5 @@
 // 채보 마디의 음표와 곡 시각을 보통 곡의 악보·재생 정보로 묶는다.
-import { beatsOf, METERS, readBar } from './drill.js';
+import { barTicks, beatsOf, METERS, readBar } from './drill.js';
 import { drawDrill, layoutDrill, PRINTED_DURATIONS } from './drill-score.js';
 import { linesFromScore } from './autofill.js';
 import { problemOf } from './repeats.js';
@@ -44,7 +44,7 @@ export function printedSheet(raw, pages) {
       volta = seen;
       return { ...printed, ...(ending ?? seen) && { volta: ending ?? seen }, src, signs, notes: [], ...check && { check } };
     });
-    return { pageId, crop: { x, y, w, h }, bars, unsure };
+    return { pageId, crop: { x, y, w: Math.min(w + 0.025, 1 - x), h }, bars, unsure };
   });
   return {
     meter: METERS.includes(raw?.meter) ? raw.meter : null, bpm, beats, rows,
@@ -79,6 +79,34 @@ function numbered(items, length) {
   return { byNumber, mismatch: mismatch || byNumber.size !== length };
 }
 
+const HAT_MARKS = ['open', 'half', 'closed'];
+const TEXT_MARKS = ['text', 'dynamic'];
+const HAIRPINS = ['crescendo', 'decrescendo'];
+
+export function validSheetMark(mark, total, bar, count) {
+  const tickOK = (tick) => Number.isInteger(tick) && tick >= 0 && tick <= total;
+  if (!mark || !tickOK(mark.tick) || typeof mark.below !== 'boolean') return false;
+  if (HAT_MARKS.includes(mark.kind)) return true;
+  if (TEXT_MARKS.includes(mark.kind)) return typeof mark.text === 'string' && Boolean(mark.text.trim()) && mark.text.length <= 80;
+  return HAIRPINS.includes(mark.kind) && Number.isInteger(mark.endBar) &&
+    mark.endBar >= bar && mark.endBar < count && tickOK(mark.endTick) &&
+    (mark.endBar > bar || mark.endTick > mark.tick) &&
+    typeof mark.fromPrevious === 'boolean' && typeof mark.toNext === 'boolean' &&
+    (!mark.fromPrevious || (bar === 0 && mark.tick === 0)) &&
+    (!mark.toNext || (mark.endBar === count - 1 && mark.endTick === total));
+}
+
+function readSheetMarks(raw, total, bar, count) {
+  return Array.isArray(raw) ? raw.flatMap((item) => {
+    const { kind, tick, below, text, endBar, endTick, fromPrevious, toNext } = item ?? {};
+    const mark = { kind, tick, below,
+      ...TEXT_MARKS.includes(kind) && { text: cleanReason(text).slice(0, 80) },
+      ...HAIRPINS.includes(kind) && { endBar: Number.isInteger(endBar) ? endBar - 1 : null, endTick, fromPrevious, toNext },
+    };
+    return validSheetMark(mark, total, bar, count) ? [mark] : [];
+  }) : [];
+}
+
 export function readSheetBatch(rows, raw, meterHint) {
   if (raw?.meterChanged || (meterHint && METERS.includes(raw?.meter) && meterHint !== raw.meter)) throw new Error(METER_CHANGE);
   const meter = meterHint ?? raw?.meter;
@@ -93,6 +121,7 @@ export function readSheetBatch(rows, raw, meterHint) {
       const bars = row.bars.map((bar, i) => {
         const item = slots.byNumber.get(i + 1);
         const { notes, unsure } = readBar(item, meter);
+        const marks = readSheetMarks(item?.marks, barTicks(meter), i, row.bars.length);
         const read = Array.isArray(item?.notes) && item.notes.length > 0;
         hasRead ||= read && (!unsure || notes.length > 0);
         const durs = new Map(read ? item.notes.filter(Boolean).map(({ tick, dur }) => [tick, dur]) : []);
@@ -100,11 +129,12 @@ export function readSheetBatch(rows, raw, meterHint) {
           lines.mismatch && '읽은 줄 수가 맞지 않아요',
           slots.mismatch && '읽은 마디 수가 맞지 않아요',
           row.unsure, cleanReason(rawLine?.unsure), cleanReason(item?.unsure),
+          Array.isArray(item?.marks) && item.marks.length !== marks.length && '인쇄 표시의 위치를 확인해 주세요',
           read ? unsure : '음표를 읽지 못했어요',
           read && item.notes.some((note) => note?.seen !== true) && '확실하지 않은 음표나 쉼표가 있어요',
           bar.symbol && notes.length && '쉼표나 반복 기호를 확인해 주세요',
         ].filter(Boolean))].join(' · ');
-        return { ...bar, notes: bar.symbol ? [] : notes.map((note) => {
+        return { ...bar, ...Array.isArray(item?.marks) && { marks }, notes: bar.symbol ? [] : notes.map((note) => {
           const dur = durs.get(note.tick);
           return !unsure && PRINTED_DURATIONS.has(dur) ? { ...note, dur } : note;
         }), ...issue && { issue } };
@@ -175,7 +205,7 @@ export function sheetScore(sheet, title, pageIds) {
 }
 
 export function sheetBundle({ song, pages, sources, media }) {
-  const assets = [...pages, media, ...sources];
+  const assets = [...pages, ...media ? [media] : [], ...sources];
   if (assets.some(({ blob }) => blob.size > 500 * 1024 * 1024)) {
     throw new Error('파일은 500MB까지 기기 사이에 맞출 수 있습니다.');
   }
@@ -333,7 +363,7 @@ export function replaceChartPages({ song, assets, bars }, chart, pages) {
       ...song.draft && { draft: moveLines(song.draft) },
       ...song.notes && { notes: Object.fromEntries(Object.entries(song.notes).map(([id, strokes]) => [moveId(id), strokes])) },
     },
-    assets: [...pages, assets.find(({ id }) => id === song.mediaId)],
+    assets: [...pages, ...assets.filter(({ id }) => id === song.mediaId)],
     bars: next,
   });
 }

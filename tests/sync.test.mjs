@@ -368,3 +368,36 @@ test('한 기기에서 음원을 바꾸면 다른 기기도 새 음원과 마디
   assert.equal(got.bars[0].start, old.bars[0].start + 1);
   assert.equal(server.songs.size, 1);
 });
+
+test('잘못된 곡은 충돌 사본을 만들지 않고 건너뛰고 무음원 곡은 음원 추가까지 맞춘다', async (t) => {
+  const { server, mac, ipad, id } = await pair(t);
+  const valid = server.songs.get(id);
+  const bad = JSON.parse(valid);
+  bad.song.mediaId = 'missing';
+  server.songs.set(id, JSON.stringify(bad));
+  ipad.edit(id, ({ song }) => { song.title = '이 기기의 편집'; });
+  const page = { id: randomUUID(), mime: 'image/png', blob: new Blob(['photo']) };
+  const song = { id: randomUUID(), title: '음원 없는 악보', mediaId: null, pageIds: [page.id],
+    loop: { a: null, b: null, rate: 1, prepSec: 0 },
+    notes: { [page.id]: [{ color: '#d3261c', points: [[100, 100, 2], [130, 100, 2]] }] },
+  };
+  const bundle = { song, assets: [page], bars: [] };
+  await mac.repo.saveSong(bundle);
+  await mac.once();
+  const result = await ipad.once();
+  assert.match(result.failure?.message, /소리나 영상/);
+  assert.equal(result.changed, true);
+  assert.deepEqual(ipad.titles(), ['이 기기의 편집', song.title].sort());
+  const pulled = await ipad.repo.load(song.id);
+  assert.deepEqual(pulled.song, song);
+  assert.equal(await pulled.assets[0].blob.text(), 'photo');
+
+  server.songs.set(id, valid);
+  const audio = { id: randomUUID(), mime: 'audio/mpeg', blob: new Blob(['audio']) };
+  await ipad.repo.saveSong({ ...pulled, song: { ...song, mediaId: audio.id }, assets: [...pulled.assets, audio] });
+  await ipad.sync();
+  await mac.sync();
+  const after = await mac.repo.load(song.id);
+  assert.deepEqual(after.song, { ...song, mediaId: audio.id });
+  assert.deepEqual(await Promise.all(after.assets.map(({ blob }) => blob.text())), ['photo', 'audio']);
+});

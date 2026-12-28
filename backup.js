@@ -96,7 +96,7 @@ export function rekey(bundles, newId) {
         ...song,
         id: songId,
         pageIds: song.pageIds.map((id) => assetIds.get(id)),
-        mediaId: assetIds.get(song.mediaId),
+        ...song.mediaId != null && { mediaId: assetIds.get(song.mediaId) },
         ...song.printed && { printed: { ...song.printed, sourceIds: song.printed.sourceIds.map((id) => assetIds.get(id)) } },
         ...song.draft && { draft: moved(song.draft) },
         ...song.score && { score: moved(song.score) },

@@ -6888,6 +6888,147 @@ async function printedSong() {
   await run(`localStorage.removeItem('${connection}'); window.fetch = sheetFetch;`);
 }
 
+async function beginPhotoOnly(title) {
+  await tap('#new-song');
+  await run(`makePage(3).then((blob) => pick('#pages', [new File([blob], '사진.png', { type: 'image/png' })]))`);
+  await until(`document.querySelectorAll('#page-list li').length === 1`);
+  await tap('#step-next');
+  await run(`document.querySelector('#audio-later').scrollIntoView({ block: 'nearest' })`);
+  await tap('#audio-later');
+  await run(`(() => {
+    const input = document.querySelector('#title');
+    input.value = ${JSON.stringify(title)};
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.blur();
+  })()`);
+}
+
+async function marks() {
+  const title = '인쇄 표시 시험';
+  await open();
+  await run(`(() => {
+    localStorage.setItem('drum-practice.youtube-connection', 'https://marks-test.example/drum#test');
+    window.originalMarksFetch = fetch;
+    const rows = [.2, .5].map((top) => ({ page: 1, top, bottom: top + .08,
+      measures: [{ left: .1, right: .5, bars: 1 }, { left: .5, right: .9, bars: 1 }] }));
+    const note = (tick, dur, on) => ({ tick, dur, on, seen: true });
+    const open = { kind: 'open', tick: 0, below: false };
+    const half = { kind: 'half', tick: 24, below: false };
+    const close = { kind: 'closed', tick: 48, below: false };
+    const crescendo = { kind: 'crescendo', tick: 24, endBar: 2, endTick: 96, below: true, fromPrevious: false, toNext: true };
+    const label = (text) => ({ kind: 'text', tick: 0, below: false, text });
+    const filled = (number, marks = []) => ({ number, notes: [note(0, 96, ['kick'])], marks });
+    window.fetch = async (url, options = {}) => {
+      const path = String(url);
+      if (!path.startsWith('https://marks-test.example/')) return originalMarksFetch(url, options);
+      if (path.endsWith('/score') || path.endsWith('/sheetnotes')) return options.method === 'POST'
+        ? Response.json({ job: path.endsWith('/score') ? 'structure' : 'notes' }, { status: 202 })
+        : Response.json({ ready: true });
+      if (path.endsWith('/structure')) return Response.json({ state: 'done', score: { meter: '4/4', bpm: 120, lines: rows } });
+      if (path.endsWith('/notes')) return Response.json({ state: 'done', sheetnotes: { meter: '4/4', lines: [
+        { number: 1, bars: [{ number: 1, notes: [note(0, 24, ['hihat_open']), note(24, 24, ['hihat']), note(48, 48, [])],
+          marks: [open, half, close, label('<HH open>'), crescendo] }, filled(2)] },
+        { number: 2, bars: [filled(1, [
+          { ...crescendo, tick: 0, endBar: 1, endTick: 48, fromPrevious: true, toNext: false },
+          label('«Half Time Feel»'), { kind: 'dynamic', tick: 48, below: true, text: 'mf' },
+        ]), filled(2, [label('Break')])] },
+      ] } });
+      return Response.json({ songs: {}, files: {} });
+    };
+    window.writtenMarks = [];
+    window.originalMarkText = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+      writtenMarks.push(text);
+      return originalMarkText.call(this, text, ...args);
+    };
+  })()`);
+  await beginPhotoOnly(title);
+  await tap('#step-next');
+  await until(`document.querySelector('#sheet-reference').checkVisibility()`);
+  assert.equal(await run(`document.querySelector('#sheet-warnings').hidden`), true);
+  assert.ok(await run(`writtenMarks.includes('<HH open>')`));
+  await run(`document.querySelector('#chart-next').click()`);
+  await until(`writtenMarks.includes('«Half Time Feel»') && writtenMarks.includes('mf') && writtenMarks.includes('Break')`);
+  await run(`writtenMarks.length = 0; document.querySelector('#drill-save').click()`);
+  await until(`document.querySelector('#practice').checkVisibility()`);
+  assert.ok(await run(`writtenMarks.includes('<HH open>') && writtenMarks.includes('Break')`));
+  const before = await stored(title);
+  assert.equal(before.song.mediaId, null);
+  const [first, second] = before.song.printed.pages[0];
+  assert.deepEqual(first.bars[0].marks.map(({ kind }) => kind), ['open', 'half', 'closed', 'text', 'crescendo']);
+  assert.equal(first.bars[0].marks.at(-1).toNext, true);
+  assert.equal(second.bars[0].marks[0].fromPrevious, true);
+  await tap('#back-to-songs');
+  await openSong(title);
+  await until(`document.querySelector('#sheet img')?.complete`);
+  assert.deepEqual(await stored(title), before);
+  await tap('#back-to-songs');
+  await run(`localStorage.removeItem('drum-practice.youtube-connection');
+    window.fetch = originalMarksFetch; CanvasRenderingContext2D.prototype.fillText = originalMarkText;`);
+}
+
+async function noAudio() {
+  const title = '음원 없는 곡 시험';
+  await open();
+  await beginPhotoOnly(title);
+  await run(`document.querySelector('#sheet-fallback').scrollIntoView({ block: 'nearest' })`);
+  await tap('#sheet-fallback');
+  await until(`document.querySelector('#practice').checkVisibility()`);
+  assert.equal(await run(`document.querySelector('#play-toggle').disabled`), true);
+  assert.equal(await run(`document.querySelector('#add-audio').checkVisibility()`), true);
+  const [x, y] = await run(`(() => {
+    const r = document.querySelector('#sheet .page img').getBoundingClientRect();
+    return [r.x + r.width * .2, r.y + r.height * .2];
+  })()`);
+  for (const [type, dx] of [['mousePressed', 0], ['mouseMoved', 15], ['mouseReleased', 15]]) {
+    await send('Input.dispatchMouseEvent', { type, x: x + dx, y, button: 'left', buttons: 1, clickCount: 1, pointerType: 'pen', force: .5 });
+  }
+  await until(`(async () => {
+    const repo = await (await import('./db.js')).openRepo();
+    const song = (await repo.list()).find(({ title }) => title === '${title}');
+    return song.notes?.[song.pageIds[0]]?.length === 1;
+  })()`);
+  const before = await stored(title);
+  assert.equal(before.song.mediaId, null);
+  const imported = title + ' 사본';
+  await tap('#back-to-songs');
+  await run(`(async () => {
+    const repo = await (await import('./db.js')).openRepo();
+    const { pack } = await import('./backup.js');
+    const bundle = await repo.load('${before.song.id}');
+    bundle.song.title = '${imported}';
+    window.noAudioBackup = new File([pack([bundle])], '무음원.drum');
+    window.previousAudioLog = localStorage.getItem('drum-practice.log');
+    localStorage.setItem('drum-practice.log', JSON.stringify([
+      { id: '${before.song.id}', day: '2026-01-01', name: '${title}', sec: 120, count: 1, rate: 80 },
+    ]));
+  })()`);
+  await tap('#open-backup');
+  await run(`pick('#restore-file', [noAudioBackup])`);
+  await until(`[...document.querySelectorAll('#song-list .song b')].some((node) => node.textContent === '${imported}')`);
+  await tap('#close-backup');
+  await openSong(imported);
+  assert.equal(await run(`document.querySelectorAll('#sheet .ink path').length`), 1);
+  assert.equal((await stored(imported)).song.mediaId, null);
+  await tap('#back-to-songs');
+  await run(`[...document.querySelectorAll('#song-list li')].find((row) => row.querySelector('b').textContent === '${title}')
+    .querySelector('button:nth-child(2)').click()`);
+  await until(`document.querySelector('#audio-dialog').open`);
+  await tap('#close-audio');
+  await tap('#add-audio');
+  const log = await run(`localStorage.getItem('drum-practice.log')`);
+  await run(`pick('#audio-file', [new File([makeSound(20)], '시험.mp3', { type: 'audio/mpeg' })])`);
+  await until(`document.querySelector('#paper').checkVisibility()`);
+  const { song, bars } = await stored(title);
+  assert.ok(song.mediaId);
+  assert.deepEqual({ ...song, mediaId: null }, before.song);
+  assert.deepEqual(bars, before.bars);
+  assert.equal(await run(`localStorage.getItem('drum-practice.log')`), log);
+  await tap('#step-exit');
+  await run(`previousAudioLog === null ? localStorage.removeItem('drum-practice.log')
+    : localStorage.setItem('drum-practice.log', previousAudioLog)`);
+}
+
 let failed;
 try {
   await send('Runtime.enable');
@@ -6896,7 +7037,7 @@ try {
   await resize(width, height);
   await open();
   await touchSettings();
-  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, searchAndReplace, printedSong].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, searchAndReplace, printedSong, marks, noAudio].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }

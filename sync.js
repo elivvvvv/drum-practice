@@ -1,4 +1,5 @@
 import { rekey } from './backup.js';
+import { validateBundle } from './db.js';
 
 // 모든 기기의 곡을 맥에 있는 서버와 맞춘다. 이 기기의 저장소가 늘 작업용 원본이고,
 // 곡마다 마지막으로 맞춘 내용(base)을 기억해 어느 쪽이 바뀌었는지 가린다.
@@ -96,6 +97,7 @@ export async function syncSongs({ repo, connection, state, saveState, lock, skip
       assets.push({ id: file, mime, blob });
     }
     const bundle = { song: theirs.song, assets, bars: theirs.bars };
+    validateBundle(bundle);
     await lock(id, async () => {
       const now = mine && await repo.load(id).catch(() => null);
       if (mine && (!now || (await describeSong(now)).rev !== mine.rev)) {

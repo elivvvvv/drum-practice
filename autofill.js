@@ -23,13 +23,15 @@ function readLine(raw, pages) {
 }
 
 // 음표와 가사가 함께 보이도록 오선 위아래를 띄우되, 이웃 줄과는 겹치지 않게 나눈다.
-function padded(line, others) {
+function padded(line, others, printed) {
   const height = line.bottom - line.top;
   const above = Math.max(0, ...others.filter((other) => other.bottom <= line.top + 1e-9).map((other) => other.bottom));
   const below = Math.min(1, ...others.filter((other) => other.top >= line.bottom - 1e-9).map((other) => other.top));
   const share = (gap, mine, theirs) => Math.min(mine * height, gap * mine / (mine + theirs));
-  const top = line.top - (above ? share(line.top - above, 0.35, 0.6) : Math.min(0.35 * height, line.top));
-  const bottom = line.bottom + (below < 1 ? share(below - line.bottom, 0.6, 0.35) : Math.min(0.6 * height, 1 - line.bottom));
+  const upper = printed ? 0.85 : 0.35;
+  const lower = 0.6;
+  const top = line.top - (above ? share(line.top - above, upper, lower) : Math.min(upper * height, line.top));
+  const bottom = line.bottom + (below < 1 ? share(below - line.bottom, lower, upper) : Math.min(lower * height, 1 - line.bottom));
   return { y: top, h: bottom - top };
 }
 
@@ -50,7 +52,7 @@ export function linesFromScore(score, pages, { printed = false } = {}) {
     // 첫 마디 앞의 음자리표까지 넣는다.
     const x = Math.max(0, measures[0].left - 0.035);
     const edges = [x, ...measures.slice(1).map(({ left }) => left), measures.at(-1).right];
-    const { y, h } = padded(line, found.filter((other) => other !== line && other.page === line.page));
+    const { y, h } = padded(line, found.filter((other) => other !== line && other.page === line.page), printed);
     const box = { x, y, w: edges.at(-1) - x, h };
     if (box.w < MIN_LINE_WIDTH || box.h < MIN_LINE_HEIGHT) continue;
     const cells = measures.flatMap(({ bars }, m) => splitBox({ x: edges[m], y, w: edges[m + 1] - edges[m], h }, bars));

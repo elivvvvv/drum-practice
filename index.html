@@ -97,6 +97,7 @@
             <button type="button" class="plain" id="pick-media">내 음악 파일에서 고르기</button>
             <input id="media" type="file" accept=".mp3,.m4a,.mp4,audio/mpeg,audio/mp4,audio/x-m4a,video/mp4" hidden>
           </div>
+          <button type="button" class="plain" id="audio-later" hidden>음원은 나중에</button>
           <button type="button" id="sheet-stop" hidden>악보 읽기 취소</button>
           <button type="button" class="plain" id="sheet-fallback" hidden>사진으로 계속</button>
         </div>
@@ -224,6 +225,7 @@
           <button type="button" id="view-page">악보</button>
           <button type="button" id="view-weak">약한 부분</button>
         </div>
+        <button type="button" id="add-audio" aria-haspopup="dialog" hidden>음원 넣기</button>
         <button type="button" id="open-fix" aria-haspopup="dialog">고치기</button>
       </header>
       <section class="sheet" id="sheet" aria-label="악보"></section>
@@ -541,7 +543,7 @@
       <h2 id="audio-heading" tabindex="-1" autofocus>음원 바꾸기</h2>
     </header>
     <div class="stack">
-      <p>새 음원을 넣은 뒤 첫 박을 다시 맞춰요. 악보·필기·기록은 그대로이고, 다 맞추기 전에는 지금 음원이 남아 있어요.</p>
+      <p id="audio-help">새 음원을 넣은 뒤 첫 박을 다시 맞춰요. 악보·필기·기록은 그대로이고, 다 맞추기 전에는 지금 음원이 남아 있어요.</p>
       <div id="audio-search"></div>
       <label for="audio-link">유튜브 링크</label>
       <div class="row">

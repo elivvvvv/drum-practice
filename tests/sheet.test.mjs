@@ -170,3 +170,80 @@ test('괄호 번호와 재생 표시가 어긋나면 음표를 확인해도 남�
   const flagged = sheetIssues(sheet).filter(({ reason }) => /괄호/.test(reason)).map(({ number }) => number);
   assert.deepEqual(flagged, [3, 4]);
 });
+
+test('하이햇·문자·셈여림과 마디 및 줄을 넘는 헤어핀을 같은 자리에 그려 저장한다', async () => {
+  const structure = printedSheet(printed, sources);
+  const mark = (kind, tick, extra = {}) => ({ kind, tick, below: false, ...extra });
+  const wedge = (kind, tick, endBar, endTick, fromPrevious = false, toNext = false) =>
+    mark(kind, tick, { below: true, endBar, endTick, fromPrevious, toNext });
+  const annotations = [
+    [
+      [mark('open', 0), mark('half', 24), mark('closed', 48),
+        mark('text', 0, { text: '<HH open>' }), wedge('crescendo', 24, 3, 96, false, true)],
+      [mark('text', 24, { text: '«Half Time Feel»' })],
+      [mark('dynamic', 48, { text: 'ff', below: true })],
+    ],
+    [[wedge('crescendo', 0, 2, 24, true)], [mark('text', 24, { text: 'rit.' }), mark('text', 60, { text: 'Break' })]],
+    [[wedge('decrescendo', 0, 2, 96), mark('text', 0, { text: '<HH closed>' })], []],
+  ];
+  const rows = structure.rows.flatMap((row, i) => readSheetBatch([row], {
+    meter: '4/4', lines: [{ number: 1, bars: row.bars.map(({ symbol }, j) => ({
+      number: j + 1,
+      notes: !i && !j ? [
+        note(['hihat_open'], 24), { tick: 24, dur: 24, on: ['hihat'], seen: true },
+        { tick: 48, dur: 24, on: [], seen: true }, { tick: 72, dur: 24, on: ['hihat'], seen: true, accent: true },
+      ] : [note(symbol ? [] : ['snare'])],
+      marks: annotations[i][j],
+    })) }],
+  }, '4/4').rows);
+  const sheet = finishPrintedSheet(structure, '4/4', rows, sources.map(({ id }) => id));
+  assert.deepEqual(sheetIssues(sheet), []);
+  const bundle = newBundle(sheet);
+  const [restored] = await unpack(await pack([bundle]));
+  validateBundle(restored);
+  const { drill, layout } = sheetPage(restored.song.printed, bundle.song.title, 0);
+  assert.deepEqual(layout.notes.filter(({ bar }) => bar === 0).map(({ note: { tick }, stack }) =>
+    [tick, stack.map(({ text }) => text)]), [[0, ['o']], [24, ['ø']], [72, ['>']]]);
+  assert.equal(layout.annotations.find(({ glyph }) => glyph === '+').x, layout.rests.find(({ bar, tick }) => bar === 0 && tick === 48).x);
+  const [first, next] = layout.annotations.filter(({ kind }) => kind === 'crescendo');
+  assert.equal(first.end, layout.rows[0].bars.at(-1).right);
+  assert.equal(next.x, layout.rows[1].bars[0].left);
+  assert.ok(next.fromPrevious && first.toNext);
+  const drawnText = [];
+  const segments = [];
+  const context = new Proxy({
+    fillText: (text) => drawnText.push(text),
+    moveTo: (x, y) => { segments.push([[x, y]]); },
+    lineTo: (x, y) => { segments.at(-1).push([x, y]); },
+  }, { get: (object, key) => object[key] ?? (() => {}) });
+  drawDrill(context, drill, layout, { marks: true });
+  const other = sheetPage(restored.song.printed, bundle.song.title, 1);
+  drawDrill(context, other.drill, other.layout, { marks: true });
+  for (const text of ['<HH open>', '«Half Time Feel»', 'ff', 'rit.', 'Break', '<HH closed>']) assert.ok(drawnText.includes(text));
+  for (const { x, end } of [first, next, other.layout.annotations.find(({ kind }) => kind === 'decrescendo')]) {
+    assert.equal(segments.filter(([[from], to]) => from === x && to?.[0] === end).length, 2);
+  }
+  const changed = structuredClone(bundle.song);
+  changed.printed.pages[0][0].bars[0].marks[4].endBar = 3;
+  assert.throws(() => validateBundle({ ...bundle, song: changed }), /그린 악보/);
+});
+
+test('음원 없는 사진과 다시 그린 악보를 백업하고 새 ID로 가져온다', async () => {
+  const original = newBundle();
+  const ink = [{ color: '#d3261c', points: [[100, 100, 2], [130, 100, 2]] }];
+  const photo = assets('photo', 'image/jpeg');
+  const raw = { song: { id: 'raw', title: '원본 악보', pageIds: [photo.id], loop, notes: { [photo.id]: ink } },
+    assets: [photo], bars: [] };
+  const printed = sheetBundle({ song: { ...original.song, mediaId: null, notes: { png1: ink } }, pages, sources });
+  const decoded = await unpack(await pack([raw, printed]));
+  let id = 0;
+  for (const [i, imported] of rekey(decoded, () => `new-${++id}`).entries()) {
+    validateBundle(imported);
+    assert.equal(imported.song.mediaId, i ? null : undefined);
+    assert.equal(imported.assets.length, i ? 4 : 1);
+    assert.deepEqual(imported.song.notes[imported.song.pageIds[0]], ink);
+    assert.equal(imported.bars.length, 0);
+  }
+  assert.throws(() => validateBundle({ ...printed, assets: [...printed.assets, media] }), /연결되지 않은 파일/);
+  assert.throws(() => validateBundle({ ...printed, song: { ...printed.song, mediaId: media.id } }), /소리나 영상/);
+});

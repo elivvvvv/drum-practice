@@ -1,4 +1,4 @@
-import { chartLoopForPages, chartPageId } from './chart.js';
+import { chartLoopForPages, chartPageId, validSheetMark } from './chart.js';
 import { barTicks, HANDS, INSTRUMENTS, METERS } from './drill.js';
 import { validateNotes } from './ink.js';
 import { KINDS } from './repeats.js';
@@ -21,7 +21,7 @@ function isLineCount(count) {
 }
 
 const sourceIdsOf = (song) => song.printed?.sourceIds ?? [];
-const assetIdsOf = (song) => [...song.pageIds, song.mediaId, ...sourceIdsOf(song)];
+const assetIdsOf = (song) => [...song.pageIds, ...song.mediaId == null ? [] : [song.mediaId], ...sourceIdsOf(song)];
 
 function validatePrinted(song, assets) {
   if (song.printed == null) return;
@@ -29,7 +29,7 @@ function validatePrinted(song, assets) {
   const valid = METERS.includes(meter) && (bpm === null || (bpm >= 30 && bpm <= 300)) &&
     Number.isInteger(beats) && beats >= 1 && beats <= 16 &&
     Array.isArray(sourceIds) && sourceIds.length === song.pageIds.length && sourceIds.length <= 12 &&
-    new Set(assetIdsOf(song)).size === 2 * song.pageIds.length + 1 &&
+    new Set(assetIdsOf(song)).size === assetIdsOf(song).length &&
     sourceIds.every((id) => ['image/png', 'image/jpeg'].includes(assets.get(id)?.mime)) &&
     Array.isArray(pages) && pages.length === sourceIds.length && pages.every((rows) =>
       Array.isArray(rows) && rows.length > 0 && rows.every((row) => row && row.crop && isBox(row.crop) &&
@@ -37,6 +37,8 @@ function validatePrinted(song, assets) {
           bar && bar.src === i && isLineCount(bar.span) && ['', 'rest', 'same'].includes(bar.symbol) &&
           (bar.volta === undefined || ['1', '2', '3'].includes(bar.volta)) &&
           (bar.issue === undefined || typeof bar.issue === 'string') &&
+          (bar.marks === undefined || (Array.isArray(bar.marks) && Array.from(bar.marks).every((mark) =>
+            validSheetMark(mark, barTicks(meter), i, row.bars.length)))) &&
           Array.isArray(bar.signs) && bar.signs.every((mark) => mark && KINDS.includes(mark.kind) &&
             (mark.times === undefined || (Number.isInteger(mark.times) && mark.times >= 2 && mark.times <= 8))) &&
           Array.isArray(bar.notes) && bar.notes.every((note, j) => note &&
@@ -133,11 +135,11 @@ export function validateBundle(bundle) {
       throw new Error('악보는 PNG 또는 JPG 파일을 선택해 주세요.');
     }
   }
-  if (!['audio/mpeg', 'audio/mp4', 'video/mp4', 'audio/wav'].includes(byId.get(song.mediaId)?.mime)) {
+  if (song.mediaId != null && !['audio/mpeg', 'audio/mp4', 'video/mp4', 'audio/wav'].includes(byId.get(song.mediaId)?.mime)) {
     throw new Error('저장할 소리나 영상의 형식이 올바르지 않습니다.');
   }
   validatePrinted(song, byId);
-  if (byId.size !== pages.size + 1 + sourceIdsOf(song).length) throw new Error('곡에 연결되지 않은 파일이 있습니다.');
+  if (byId.size !== assetIdsOf(song).length) throw new Error('곡에 연결되지 않은 파일이 있습니다.');
   validatePractice(song, bars, song.loop);
   validateDraft(song, song.draft);
   validateScore(song, song.score);

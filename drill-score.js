@@ -10,6 +10,7 @@ const TAIL = 0.8 * S; // 마지막 16분음표 뒤, 마디줄 앞
 const starts = (row) => (row ? 1.9 : 4.9) * S;
 // 맨 윗줄에서 잰 음표 머리 높이(S)
 export const HEADS = { crash: -0.6, hihat: -0.6, hihat_open: -0.6, ride: -1.1, tom1: 0.5, tom2: 1, snare: 1.5, rim: 1.5, floor: 2.5, kick: 3.5, hihat_pedal: 4.5 };
+const HAT_GLYPHS = { open: 'o', half: 'ø', closed: '+' };
 const CROSS = new Set(['crash', 'hihat', 'hihat_open', 'hihat_pedal', 'ride', 'rim']);
 const FLAGS = { 12: 1, 8: 1, 9: 2, 6: 2, 4: 2, 3: 3, 2: 3 };
 const DOTTED = new Set([72, 36, 18, 9]);
@@ -68,9 +69,12 @@ export function layoutDrill(drill, { width = WIDTH, compact = false, per: fixed,
   const notes = [];
   const rests = [];
   const groups = [];
+  const annotations = [];
+  const annotated = printed && drill.bars.some(({ marks }) => marks?.some(({ kind }) =>
+    ['text', 'dynamic', 'crescendo', 'decrescendo'].includes(kind)));
   const firstTop = compact ? 12 : 20;
-  const spacing = printed ? 17 : dense ? 14.5 : 19.5;
-  const contentHeight = (firstTop + spacing * (rowCount - 1) + (dense ? 7.5 : 11.5)) * S;
+  const spacing = annotated ? 23 : printed ? 17 : dense ? 14.5 : 19.5;
+  const contentHeight = (firstTop + spacing * (rowCount - 1) + (annotated ? 10 : dense ? 7.5 : 11.5)) * S;
   const height = dense ? Math.max(contentHeight, width * 4 / 3) : contentHeight;
   let first = 0;
   for (let row = 0; row < rowCount; row++) {
@@ -80,16 +84,38 @@ export function layoutDrill(drill, { width = WIDTH, compact = false, per: fixed,
     const from = STAFF + starts(row);
     const bars = Array.from({ length: count }, (_, i) => ({ left: from + barW * i, right: from + barW * (i + 1) }));
     const edges = [STAFF, ...bars.map(({ right }) => right)];
-    const y = top - (dense ? (row ? (printed ? 9.7 : 9.2) : 13) : (row || compact ? 10 : 14)) * S;
-    const h = top + (dense ? (printed ? 6.5 : 5.25) : 9.5) * S - y;
+    const y = top - (annotated ? 13 : dense ? (row ? (printed ? 9.7 : 9.2) : 13) : (row || compact ? 10 : 14)) * S;
+    const h = top + (annotated ? 9.8 : dense ? (printed ? 6.5 : 5.25) : 9.5) * S - y;
     const box = (x, w) => ({ x: x / width, y: y / height, w: w / width, h: h / height });
     rows.push({ ...box(STAFF, edges.at(-1) - STAFF), count, cells: bars.map((_, i) => box(edges[i], edges[i + 1] - edges[i])), top, bars,
       ...printed && { first } });
 
+    const position = (slot, tick) => {
+      const { left, right } = bars[slot];
+      return tick === total ? right : left + LEADIN + tick * (barW - LEADIN - TAIL) / total;
+    };
     bars.forEach(({ left, right }, i) => {
       const bar = first + i;
       const list = events[bar];
-      const at = (tick) => left + LEADIN + tick * (barW - LEADIN - TAIL) / total;
+      const at = (tick) => position(i, tick);
+      const printedMarks = printed && drill.bars[bar].marks;
+      const hats = new Map();
+      for (const mark of printedMarks || []) {
+        const { kind, tick, below, text, endBar, endTick, fromPrevious, toNext } = mark;
+        const x = at(tick);
+        const glyph = Object.hasOwn(HAT_GLYPHS, kind) && HAT_GLYPHS[kind];
+        if (glyph) {
+          const hit = list.some((event) => event.tick === tick && event.note);
+          if (hit) hats.set(tick, below ? '' : glyph);
+          if (below || !hit) annotations.push({ x, y: top + (below ? 6 : -4.6) * S, glyph });
+        } else if (endBar !== undefined) {
+          annotations.push({ x: fromPrevious ? left : x, end: position(endBar, endTick),
+            y: top + (below ? 8.7 : -9.95) * S, kind, fromPrevious, toNext });
+        } else {
+          annotations.push({ x, y: top + (below ? (kind === 'dynamic' ? 7.4 : 9.45) : (kind === 'dynamic' ? -10.6 : -11.7)) * S,
+            text, kind, maxWidth: Math.max(2 * S, bars.at(-1).right - x) });
+        }
+      }
       // 반 마디가 8분음표 넷이면 한 보로 묶는다.
       const half = total / 2;
       const four = (start) => beat === 24 && half === 48 &&
@@ -134,8 +160,9 @@ export function layoutDrill(drill, { width = WIDTH, compact = false, per: fixed,
             cursor -= tall * S;
           };
           if (accent) put('>', 0.9);
-          if (on.includes('hihat_open')) put('o', dense ? 1 : 1.2);
-          else if (open && on.includes('hihat')) put('+', dense ? 1 : 1.2);
+          const hat = hats.get(item.tick) ?? (on.includes('hihat_open') ? 'o'
+            : !printedMarks && open && on.includes('hihat') ? '+' : '');
+          if (hat) put(hat, dense ? 1 : 1.2);
           if (showHands) for (const letter of hand === 'B' ? ['L', 'R'] : hand ? [hand] : []) put(letter, dense ? 1.15 : 1.7);
           item.high = cursor;
           notes.push(item);
@@ -159,7 +186,7 @@ export function layoutDrill(drill, { width = WIDTH, compact = false, per: fixed,
     });
     first += count;
   }
-  return { per, width, height, rows, notes, rests, groups, chart, dense, ...printed && { printed: true } };
+  return { per, width, height, rows, notes, rests, groups, annotations, chart, dense, ...printed && { printed: true } };
 }
 
 const INK = '#000';
@@ -198,6 +225,17 @@ export function drawDrill(context, drill, layout, { selected, marks = false, com
     g.textBaseline = 'alphabetic';
     if (maxWidth) g.fillText(value, x, y, maxWidth);
     else g.fillText(value, x, y);
+  };
+
+  const hatMark = (glyph, x, y) => {
+    if (glyph === '+') {
+      line(x - 0.5 * S, y - 0.5 * S, x + 0.5 * S, y - 0.5 * S, 0.15 * S);
+      line(x, y - S, x, y, 0.15 * S);
+    } else {
+      g.lineWidth = 0.15 * S;
+      circle(x, y - 0.45 * S, 0.45 * S);
+      if (glyph === 'ø') line(x - 0.52 * S, y + 0.07 * S, x + 0.52 * S, y - 0.97 * S, 0.15 * S);
+    }
   };
 
   const picked = selected && ([...notes, ...rests].find((item) => item.bar === selected.bar && item.tick === selected.tick) ??
@@ -269,6 +307,20 @@ export function drawDrill(context, drill, layout, { selected, marks = false, com
       }
     });
   });
+
+  for (const { x, y, end, kind, fromPrevious, toNext, text, maxWidth, glyph } of layout.annotations) {
+    if (glyph) hatMark(glyph, x, y);
+    else if (text) {
+      const right = x > rows[0].bars.at(-1).right - 2 * S;
+      write(text, x, y, 1.2, { face: kind === 'dynamic' ? 'serif' : 'sans-serif',
+        align: right ? 'right' : 'left', style: kind === 'dynamic' ? 'italic' : '', maxWidth: right ? x - STAFF : maxWidth });
+    } else {
+      const gap = 0.46 * S;
+      const startGap = kind === 'crescendo' ? (fromPrevious ? gap * 0.45 : 0) : gap;
+      const endGap = kind === 'decrescendo' ? (toNext ? gap * 0.45 : 0) : gap;
+      for (const side of [-1, 1]) line(x, y + side * startGap, end, y + side * endGap, 0.13 * S);
+    }
+  }
 
   // 첫 줄 위의 [제목]과 빠르기는 음표 표시보다 위에 둔다.
   if (!compact && drill.bpm) {
@@ -351,12 +403,8 @@ export function drawDrill(context, drill, layout, { selected, marks = false, com
         g.lineTo(x + 0.55 * S, y - 0.3 * S);
         g.lineTo(x - 0.55 * S, y);
         g.stroke();
-      } else if (text === 'o') {
-        g.lineWidth = 0.15 * S;
-        circle(x, y - 0.45 * S, 0.45 * S);
-      } else if (text === '+') {
-        line(x - 0.5 * S, y - 0.5 * S, x + 0.5 * S, y - 0.5 * S, 0.15 * S);
-        line(x, y - S, x, y, 0.15 * S);
+      } else if (['o', 'ø', '+'].includes(text)) {
+        hatMark(text, x, y);
       } else write(text, x, y, dense ? 1.1 : 1.65);
     }
     if (note.flam) {

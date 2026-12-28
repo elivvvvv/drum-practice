@@ -363,11 +363,13 @@ function renderSongs() {
     if (record) title.append(element('small', { className: 'best', textContent: record }));
     const open = element('button', { type: 'button', className: 'song' },
       title,
-      element('span', { className: ready ? '' : 'todo', textContent: ready ? '연습하기 ›' : '이어서 만들기 ›' }));
+      element('span', { className: ready || !song.mediaId ? '' : 'todo', textContent: !song.mediaId ? '악보 보기 ›' : ready ? '연습하기 ›' : '이어서 만들기 ›' }));
     const remove = element('button', { type: 'button', className: 'plain', textContent: '지우기', ariaLabel: `${song.title} 지우기` });
     open.addEventListener('click', () => openSong(item, open));
     remove.addEventListener('click', () => removeSong(item));
-    return element('li', {}, open, remove);
+    const add = element('button', { type: 'button', className: 'plain', textContent: '음원 넣기' });
+    add.addEventListener('click', () => openSong(item, add, true));
+    return element('li', {}, open, ...song.mediaId ? [] : [add], remove);
   }));
   list.hidden = !own.length;
   renderWeakAll();
@@ -376,7 +378,7 @@ function renderSongs() {
   showStatus($('#library-state'), own.length ? '' : '아직 곡이 없습니다. 악보 사진과 유튜브 링크만 있으면 됩니다.');
 }
 
-const weakSongs = () => songs.filter(({ song, ready }) => ready && song.loop.weak?.length);
+const weakSongs = () => songs.filter(({ song, ready }) => ready && song.mediaId && song.loop.weak?.length);
 
 function renderWeakAll() {
   const items = weakSongs();
@@ -786,11 +788,11 @@ async function loadSong(id) {
     await held.ready;
     const { song, assets, bars } = await repo.load(id);
     const byId = new Map(assets.map((asset) => [asset.id, asset]));
-    const media = byId.get(song.mediaId);
+    const media = song.mediaId == null ? null : byId.get(song.mediaId);
     const decoded = await Promise.allSettled(song.pageIds.map((id) => readPage(byId.get(id))));
     for (const page of decoded) if (page.status === 'fulfilled') pages.push(page.value);
-    if (!media || pages.length !== song.pageIds.length) throw new Error('곡 파일을 열 수 없습니다.');
-    await preparePlayback(media);
+    if ((song.mediaId != null && !media) || pages.length !== song.pageIds.length) throw new Error('곡 파일을 열 수 없습니다.');
+    if (media) await preparePlayback(media);
     return {
       id, song, title: song.title, pages, media, bars, loop: song.loop,
       written: [], lines: [], again: Boolean(song.score?.again), tempo: song.tempo ?? null, first: null, saved: true, dirty: false, edit: false, link: '', held,
@@ -801,7 +803,7 @@ async function loadSong(id) {
   }
 }
 
-async function openSong(item, button) {
+async function openSong(item, button, addAudio = false) {
   if (opening || medley) return;
   opening = button.disabled = true;
   void settleToast();
@@ -821,8 +823,10 @@ async function openSong(item, button) {
     }
     showStatus($('#library-state'));
     mountMedia();
-    if (bars.length) showPractice();
-    else {
+    if (!cur.media || bars.length) {
+      showPractice();
+      if (addAudio && !cur.media) openAudio();
+    } else {
       showStep(song.printed || (!problemOf(cur.written) && cur.lines.length && (cur.first !== null || cur.tempo || cur.manual)) ? 'sync' : 'lines');
     }
   } catch {
@@ -850,7 +854,7 @@ async function preparePlayback(media) {
 }
 
 function mountMedia() {
-  if (mounted === cur.media) return;
+  if (!cur.media || mounted === cur.media) return;
   player ??= createPlayer(video, {
     createLooper, createMetronome,
     onMediaChange(next, previous) {
@@ -926,7 +930,7 @@ function mountMedia() {
 }
 
 function refresh(event) {
-  if (!cur) return;
+  if (!cur?.media) return;
   if (!$('#practice').hidden) {
     if (!cur.lines.length || cur.lines[0].end === null) layoutPractice();
     if (!medleyLoad && ['durationchange', 'loadedmetadata'].includes(event?.type) && durationKnown() && weakView()) {
@@ -1184,10 +1188,11 @@ function savedConnection() {
 
 function renderMusic() {
   const { media } = cur;
-  describe(media ? '곡 이름을 확인해 주세요' : '어떤 음악에 맞춰 칠까요?',
-    media ? '곡 목록에 이 이름으로 저장됩니다.' : '유튜브에서 [공유] → [링크 복사]를 누른 뒤 여기에 붙여 넣으세요.');
+  if (media) describe('곡 이름을 확인해 주세요', '곡 목록에 이 이름으로 저장됩니다.');
+  else if (cur.audioLater) describe('곡 이름을 적어 주세요', '악보를 먼저 읽고 음원은 나중에 넣을 수 있습니다.');
+  else describe('어떤 음악에 맞춰 칠까요?', '유튜브에서 [공유] → [링크 복사]를 누른 뒤 여기에 붙여 넣으세요.');
   $('#youtube-link').value = cur.link;
-  $('#title-field').hidden = !media;
+  $('#title-field').hidden = !media && !cur.audioLater;
   $('#title').value = cur.title;
   $('#pick-media').textContent = media ? '다른 음악 파일로 바꾸기' : '내 음악 파일에서 고르기';
   showStatus(youtubeState, media ? '✓ 음악을 가져왔습니다.' : '', media ? 'good' : '');
@@ -1200,9 +1205,11 @@ function setMusicBusy(busy) {
   $('#cancel-youtube').hidden = !busy;
   $('#get-youtube').hidden = busy;
   $('#sheet-stop').hidden = !reading;
-  $('#sheet-fallback').hidden = Boolean(busy || reading || !cur?.media || cur.saved);
+  const canRead = Boolean(cur?.pages.length && (cur.media || cur.audioLater));
+  $('#audio-later').hidden = Boolean(busy || reading || cur?.media || cur?.audioLater || !cur?.pages.length);
+  $('#sheet-fallback').hidden = busy || reading || !canRead || cur.saved;
   nextButton(cur?.saved ? '곡 저장하고 다음' : reading ? '악보 읽는 중…' : '악보 읽기',
-    !busy && !reading && Boolean(cur?.media), busy || cur?.media ? '' : '음악을 먼저 골라 주세요');
+    !busy && !reading && canRead, busy || canRead ? '' : '음악을 고르거나 나중에 넣을 수 있습니다');
 }
 
 function abortMusic() {
@@ -1219,6 +1226,12 @@ function abortSheetRead() {
   if (request.job) void cancelJob(request.connection, request.kind, request.job);
 }
 
+on('#audio-later', 'click', () => {
+  cur.audioLater = true;
+  renderMusic();
+  $('#title').focus();
+});
+
 on('#sheet-stop', 'click', () => {
   abortSheetRead();
   setMusicBusy(false);
@@ -1229,7 +1242,7 @@ on('#sheet-fallback', 'click', () => {
 });
 
 async function readNewSheet() {
-  if (sheetRead || musicRequest || !cur.media) return;
+  if (sheetRead || musicRequest || !cur.pages.length) return;
   const song = cur;
   if (!song.title.trim()) {
     say('곡 이름을 적어 주세요.', 'error');
@@ -1251,7 +1264,7 @@ async function readNewSheet() {
   };
   setMusicBusy(false);
   say('악보의 줄과 마디를 읽는 중입니다…', 'busy');
-  analyze(song.media);
+  if (song.media) analyze(song.media);
   const readingImages = new Map();
   try {
     if (song.pages.length > 12) throw new Error('악보는 12쪽까지 새로 그릴 수 있습니다.');
@@ -1463,6 +1476,25 @@ async function takeReplacement(load) {
     const media = makeAsset(file, fileType(file, mediaTypes));
     await preparePlayback(media);
     if (audioRequest !== request || cur !== song) return;
+    if (!song.media) {
+      const bundle = await repo.load(song.id);
+      if (audioRequest !== request || cur !== song) return;
+      if (bundle.song.mediaId != null) throw new Error('다른 화면에서 음원을 넣었습니다. 곡을 다시 열어 주세요.');
+      const record = { ...bundle.song, mediaId: media.id };
+      await repo.saveSong({ ...bundle, song: record, assets: [...bundle.assets, media] }, bundle.song);
+      const item = songs.find(({ song: { id } }) => id === song.id);
+      if (item) item.song = record;
+      Object.assign(song, { song: record, media });
+      scheduleSync();
+      if (cur !== song) return;
+      audioRequest = null;
+      audioDialog.close();
+      if (song.bars.length) {
+        mountMedia();
+        showPractice();
+      } else showStep(song.song.printed || (song.written.length && !problemOf(song.written)) ? 'sync' : 'lines');
+      return;
+    }
     audioRequest = null;
     audioDialog.close();
     startReplace(media);
@@ -1497,15 +1529,21 @@ function getReplacement(link) {
   void takeReplacement((signal) => downloadBackingTrack(connection, link, signal));
 }
 
-on('#fix-audio', 'click', () => {
+function openAudio() {
   $('#fix-dialog').close();
-  player.pause();
+  player?.pause();
+  $('#audio-heading').textContent = cur.media ? '음원 바꾸기' : '음원 넣기';
+  $('#audio-help').textContent = cur.media
+    ? '새 음원을 넣은 뒤 첫 박을 다시 맞춰요. 악보·필기·기록은 그대로이고, 다 맞추기 전에는 지금 음원이 남아 있어요.'
+    : '음원을 넣으면 첫 박과 마디를 맞출 수 있습니다.';
   $('#audio-link').value = '';
   showStatus($('#audio-state'));
   searchBox($('#audio-search'), getReplacement);
   setAudioBusy(false);
   audioDialog.showModal();
-});
+}
+on('#fix-audio', 'click', openAudio);
+on('#add-audio', 'click', openAudio);
 on('#audio-get', 'click', () => getReplacement($('#audio-link').value.trim()));
 on('#audio-pick', 'click', () => $('#audio-file').click());
 on('#audio-file', 'change', () => {
@@ -1612,7 +1650,7 @@ async function saveSong() {
     $('#title').focus();
     return;
   }
-  if (!cur.dirty) return showStep('lines');
+  if (!cur.dirty) return cur.media ? showStep('lines') : showPractice();
   nextButton('저장하는 중입니다…', false);
   $('#sheet-fallback').disabled = true;
   const song = cur;
@@ -1620,18 +1658,18 @@ async function saveSong() {
   const notes = written && Object.fromEntries(Object.entries(written).filter(([id]) => song.pages.some((page) => page.id === id)));
   const score = scoreOf(song);
   const record = {
-    ...before, ...score && { score }, ...song.tempo && { tempo: song.tempo }, ...notes && { notes }, id: song.id, title, pageIds: song.pages.map(({ id }) => id), mediaId: song.media.id,
+    ...before, ...score && { score }, ...song.tempo && { tempo: song.tempo }, ...notes && { notes }, id: song.id, title, pageIds: song.pages.map(({ id }) => id), mediaId: song.media?.id ?? null,
     loop: song.loop, draft: draftOf(song.lines),
   };
   try {
-    const assets = [...song.pages, song.media].map(({ id, mime, blob }) => ({ id, mime, blob }));
+    const assets = [...song.pages, ...song.media ? [song.media] : []].map(({ id, mime, blob }) => ({ id, mime, blob }));
     await repo.saveSong({ song: record, assets, bars: [] });
     Object.assign(song, { song: record, title, saved: true, dirty: false });
     const item = songs.find(({ song: { id } }) => id === song.id);
     scheduleSync();
     if (item) item.song = record;
     else songs.push({ song: record, ready: false });
-    if (cur === song) showStep('lines');
+    if (cur === song) song.media ? showStep('lines') : showPractice();
     else renderSongs();
   } catch (error) {
     if (cur !== song) return;
@@ -3554,15 +3592,15 @@ function cancelEdit() {
 }
 
 on('#open-fix', 'click', () => {
-  player.pause();
+  player?.pause();
   const chart = Boolean(cur.song?.chart);
   const printed = Boolean(cur.song?.printed);
   $('#fix-chart').hidden = !chart && !printed;
   $('#fix-chart').textContent = printed ? '음표 고치기' : '손으로 고치기';
   $('#fix-chart-photo').hidden = !chart;
-  $('#fix-audio').hidden = chart || Boolean(exerciseSide(cur.song));
+  $('#fix-audio').hidden = !cur.media || chart || Boolean(exerciseSide(cur.song));
   for (const id of ['lines', 'marks']) $(`#fix-${id}`).hidden = chart || printed;
-  $('#fix-sync').hidden = chart;
+  $('#fix-sync').hidden = !cur.media || chart;
   $('#fix-dialog').showModal();
 });
 on('#fix-lines', 'click', () => startEdit('lines'));
@@ -3737,7 +3775,7 @@ function displayTime() {
   return (displayHistory.findLast((sample) => sample.at <= at - delay.ms) ?? displayHistory[0]).time;
 }
 
-const viewOf = () => (medley || cur.loop.view === 'weak') ? 'weak' : 'page';
+const viewOf = () => cur.media && (medley || cur.loop.view === 'weak') ? 'weak' : 'page';
 const weakView = () => viewOf() === 'weak' && !choosing;
 const onPaper = () => viewOf() === 'page' || choosing;
 
@@ -3844,13 +3882,27 @@ function showPractice(time) {
   weakAt = weakRound = sheetPage = 0;
   layoutWeak(cur.loop.weak ?? []);
   choosing = viewOf() === 'weak' && !weakParts.length;
-  $('#practice .seg').hidden = $('#open-fix').hidden = Boolean(medley);
+  $('#practice .seg').hidden = !cur.media || Boolean(medley);
+  $('#open-fix').hidden = Boolean(medley) || (!cur.media && !cur.song.printed);
+  $('#open-fix').disabled = false;
+  $('#add-audio').hidden = Boolean(cur.media);
+  practice.classList.toggle('no-audio', !cur.media);
   $('#practice-title').textContent = cur.title;
   renderBest();
   practiceRange = wholeRate = lapRate = rampRate = null;
   rampDone = false;
   clearDisplay();
   showScreen('practice');
+  if (!cur.media) {
+    practice.classList.remove('playing-full');
+    playToggle.disabled = true;
+    $('#tip').textContent = '음원을 넣으면 첫 박과 마디를 맞출 수 있습니다.';
+    shown = null;
+    updateTime();
+    sheet.scrollTop = 0;
+    $('#practice-title').focus();
+    return;
+  }
   layoutPractice();
   applyClick();
   const loop = playerLoop();
@@ -4154,12 +4206,13 @@ function drawSheet(first, split, portrait) {
   box.style.width = `${Math.min(width, height * ratio)}px`;
   box.style.aspectRatio = ratio;
   // 여러 번 치는 마디도 악보에는 한 번만 있다.
-  for (const [index, bar] of printed.entries()) {
+  for (const [index, bar] of (cur.media ? printed : []).entries()) {
     if (bar.box.pageId === page.id) box.append(hitBar(bar.box, crop, index + 1, bar.positions[0] ?? -1));
   }
   box.append(inkLayer(page.id, crop));
   sheet.replaceChildren(box);
-  markLoop();
+  if (cur.media) markLoop();
+  else sheet.classList.remove('pick');
 }
 
 function markLoop() {
@@ -4174,9 +4227,13 @@ function markLoop() {
 }
 
 function updateTime() {
+  const portrait = window.innerHeight > window.innerWidth;
+  if (!cur.media) {
+    if (!pen && (shown !== sheetPage || sheetPortrait !== portrait)) drawSheet(sheetPage, false, portrait);
+    return;
+  }
   const time = displayTime();
   const { index, x } = headAt(cur.bars, time);
-  const portrait = window.innerHeight > window.innerWidth;
   const page = viewOf() === 'page';
   const useFullRows = portrait && !((cur.song.chart || cur.song.printed) && window.innerWidth <= 480);
   if (page && (player.playing || !useFullRows) && paperParts?.portrait !== useFullRows) paperParts = paperGeometry(useFullRows);
@@ -4224,6 +4281,7 @@ function updateTime() {
 }
 
 function updateControls() {
+  if (!cur.media) return;
   keepAwake();
   const ready = durationKnown();
   const rate = currentRate();
@@ -4602,7 +4660,7 @@ async function saveInk(song, pageId) {
   try {
     const page = song.song.chart || song.song.printed ? { id: pageId, previousIds: song.song.pageIds } : undefined;
     await repo.saveNotes(song.id, song.song.notes, page);
-    if (!player.playing) scheduleSync();
+    if (!player?.playing) scheduleSync();
   } catch (error) {
     toast(saveFailed(error));
   }
@@ -4780,6 +4838,7 @@ sheet.addEventListener('pointerup', (event) => {
 });
 const noBarTime = (num) => toast(`${num}번 마디는 재생 구간이 없습니다.`);
 sheet.addEventListener('click', (event) => {
+  if (!cur?.media) return;
   // 키보드로 누른 것(detail 0)은 앞서 민 것과 상관없다.
   if ((dragged || (picking ? pen : penBusy())) && event.detail) return;
   const hit = event.target.closest('.hit-bar');
@@ -6301,7 +6360,7 @@ async function openSavedSheet(sync = false) {
   const time = video.currentTime;
   opening = true;
   $('#fix-dialog').close();
-  player.pause();
+  player?.pause();
   hidePen();
   try {
     const { song: saved, assets } = await repo.load(song.id);
@@ -6381,7 +6440,7 @@ async function saveSheetReview() {
       const written = asWritten(score.lines);
       const lines = perform({ written });
       const tempo = printed.bpm ? { bpm: printed.bpm, beats: printed.beats } : null;
-      const record = { id: song.id, title, pageIds, mediaId: song.media.id, loop: song.loop, printed, score,
+      const record = { id: song.id, title, pageIds, mediaId: song.media?.id ?? null, loop: song.loop, printed, score,
         draft: draftOf(lines), ...tempo && { tempo } };
       const sources = edit.sources.map(({ id, mime, blob }) => ({ id, mime, blob }));
       await repo.saveSong(sheetBundle({ song: record, pages, sources, media: song.media }));
@@ -6389,7 +6448,7 @@ async function saveSheetReview() {
       Object.assign(song, { song: record, title, pages: decoded, written, lines, tempo, saved: true, dirty: false,
         printedRead: null, ai: tempo && { ...tempo, tempo } });
       songs.push({ song: record, ready: false });
-      edit.returnTo = () => showStep('sync');
+      edit.returnTo = () => song.media ? showStep('sync') : showPractice();
     } else {
       const before = await repo.load(song.id);
       if (JSON.stringify(before.song.printed) !== JSON.stringify(edit.original) ||
