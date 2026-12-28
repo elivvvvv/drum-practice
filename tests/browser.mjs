@@ -421,6 +421,16 @@ const open = async () => {
   await until(`document.readyState === 'complete' && !document.querySelector('#new-song')?.disabled`);
   await run(helpers);
 };
+// 저장한 연습은 연습 탭의 지정한 연습에서 연다.
+const openExercise = async (title) => {
+  await tap('#open-drill');
+  await run(`for (const side of ['pad', 'kit']) {
+    document.querySelector('#side [data-side="' + side + '"]').click();
+    const row = [...document.querySelectorAll('#mine-items li > button:first-child')].find((node) => node.textContent.includes(${JSON.stringify(title)}));
+    if (row) { row.click(); break; }
+  }`);
+  await until(`document.querySelector('#drills').hidden`);
+};
 const openSong = async (title) => {
   await run(`[...document.querySelectorAll('.song')].find((b) => b.textContent.includes(${JSON.stringify(title)})).click()`);
   await until(`document.querySelector('#home').hidden`)
@@ -3485,6 +3495,7 @@ async function masterVolume() {
     await tap('#play-toggle');
     await tap('#back-to-songs');
     await tap('#open-drill');
+    await tap('#side [data-side="pad"]');
     await tap('#drill-pad-items li:first-child button');
     await run('sounds.length = 0');
     await tap('#drill-listen');
@@ -3994,7 +4005,7 @@ async function weakMedley() {
     await run(`window.releaseMedleySong()`);
   }
   await until(`navigator.locks.query().then(({ held, pending }) => ![...held, ...pending].some(({ name }) => name === ${key}))`);
-  assert.equal(await run(`!document.querySelector('#home').hidden && medleyVideo.paused && !medleyVideo.hasAttribute('src')`), true);
+  assert.equal(await run(`!document.querySelector('#drills').hidden && medleyVideo.paused && !medleyVideo.hasAttribute('src')`), true);
   await check('다음 곡을 불러오는 도중 목록으로 나감');
 }
 
@@ -5958,7 +5969,10 @@ async function drillVideo() {
   const note = () => text('#drill-note');
   const heading = () => text('#drill-heading');
   const shown = (selector) => run(`document.querySelector('${selector}').checkVisibility()`);
-  const choose = (group, number) => tapIn(`#drill-${group}-items li:nth-child(${number}) button`);
+  const choose = async (group, number) => {
+    if (group !== 'video') await tapIn(`#side [data-side="${group}"]`);
+    await tapIn(`#drill-${group}-items li:nth-child(${number}) button`);
+  };
   const chooseAgain = () => tapIn('#drill-list-back');
   const closeDrill = () => tap('#open-songs');
   const fixScore = async () => {
@@ -6169,7 +6183,7 @@ async function drillVideo() {
   await run(`localStorage.setItem('drum-practice.loop-options', '{"ramp":{"on":true,"every":1,"step":15,"start":70}}')`);
   await open();
   await fake();
-  await openSong('내 손풀기');
+  await openExercise('내 손풀기');
   await practiceReady();
   assert.equal(await text('#loop-toggle'), '반복 끄기');
   await check('드릴 연습');
@@ -6197,7 +6211,7 @@ async function drillVideo() {
   await until(`!document.querySelector('#drill-pick').hidden`);
   await checkTop('바로 치는 연습 고르기');
   if (shots) await writeFile(path.join(shots, `${view}-드릴고르기.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
-  assert.deepEqual(await run(`['pad', 'kit'].map((group) => [...document.querySelectorAll('#drill-' + group + '-items button')].map(
+  assert.deepEqual(await run(`['pad', 'kit'].map((group) => [...document.querySelectorAll('#drill-' + group + '-items li > button:first-child')].map(
     (button) => Boolean(button.querySelector('b').textContent && button.querySelector('small').textContent)))`), [Array(6).fill(true), Array(3).fill(true)]);
   await choose('kit', 3);
   assert.equal(await heading(), '짧게 몰아치고 처음으로');
@@ -6231,7 +6245,7 @@ async function drillVideo() {
   await tapIn('#drill-reading');
   assert.equal(await heading(), '싱글 스트로크', '영상 결과도 바로 치는 화면에서 연다');
   await closeDrill();
-  await openSong(pad);
+  await openExercise(pad);
   await practiceReady();
   assert.equal(await text('#practice-title'), pad);
   await tap('#sheet [data-num="2"]');
