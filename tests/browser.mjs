@@ -2539,9 +2539,12 @@ const spySounds = `(() => {
     return connect.call(this, to, ...rest);
   };
   AudioBufferSourceNode.prototype.start = function (when = 0, ...rest) {
-    let out = this;
-    while (out.to instanceof GainNode) out = out.to; // 전체 크기를 정하는 마지막 gain
-    this.record = { when, context: this.context, length: this.buffer.duration, short: this.buffer.duration < 0.3, loops: this.loop, on: true, out };
+    const gains = [];
+    for (let node = this.to; node instanceof GainNode || node instanceof WaveShaperNode; node = node.to) {
+      if (node instanceof GainNode) gains.push(node);
+    }
+    const master = gains.at(-1), out = gains.at(-2);
+    this.record = { when, context: this.context, length: this.buffer.duration, short: this.buffer.duration < 0.3, loops: this.loop, on: true, out, master };
     sounds.push(this.record);
     return start.call(this, when, ...rest);
   };
@@ -3307,19 +3310,164 @@ async function sheets() {
   await send('Emulation.setEmulatedMedia', { features: [] });
 }
 
-async function metronomePractice() {
+async function seedClickSong(title, length = 7) {
   await run(`(async () => {
     const repo = await (await import('./db.js')).openRepo();
     const page = { id: crypto.randomUUID(), mime: 'image/png', blob: await makePage(2) };
-    const media = { id: crypto.randomUUID(), mime: 'audio/mpeg', blob: makeSound(7) };
+    const media = { id: crypto.randomUUID(), mime: 'audio/mpeg', blob: makeSound(${length}) };
     const id = crypto.randomUUID();
     const bars = Array.from({ length: 5 }, (_, i) => ({
       id: crypto.randomUUID(), songId: id, pageId: page.id, x: 0.06 + (i % 4) * 0.22, y: i < 4 ? 0.3 : 0.62, w: 0.22, h: 0.11,
       start: 1 + i, end: null, joinsNext: true,
     }));
-    await repo.addAll([{ song: { id, title: '${clickSong}', pageIds: [page.id], mediaId: media.id,
+    await repo.addAll([{ song: { id, title: ${JSON.stringify(title)}, pageIds: [page.id], mediaId: media.id,
       loop: { a: null, b: null, rate: 1, prepSec: 0 }, tempo: { bpm: 240, beats: 4 } }, assets: [page, media], bars }]);
   })()`);
+}
+
+async function masterVolume() {
+  const title = '전체 음량 곡';
+  const key = 'drum-practice.master-volume';
+  const clickKey = 'drum-practice.click';
+  const previous = await run(`[${JSON.stringify(key)}, ${JSON.stringify(clickKey)}].map((key) => localStorage.getItem(key))`);
+  const keys = JSON.stringify([key, clickKey]);
+  const media = "document.querySelector('#video')";
+  const nativePlaying = `!${media}.paused && ${media}.readyState >= 2`;
+  const value = () => run(`document.querySelector('#master-volume').valueAsNumber`);
+  const setVolume = (value) => run(`(() => {
+    const input = document.querySelector('#master-volume');
+    input.value = ${value};
+    for (const type of ['input', 'change']) input.dispatchEvent(new Event(type));
+  })()`);
+  const installSpies = async () => {
+    await run(spySounds);
+    await run(`(() => {
+      window.mediaRoutes = [];
+      const source = AudioContext.prototype.createMediaElementSource;
+      AudioContext.prototype.createMediaElementSource = function (element) {
+        const node = source.call(this, element);
+        mediaRoutes.push(node);
+        return node;
+      };
+    })()`);
+  };
+  const watchMix = async (kinds, volumes) => {
+    for (const kind of kinds) await until(`sounds.some(({ on, short }) => on && short === ${kind})`);
+    near(await run(`${JSON.stringify(kinds)}.map((kind) => {
+      const { out, master } = sounds.findLast(({ on, short }) => on && short === kind);
+      return out.gain.value * master.gain.value;
+    })`), volumes, 0.01);
+  };
+  const playingFull = () => until(`document.querySelector('#practice').matches('.playing-full')`);
+  try {
+    await seedClickSong(title, 16);
+    await run(`localStorage.removeItem('${key}'); localStorage.setItem('${clickKey}', '{"lead":false}')`);
+    await open();
+    await installSpies();
+    await openSong(title);
+    await practiceReady();
+    const saved = await stored(title);
+    await run(`window.nativeVideo = ${media}`);
+    await tap('#click-toggle');
+    assert.equal(await value(), 100);
+    await check('연습 전체 음량');
+    await tap('#close-click');
+    await at(2);
+    await tap('#play-toggle');
+    await playingFull();
+    await until(nativePlaying);
+    assert.equal(await run(`${media} === nativeVideo && !mediaRoutes.length`), true);
+    const score = await positions('#sheet');
+
+    await tap('#click-toggle');
+    const time = await mediaTime();
+    const point = await center('#master-volume');
+    await put(true, 'Pressed', point);
+    await put(true, 'Released', point);
+    await until(`document.querySelector('#master-volume').valueAsNumber < 100`);
+    const quiet = await value();
+    assert.ok(Math.abs(quiet - 50) <= 2);
+    await until(`${nativePlaying} && ${media} !== nativeVideo && nativeVideo.paused`);
+    assert.equal(await run(`mediaRoutes.length === 1 && mediaRoutes[0].mediaElement === ${media}`), true);
+    near([await run('mediaRoutes[0].to.gain.value')], [quiet / 100], 0.01);
+    assert.ok(await mediaTime() >= time, '곡이 같은 자리에서 계속된다');
+    await setVolume(0);
+    await until('mediaRoutes[0].to.gain.value < .001');
+    await setVolume(100);
+    await until(`${nativePlaying} && ${media} === nativeVideo`);
+    assert.equal(await run('mediaRoutes.length'), 1);
+    await setVolume(40);
+    await until(`${nativePlaying} && ${media} === mediaRoutes[0].mediaElement`);
+    await tap('#close-click');
+    assert.deepEqual(await positions('#sheet'), score);
+    await tap('#play-toggle');
+    assert.deepEqual(await stored(title), saved);
+
+    await open();
+    await installSpies();
+    await openSong(title);
+    await practiceReady();
+    await tap('#click-toggle');
+    assert.equal(await value(), 40);
+    await tap('#close-click');
+    await tap('#loop-toggle');
+    await tap('#sheet [data-bar="1"]');
+    await tap('#play-toggle');
+    await watchMix([false], [0.4]);
+    assert.equal(await run('mediaRoutes.length'), 0, '틈 없는 반복은 자체 소리 장치를 쓴다');
+    await tap('#play-toggle');
+    await chooseClick('mixed');
+    await tap('#close-click');
+    await run('sounds.length = 0');
+    await tap('#play-toggle');
+    await watchMix([false, true], [0.2, 0.2]);
+    await tap('#play-toggle');
+    await chooseClick('click');
+    await tap('#close-click');
+    await run('sounds.length = 0');
+    await tap('#play-toggle');
+    await watchMix([true], [0.4]);
+    await tap('#play-toggle');
+
+    await run(`localStorage.setItem('${clickKey}', '{"lead":true}')`);
+    await open();
+    await installSpies();
+    await openSong(title);
+    await practiceReady();
+    if (await text('#loop-toggle') === '반복 끄기') await tap('#loop-toggle');
+    await scrubTo(2);
+    await tap('#play-toggle');
+    await watchMix([true], [0.4]); // 들어가기 전 한 마디
+    await until(`${nativePlaying} && mediaRoutes.length === 1`);
+    await tap('#play-toggle');
+    await tap('#back-to-songs');
+    await tap('#open-drill');
+    await tap('#drill-pad-items li:first-child button');
+    await run('sounds.length = 0');
+    await tap('#drill-listen');
+    await until('sounds.some(({ loops }) => loops)');
+    near(await run('sounds.filter(({ loops }) => loops).map(({ master }) => master.gain.value)'), [0.4]);
+    await tap('#open-click');
+    assert.equal(await value(), 40);
+    await setVolume(25);
+    await until('Math.abs(sounds.find(({ loops }) => loops).master.gain.value - .25) < .01');
+    await run(`document.querySelector('[data-sound="cowbell"]').scrollIntoView({ block: 'center' })`);
+    await tap('[data-sound="cowbell"]');
+    await watchMix([true], [0.25]); // 소리 고르기 미리듣기
+    await tap('#close-click');
+    await tap('#drill-listen');
+    await tap('#open-songs');
+  } finally {
+    await run(`${keys}.forEach((key, i) => {
+      const value = ${JSON.stringify(previous)}[i];
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    })`);
+  }
+}
+
+async function metronomePractice() {
+  await seedClickSong(clickSong);
   await open();
   await run(spySounds);
   await openSong(clickSong);
@@ -3645,9 +3793,18 @@ async function loopFallback() {
   await run(`BaseAudioContext.prototype.decodeAudioData = () => Promise.reject(new Error('시험'))`);
   await openSong(clickSong);
   await practiceReady();
+  await run(`window.nativeVideo = document.querySelector('#video')`);
+  await tap('#click-toggle');
+  await run(`(() => {
+    const volume = document.querySelector('#master-volume');
+    volume.value = 40;
+    for (const type of ['input', 'change']) volume.dispatchEvent(new Event(type));
+  })()`);
+  await tap('#close-click');
   await tap('#loop-toggle');
   await tap('#sheet [data-bar="1"]');
   await tap('#play-toggle');
+  await until(`document.querySelector('#video') !== nativeVideo && !document.querySelector('#video').paused`);
   assert.equal(await text('#tip'), '2번 마디 반복 중');
   await run(watchBars);
   await run(`(() => { window.seeks = 0; document.querySelector('#video').addEventListener('seeking', () => seeks++); })()`);
@@ -3658,6 +3815,12 @@ async function loopFallback() {
   assert.equal(await text('#click-why'), '이 음악은 메트로놈과 함께 들을 수 없습니다.');
   assert.equal(await text('#play-toggle'), '멈추기', '창을 열어도 재생은 이어진다');
   await check('함께 못 고름');
+  await run(`(() => {
+    const volume = document.querySelector('#master-volume');
+    volume.value = 100;
+    for (const type of ['input', 'change']) volume.dispatchEvent(new Event(type));
+  })()`);
+  await until(`document.querySelector('#video') === nativeVideo && !nativeVideo.paused`);
   await tap('#close-click');
   await tap('#play-toggle');
   await tap('#loop-toggle');
@@ -6220,7 +6383,7 @@ try {
   await resize(width, height);
   await open();
   await touchSettings();
-  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }

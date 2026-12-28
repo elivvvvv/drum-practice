@@ -1,4 +1,4 @@
-import { audio, heardAt } from './sound.js';
+import { audio, audioOutput, heardAt } from './sound.js';
 import { PAD, TAIL } from './stretch.js';
 
 const RATE = 48000;
@@ -253,7 +253,7 @@ export function createLooper({ onWrap, onStop, onEnd, onStep }) {
     const out = context.createGain(); // 듣는 중에 바꾸는 크기. gain은 시작과 끝에만 쓴다.
     out.gain.value = volume;
     gain.connect(out);
-    out.connect(context.destination);
+    out.connect(audioOutput(context));
     // 표본 단위로 맞춘 길이가 곧 한 바퀴다. b를 거기에 맞추면 몇 바퀴를 돌아도 시각이 밀리지 않는다.
     const b = loop ? a + buffer.duration * rate : want.b;
     from = Math.max(a, Math.min(from, b - 0.001));

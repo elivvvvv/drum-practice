@@ -1,5 +1,5 @@
 // 메트로놈. 타이머는 예약만 하고 소리는 오디오 시계가 정확한 시각에 낸다.
-import { audio, awake, heardAt, leadOf, wake } from './sound.js';
+import { audio, audioOutput, awake, heardAt, leadOf, wake } from './sound.js';
 
 // 소리마다 센 소리(<id>.wav)와 여린 소리(<id>_weak.wav)가 있다. 첫 것이 처음 고른 소리다.
 export const CLICKS = [
@@ -12,6 +12,13 @@ const LATE = 0.005; // 이보다 늦은 박은 몰아서 내지 않고 건너뛴
 // 마디의 몇째 박(beat), 그 박을 split으로 쪼갠 몇째 소리(part)인지로 정하는 크기. part 0이 박이다.
 const usual = (beat, part) => (part ? 0.25 : beat ? 0.5 : 1);
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+
+// 촘촘한 박이 겹칠 때만 부드럽게 제한한다. 함께 듣기의 크기를 줄이기 전에 적용한다.
+const clickCeiling = Float32Array.from({ length: 1025 }, (_, i) => {
+  const sample = i / 512 - 1;
+  const over = Math.max(0, Math.abs(sample) - 0.92);
+  return sample - Math.sign(sample) * over ** 2 / 0.16;
+});
 
 async function read(name) {
   const response = await fetch(`sounds/${name}.wav`);
@@ -40,7 +47,8 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
   let context;
   let levelOf = usual;
   let volume = 1;
-  let out; // 모든 소리가 지나는 전체 크기. 예약해 둔 소리도 바로 바뀐다.
+  let hits;
+  let out; // 메트로놈 크기. 예약해 둔 소리도 바로 바뀐다.
   let timer;
   let running = false;
   let turn = 0; // 읽는 동안 멈추거나 다시 시작하면 앞의 것을 버린다.
@@ -79,13 +87,12 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
   const barOf = (n, piece) => piece.bars + Math.floor(n / piece.beats) - Math.floor(piece.first / piece.beats);
 
   // 가장 큰 소리(1)만 센 소리로 내고 나머지는 여린 소리로 낸다.
-  // 모두 1로 400 BPM 16분을 쳐도 합은 실측 0.98 이하(지운 소리까지 넣어 가장 큰 값)라 깨지지 않는다.
   function play(time, level) {
     const [hard, soft] = buffers;
     const gentle = level < 1;
     const source = new AudioBufferSourceNode(context, { buffer: gentle ? soft : hard });
     const gain = gentle ? level * 2 : level; // 여린 파일은 이미 절반(-6dB) 크기다.
-    source.connect(new GainNode(context, { gain })).connect(out);
+    source.connect(new GainNode(context, { gain })).connect(hits);
     source.start(Math.max(0, time));
     return source;
   }
@@ -209,7 +216,8 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
     context = audio(); // 누르는 동작 안이어야 하므로 await보다 먼저
     if (out?.context !== context) {
       out = new GainNode(context, { gain: volume });
-      out.connect(context.destination);
+      hits = new WaveShaperNode(context, { curve: clickCeiling });
+      hits.connect(out).connect(audioOutput(context));
     }
     // 다 준비됐으면 기다리지 않는다. 음악의 첫 박을 놓치지 않으려는 것이다.
     if (loadedId !== sound || !awake()) {

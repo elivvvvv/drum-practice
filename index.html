@@ -274,8 +274,8 @@
           </div>
           <button type="button" class="go" id="play-toggle" disabled>재생</button>
           <div class="ctl-end">
-          <button type="button" id="click-toggle" aria-haspopup="dialog" aria-label="메트로놈">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8l4 18H4zM6 15h12M12 15l7-10"/></svg><span>메트로놈</span>
+          <button type="button" id="click-toggle" aria-haspopup="dialog" aria-label="소리 설정">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/></svg><span>소리 설정</span>
           </button>
           <button type="button" id="loop-toggle">마디 반복</button>
           </div>
@@ -437,6 +437,7 @@
     <header class="ask-head">
       <button type="button" class="ask-close" id="close-click" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
       <h2 id="click-heading" tabindex="-1" autofocus>메트로놈</h2>
+      <label class="master-volume"><span>전체 음량</span><input type="range" id="master-volume" min="0" max="100" value="100"></label>
     </header>
     <div class="body" id="click-body">
     <div id="click-practice">

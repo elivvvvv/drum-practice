@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { beatMap, clickTimes, createPlayer, mixVolumes } from '../player.js';
+import { audio, setMasterVolume } from '../sound.js';
 
 class FakeVideo extends EventTarget {
   duration = 20;
@@ -29,6 +30,9 @@ class FakeVideo extends EventTarget {
   pause() {}
   load() {}
   removeAttribute() { delete this.src; }
+  hasAttribute() { return this.src !== undefined; }
+  cloneNode() { return new FakeVideo(); }
+  replaceWith() {}
 }
 
 function setup(t, onStop, parts) {
@@ -349,6 +353,71 @@ function loopParts(t, loads = true, slow = false) {
     createLooper: (given) => { hooks = given; return looper; },
   } };
 }
+
+test('전체 음량을 내릴 때만 다른 video를 연결하고 100%에서 원래 video로 돌아온다', async (t) => {
+  loopParts(t);
+  const context = audio();
+  const routed = [];
+  let active;
+  let starts = 0;
+  const { player, video, timers, errors } = setup(t, undefined, {
+    onMediaChange: (next) => { active = next; },
+    onStart: () => starts++,
+  });
+  const output = {
+    gain: { value: 1, setTargetAtTime(value) { this.value = value; } },
+    connect() {},
+  };
+  context.createGain = () => output;
+  context.createMediaElementSource = (element) => ({
+    context,
+    connect(node) { routed.push({ element, node }); },
+    disconnect() {},
+  });
+  t.after(() => {
+    delete context.createGain;
+    delete context.createMediaElementSource;
+    setMasterVolume(1);
+  });
+  player.setLoop({ a: null, b: null, rate: 0.8, prepSec: 0 });
+  await player.play();
+  assert.equal(routed.length, 0);
+  assert.equal(video.plays, 1);
+
+  video.current = 3;
+  setMasterVolume(0.35);
+  player.updateOutput();
+  assert.deepEqual(routed, [{ element: active, node: output }]);
+  assert.notEqual(active, video);
+  assert.deepEqual([active.src, active.currentTime, active.playbackRate, output.gain.value], [video.src, 3, 0.8, 0.35]);
+  for (const { callback, ms } of timers.values()) if (ms === 10) callback();
+  await flushEvents();
+
+  setMasterVolume(0);
+  player.updateOutput();
+  assert.equal(output.gain.value, 0);
+  assert.equal(active.plays, 1);
+
+  active.current = 4;
+  setMasterVolume(1);
+  player.updateOutput();
+  assert.equal(active, video);
+  assert.deepEqual([video.currentTime, video.playbackRate, video.plays], [4, 0.8, 2]);
+
+  setMasterVolume(0.5);
+  player.updateOutput();
+  assert.equal(active, routed[0].element);
+  assert.equal(routed.length, 1, '같은 video에는 소스 노드를 다시 만들지 않는다');
+  assert.equal(starts, 1, '음량을 바꿔도 연습을 다시 시작하지 않는다');
+  active.current = 5;
+  player.pause();
+  setMasterVolume(1);
+  player.updateOutput();
+  assert.equal(active, video);
+  assert.equal(video.currentTime, 5);
+  assert.equal(player.playing, false);
+  assert.deepEqual(errors, []);
+});
 
 test('쉬는 마디 설정은 재생용 메트로놈에만 가고 들어가기 전에는 네 박을 다 친다', async (t) => {
   loopParts(t); // 손으로 돌리는 소리 장치

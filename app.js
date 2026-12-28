@@ -10,7 +10,7 @@ import { PRESETS } from './drill-presets.js';
 import { INK_WIDTH, inkPath, inkPoint, touchesInk } from './ink.js';
 import { createLooper } from './loop.js';
 import { CLICKS, createMetronome, preload } from './metronome.js';
-import { audio, awake as soundAwake, wake } from './sound.js';
+import { audio, audioOutput, awake as soundAwake, setMasterVolume, wake } from './sound.js';
 import { createPlayer, mixVolumes } from './player.js';
 import { seekable } from './mp3.js';
 import { editScan } from './scan-ui.js';
@@ -23,7 +23,7 @@ import { downloadBackingTrack, isDrillLink, isYouTubeLink, parseConnectionCode }
 
 const $ = (selector) => document.querySelector(selector);
 const on = (selector, type, listener) => $(selector).addEventListener(type, listener);
-const video = $('#video');
+let video = $('#video');
 const quotaMessage = '이 기기의 저장 공간이 부족합니다.';
 const saveFailed = (error) => error.name === 'QuotaExceededError' ? quotaMessage : '저장하지 못했습니다. 다시 시도해 주세요.';
 const STEPS = ['pages', 'music', 'lines', 'sync'];
@@ -85,7 +85,7 @@ function bindAsk(dialog, backdrop) {
     });
   }
   head.addEventListener('pointerdown', (event) => {
-    if (!event.isPrimary || event.button || leaving || event.target.closest('button')) return;
+    if (!event.isPrimary || event.button || leaving || event.target.closest('button, label')) return;
     const y = offset(); // 움직이는 중에 잡으면 그 자리에서 잇는다.
     const room = innerHeight - dialog.getBoundingClientRect().top + y;
     pull = { id: event.pointerId, from: event.clientY - y, y, room, seen: [event] };
@@ -169,6 +169,23 @@ function saveLocal(key, value) {
     localStorage.setItem(key, JSON.stringify(value));
   } catch { /* 이번에만 쓴다. */ }
 }
+
+const masterKey = 'drum-practice.master-volume';
+const master = $('#master-volume');
+function applyMaster() {
+  const value = master.valueAsNumber;
+  setMasterVolume(value / 100);
+  master.ariaValueText = value ? `${value}%` : '소리 없음';
+}
+const savedMaster = readLocal(masterKey);
+if (Number.isInteger(savedMaster) && savedMaster >= 0 && savedMaster <= 100) master.value = savedMaster;
+applyMaster();
+master.addEventListener('input', applyMaster);
+master.addEventListener('change', () => {
+  saveLocal(masterKey, master.valueAsNumber);
+  player?.updateOutput();
+  refresh();
+});
 
 const bestKey = 'drum-practice.best';
 const best = Object.create(null);
@@ -785,6 +802,13 @@ function mountMedia() {
   if (mounted === cur.media) return;
   player ??= createPlayer(video, {
     createLooper, createMetronome,
+    onMediaChange(next, previous) {
+      for (const type of mediaRefresh) {
+        previous.removeEventListener(type, refresh);
+        next.addEventListener(type, refresh);
+      }
+      video = next;
+    },
     onTime() {
       if (medleyLoad) return;
       if (cur && !$('#practice').hidden) updateTime();
@@ -869,7 +893,8 @@ function refresh(event) {
     suggestFirst();
   }
 }
-for (const type of ['play', 'pause', 'durationchange', 'loadedmetadata']) video.addEventListener(type, refresh);
+const mediaRefresh = ['play', 'pause', 'durationchange', 'loadedmetadata'];
+for (const type of mediaRefresh) video.addEventListener(type, refresh);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && medleyResume) {
     medleyResume = false;
@@ -3857,7 +3882,7 @@ function updateControls() {
   scrub.classList.toggle('unseen', viewOf() === 'weak');
   scrub.disabled = viewOf() === 'weak' || !ready;
   $('#open-fix').disabled = !ready;
-  playToggle.disabled = !ready && !medleyResume;
+  playToggle.disabled = !ready && !player.playing && !medleyResume;
   playToggle.textContent = player.playing || medleyResume ? '멈추기' : '재생';
   const full = player.playing && !picking && !choosing;
   $('#loop-options').hidden = !picking || viewOf() === 'weak' || player.playing;
@@ -4531,7 +4556,6 @@ function renderClick() {
   for (const button of document.querySelectorAll('#click-mode button')) button.ariaPressed = button.dataset.mode === clickMode;
   for (const button of document.querySelectorAll('#click-split button')) button.ariaPressed = Number(button.dataset.split) === click.split;
   for (const button of $('#click-sounds').children) button.ariaPressed = button.dataset.sound === click.sound;
-  // iOS Safari는 video.volume을 무시한다. 그래서 음악만 들을 때는 크기 막대를 두지 않는다.
   const mixing = clickMode === 'mixed' && !mixWhy;
   $('#click-mix').hidden = !mixing;
   $('#click-mode [data-mode="mixed"]').disabled = Boolean(mixWhy);
@@ -4610,6 +4634,7 @@ function openClick() {
   $('#click-practice').hidden = !cur;
   $('#click-home').hidden = $('#click-run').hidden = Boolean(cur);
   clickDialog.classList.toggle('practice', Boolean(cur));
+  $('#click-heading').textContent = cur ? '소리 설정' : '메트로놈';
   showStatus($('#click-state'));
   renderClick();
   if (cur) clickDialog.showModal();
@@ -5141,7 +5166,7 @@ async function playDrill() {
   preview.loop = true;
   preview.loopStart = LEAD;
   preview.loopEnd = pcm.length / RATE - 1;
-  preview.connect(context.destination);
+  preview.connect(audioOutput(context));
   preview.start(0, LEAD - 0.05); // 첫 박의 꾸밈음부터
   $('#drill-listen').textContent = '멈추기';
 }

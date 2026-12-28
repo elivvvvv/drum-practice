@@ -3,6 +3,26 @@ let context;
 let live = false; // 이 장치의 시계가 가는 것을 본 적이 있는지
 let stale = false; // 다음에 누를 때 새로 만들지
 let deadline = 0; // 장치를 기다리는 끝 시각. 겹쳐 기다리면 마지막 누름을 따른다.
+let masterVolume = 1;
+const outputs = new WeakMap();
+
+export const getMasterVolume = () => masterVolume;
+
+export function setMasterVolume(value) {
+  masterVolume = value;
+  outputs.get(context)?.gain.setTargetAtTime(value, context.currentTime, 0.01);
+}
+
+// 함께 듣기의 음악/클릭 비율을 먼저 맞추고, 마지막에 전체 음량을 적용한다.
+export function audioOutput(device) {
+  if (!outputs.has(device)) {
+    const output = device.createGain();
+    output.gain.value = masterVolume;
+    output.connect(device.destination);
+    outputs.set(device, output);
+  }
+  return outputs.get(device);
+}
 
 // 화면을 나갔다 오면 iOS가 장치를 멈춘 채 돌려주기도 한다. 되살리지 않고 새로 만든다.
 globalThis.document?.addEventListener('visibilitychange', () => { if (document.hidden) stale = true; });

@@ -1,4 +1,4 @@
-import { audio, heardAt, leadOf, wake } from './sound.js';
+import { audio, audioOutput, getMasterVolume, heardAt, leadOf, wake } from './sound.js';
 import { endSec } from './timing.js';
 
 const defaultLoop = { a: null, b: null, rate: 1, prepSec: 0 };
@@ -6,6 +6,7 @@ const READY = 3; // 틈 없는 반복이 준비되기를 기다리는 가장 긴
 const formatHelp = '미디어를 재생할 수 없습니다. MP3 또는 MP4(H.264 영상, AAC 음성)를 사용해 주세요.';
 const clickHelp = '소리를 내지 못했습니다. 다시 누르거나 다른 메트로놈 소리를 골라 주세요.';
 const mixHelp = '이 음악은 메트로놈과 함께 들을 수 없습니다.';
+const volumeHelp = '소리를 내지 못했습니다. 전체 음량을 100%로 올리고 다시 재생해 주세요.';
 
 // 메트로놈의 박 번호와 곡 시각을 마디로 잇는다. 마디 사이 빈 시간은 없는 것으로 본다.
 export function beatMap(bars, beats, duration) {
@@ -53,7 +54,10 @@ export function mixVolumes({ music, click }) {
 }
 
 // 소리는 셋 중 하나가 낸다: video(engine null), 틈 없는 반복기('song'), 메트로놈('click').
-export function createPlayer(video, { onTime, onCount, onLead, onRate, onStart, onSeek, onEnd, onError, onStop, createLooper, createMetronome }) {
+export function createPlayer(video, { onTime, onCount, onLead, onRate, onStart, onSeek, onEnd, onError, onStop, onMediaChange, createLooper, createMetronome }) {
+  const native = video;
+  let routed;
+  let motion = 0;
   let loop = defaultLoop;
   let phase = 'paused';
   let started = false;
@@ -70,7 +74,7 @@ export function createPlayer(video, { onTime, onCount, onLead, onRate, onStart, 
   let turn = 0; // 마지막 준비 요청만 쓴다.
   let plan = null; // 메트로놈으로 연습할 때 { bars, beats, bpm, split, mixed }
   let map;
-  let primed = false;
+  const primed = new WeakSet();
   let counter; // 들어가기 전에 한 마디를 치는 메트로놈
   let leading = null; // 치는 중이면 다시 칠 때 쓸 countIn
   const chosen = { level: undefined, volumes: { music: 1, click: 1 }, sound: undefined };
@@ -78,8 +82,11 @@ export function createPlayer(video, { onTime, onCount, onLead, onRate, onStart, 
   const looper = createLooper?.({ onWrap: wrapped, onStep: (step) => { if (plan) metronome.setStep(step); }, onStop: stoppedOutside, onEnd: () => { if (engine === 'song') finish(video.duration); } });
   const metronome = createMetronome?.({ onWrap: () => { if (engine === 'click') wrapped(); }, onStop: stoppedOutside });
 
-  if ('preservesPitch' in video) video.preservesPitch = true;
-  else if ('webkitPreservesPitch' in video) video.webkitPreservesPitch = true;
+  function keepPitch(element) {
+    if ('preservesPitch' in element) element.preservesPitch = true;
+    else if ('webkitPreservesPitch' in element) element.webkitPreservesPitch = true;
+  }
+  keepPitch(native);
 
   function hasRange() {
     return Number.isFinite(loop.a) && Number.isFinite(loop.b) &&
@@ -260,6 +267,8 @@ export function createPlayer(video, { onTime, onCount, onLead, onRate, onStart, 
   function setSource(media) {
     const previous = mediaUrl;
     mediaUrl = URL.createObjectURL(media);
+    swapMedia(native);
+    if (routed?.element.hasAttribute('src')) clearMedia(routed.element);
     video.src = mediaUrl;
     if (previous) URL.revokeObjectURL(previous);
     video.playbackRate = loop.rate;
@@ -282,11 +291,92 @@ export function createPlayer(video, { onTime, onCount, onLead, onRate, onStart, 
     }
   }
 
-  async function startMotion(signal) {
-    phase = 'playing';
-    const playback = video.play();
-    if (!signal.aborted) frame = requestAnimationFrame(tick);
+  function clearMedia(element) {
+    element.removeAttribute('src');
+    element.load();
+  }
+
+  // Web Audio에 잇고 나면 연결을 되돌릴 수 없다. 100% 재생에는 원래 video를 쓴다.
+  function mediaForPlayback() {
+    if (getMasterVolume() === 1) return native;
+    const context = audio();
+    if (routed?.source.context !== context) {
+      const element = native.cloneNode(false);
+      const source = context.createMediaElementSource(element);
+      source.connect(audioOutput(context));
+      if (routed && routed.element !== video) clearMedia(routed.element);
+      routed?.source.disconnect();
+      routed = { element, source };
+      keepPitch(element);
+    }
+    if (routed.element.src !== mediaUrl) routed.element.src = mediaUrl;
+    return routed.element;
+  }
+
+  function swapMedia(next) {
+    if (next === video) return;
+    const previous = video;
+    listenMedia(previous, false);
+    previous.pause();
+    next.hidden = previous.hidden;
+    previous.replaceWith(next);
+    video = next;
+    onMediaChange?.(next, previous);
+    listenMedia(next, true);
+    if (previous !== native && previous !== routed?.element) clearMedia(previous);
+  }
+
+  function moveMedia(target) {
+    if (target === video) return;
+    const at = video.currentTime;
+    swapMedia(target);
+    if (target.currentTime !== at) target.currentTime = at; // 메타데이터가 아직 없으면 첫 재생 위치가 된다.
+    target.playbackRate = loop.rate;
+  }
+
+  async function primeMotion({ once = false, useActive = false, from } = {}) {
+    const target = useActive ? video : mediaForPlayback();
+    if (once && primed.has(target)) return;
+    if (target !== video && from !== undefined) target.currentTime = from;
+    const playback = target.play();
+    primed.add(target);
+    target.pause();
     await playback;
+  }
+
+  async function startMotion(signal, measureFrom) {
+    const mine = ++motion;
+    phase = 'playing';
+    let target;
+    try {
+      target = mediaForPlayback();
+      moveMedia(target);
+      if (measureFrom !== undefined) measureStart(target, measureFrom, signal);
+      const playback = target.play();
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(tick);
+      await Promise.all([playback, target !== native && wake()]);
+    } catch (error) {
+      if (mine !== motion || signal.aborted) return;
+      if (!target || (target !== native && error.name !== 'NotAllowedError' && !target.error)) fail(volumeHelp);
+      else playbackError(signal, error);
+    }
+  }
+
+  function measureStart(target, from, signal) {
+    const called = performance.now();
+    function clear() {
+      target.removeEventListener('timeupdate', measure);
+      signal.removeEventListener('abort', clear);
+    }
+    function measure() {
+      const passed = (target.currentTime - from) / loop.rate;
+      if (target === video && passed < 0.15) return; // 막 켜졌을 때의 시각은 고르지 않는다.
+      if (target === video && passed < 1) late = Math.min(0.4, Math.max(0, (performance.now() - called) / 1000 - passed));
+      clear();
+    }
+    target.addEventListener('timeupdate', measure);
+    signal.addEventListener('abort', clear);
   }
 
   async function startAtA(signal, prepSec) {
@@ -321,10 +411,10 @@ export function createPlayer(video, { onTime, onCount, onLead, onRate, onStart, 
     if (!signal.aborted) await startMotion(signal);
   }
 
-  async function start(signal, fromA, prepSec) {
+  async function start(signal, fromA, prepSec, measureFrom) {
     try {
       if (fromA) await startAtA(signal, prepSec);
-      else await startMotion(signal);
+      else await startMotion(signal, measureFrom);
     } catch (error) {
       playbackError(signal, error);
     }
@@ -428,9 +518,7 @@ export function createPlayer(video, { onTime, onCount, onLead, onRate, onStart, 
     phase = 'counting';
     leading = countIn;
     audio(); // 누르는 동작 안에서 소리 장치와 video를 켜 둔다.
-    video.play().catch(() => {});
-    primed = true;
-    video.pause();
+    void primeMotion({ useActive: Boolean(plan), from }).catch(() => {});
     if (video.currentTime !== from) video.currentTime = from;
     reportTime();
     const preparing = prepare();
@@ -450,14 +538,7 @@ export function createPlayer(video, { onTime, onCount, onLead, onRate, onStart, 
     } else {
       if (at) await wait(at - heardAt() - late, signal);
       if (signal.aborted) return;
-      const called = performance.now();
-      video.addEventListener('timeupdate', function measure() {
-        const passed = (video.currentTime - from) / loop.rate;
-        if (!signal.aborted && passed < 0.15) return; // 막 켜졌을 때의 시각은 고르지 않다.
-        if (!signal.aborted && passed < 1) late = Math.min(0.4, Math.max(0, (performance.now() - called) / 1000 - passed));
-        video.removeEventListener('timeupdate', measure);
-      });
-      void start(signal, false, 0);
+      void start(signal, false, 0, from);
     }
     if (at) await wait(at - heardAt(), signal);
     if (!signal.aborted) endLead();
@@ -484,18 +565,14 @@ export function createPlayer(video, { onTime, onCount, onLead, onRate, onStart, 
       const ready = songReady();
       if (plan || ready) {
         // 나중에 video로 돌아가도 Safari가 막지 않게 한 번 눌러 둔다.
-        if (!primed) video.play().catch(() => {});
-        primed = true;
-        video.pause();
+        void primeMotion({ once: true, useActive: true }).catch(() => {});
         if (!mixed || ready) return launch(ready ? 'song' : 'click', from);
         phase = 'waiting';
         if (video.currentTime !== from) video.currentTime = from;
         return void prepare();
       }
       // 준비되면 첫 바퀴부터 틈 없이 낸다. 못 하거나 오래 걸리면 video로 낸다.
-      if (!primed) video.play().catch(() => {});
-      primed = true;
-      video.pause();
+      void primeMotion({ once: true, from }).catch(() => {});
       phase = 'loading';
       if (fromA && video.currentTime !== loop.a) video.currentTime = loop.a;
       reportTime();
@@ -506,20 +583,21 @@ export function createPlayer(video, { onTime, onCount, onLead, onRate, onStart, 
     }
     if (fromA && (prepSec || video.currentTime !== loop.a || video.seeking)) {
       // Safari needs play() in the tap handler, even when playback starts later.
-      const playback = video.play();
-      video.pause();
-      playback.catch((error) => {
-        if (error.name !== 'AbortError') playbackError(signal, error);
+      primeMotion({ from }).catch((error) => {
+        if (getMasterVolume() === 1 && error.name !== 'AbortError') playbackError(signal, error);
       });
     }
     await start(signal, fromA, prepSec);
   }
 
-  video.addEventListener('timeupdate', reportTime);
-  video.addEventListener('loadedmetadata', prepare);
-  video.addEventListener('ended', ended);
-  video.addEventListener('pause', pausedOutside);
-  video.addEventListener('error', mediaError);
+  const mediaEvents = { timeupdate: reportTime, loadedmetadata: prepare, ended, pause: pausedOutside, error: mediaError };
+  function listenMedia(target, listen) {
+    for (const [type, handle] of Object.entries(mediaEvents)) {
+      if (listen) target.addEventListener(type, handle);
+      else target.removeEventListener(type, handle);
+    }
+  }
+  listenMedia(video, true);
   document.addEventListener('visibilitychange', visibilityChanged);
 
   return {
@@ -592,6 +670,16 @@ export function createPlayer(video, { onTime, onCount, onLead, onRate, onStart, 
       looper?.setVolume?.(music);
       metronome.setVolume(click);
     },
+    updateOutput() {
+      if (engine) return;
+      const full = getMasterVolume() === 1;
+      if (phase === 'paused') {
+        if (full) moveMedia(native);
+        return;
+      }
+      if (phase === 'playing' && full !== (video === native)) void startMotion(session.signal);
+      else if (phase !== 'playing' && !plan) void primeMotion({ once: true }).catch(() => {});
+    },
     // 메트로놈과 함께 들을 수 있는 음악인지
     loadMusic,
     play,
@@ -623,14 +711,14 @@ export function createPlayer(video, { onTime, onCount, onLead, onRate, onStart, 
       pause();
       turn++;
       looper?.unload();
-      video.removeEventListener('timeupdate', reportTime);
-      video.removeEventListener('loadedmetadata', prepare);
-      video.removeEventListener('ended', ended);
-      video.removeEventListener('pause', pausedOutside);
-      video.removeEventListener('error', mediaError);
+      swapMedia(native);
+      listenMedia(video, false);
       document.removeEventListener('visibilitychange', visibilityChanged);
-      video.removeAttribute('src');
-      video.load();
+      clearMedia(video);
+      if (routed) {
+        routed.source.disconnect();
+        clearMedia(routed.element);
+      }
       if (mediaUrl) URL.revokeObjectURL(mediaUrl);
       mediaUrl = undefined;
     },

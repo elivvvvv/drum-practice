@@ -13,6 +13,7 @@ class FakeContext extends EventTarget {
   currentTime = 10;
   outputLatency = 0.03;
   destination = {};
+  createGain() { return new GainNode(this, { gain: 1 }); }
   async resume() { if (!frozen) this.currentTime += 0.001; } // 장치가 켜지면 시계가 간다.
   async close() { closed++; }
 }
@@ -28,6 +29,7 @@ globalThis.GainNode = class extends FakeNode {
     this.gain = { value: gain, setTargetAtTime: (value) => { this.gain.value = value; } };
   }
 };
+globalThis.WaveShaperNode = FakeNode;
 globalThis.AudioBufferSourceNode = class extends FakeNode {
   start(time) { this.time = time; this.asked = context.currentTime; sources.push(this); }
   stop() { if (this.time > context.currentTime) this.cancelled = true; }
@@ -41,6 +43,7 @@ globalThis.setInterval = (run) => { ticks.add(run); return run; };
 globalThis.clearInterval = (run) => ticks.delete(run);
 
 const { CLICKS, createMetronome } = await import('../metronome.js');
+const { setMasterVolume } = await import('../sound.js');
 const run = (seconds, step = 0.0151) => {
   for (const end = context.currentTime + seconds; context.currentTime < end;) {
     context.currentTime += step;
@@ -305,8 +308,25 @@ test('소리를 못 읽으면 알리고, 다음에는 다시 읽는다. 읽는 �
 });
 
 // 여린 파일은 이미 절반 크기다.
-const loud = ({ buffer, to }) => to.gain.value * to.to.gain.value * (buffer.includes('_weak') ? 0.5 : 1);
+const loud = ({ buffer, to }) => to.gain.value * to.to.to.gain.value * (buffer.includes('_weak') ? 0.5 : 1);
 const same = (x, y) => x.buffer === y.buffer && x.to.gain.value === y.to.gain.value && x.playbackRate === y.playbackRate;
+
+test('전체 음량은 이미 예약된 박에도 함께 듣기 비율 뒤에 적용한다', async (t) => {
+  const metro = createMetronome();
+  t.after(() => { metro.stop(); setMasterVolume(1); });
+  metro.setVolume(0.5);
+  setMasterVolume(0.6);
+  await metro.start({ bpm: 100, beats: 4 });
+  const [hit] = sources;
+  const output = hit.to.to.to.to;
+  near(loud(hit) * output.gain.value, 0.3);
+  setMasterVolume(0);
+  near(output.gain.value, 0);
+  assert.equal(sources[0], hit);
+  assert.equal(hit.cancelled, undefined);
+  setMasterVolume(1);
+  near(loud(hit) * output.gain.value, 0.5);
+});
 
 test('칸마다 크기를 따로 정하고 재생 중에도 다음 소리부터 바뀐다', async () => {
   const beats = [];
