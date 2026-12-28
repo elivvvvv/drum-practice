@@ -16,15 +16,19 @@ export function exerciseSide(song) {
 export const soundSide = (drill) =>
   drill.bars.every(({ notes }) => notes.every(({ on }) => on.every((name) => name === 'snare' || name === 'rim'))) ? 'pad' : 'kit';
 
-const SAME = ['day', 'id', 'name', 'bars', 'weak', 'bpm', 'rate'];
-export const LOG_LIMIT = 2000;
+const SAME = ['day', 'id', 'name', 'bars', 'pass', 'weak', 'bpm', 'rate'];
+
+// 도돌이로 여러 번 치는 마디면 몇 회째인지. numbers는 연주 순서대로의 마디 번호다.
+export function passName(numbers, index) {
+  const positions = numbers.flatMap((num, i) => (num === numbers[index] ? [i] : []));
+  return positions.length > 1 ? `${positions.indexOf(index) + 1}회째` : '';
+}
 
 // 같은 날 같은 것을 같은 빠르기로 친 것은 한 줄에 더한다.
 export function addLog(log, entry, sec = 0, count = 0) {
   let row = log.findLast((item) => SAME.every((key) => item[key] === entry[key]));
   if (!row) {
     log.push(row = { ...entry, sec: 0, count: 0 });
-    if (log.length > LOG_LIMIT) log.shift();
   }
   row.sec += sec;
   row.count += count;
@@ -40,8 +44,8 @@ export function logDays(log) {
   return [...days].sort(([a], [b]) => b.localeCompare(a));
 }
 
-export const logLine = ({ bars, weak, bpm, rate, count, sec }) => [
-  bars, weak && '약한 부분', bpm ? `${bpm} BPM` : rate && `${rate}%`, count && `${count}바퀴`,
+export const logLine = ({ bars, pass, weak, bpm, rate, count, sec }) => [
+  bars, pass, weak && '약한 부분', bpm ? `${bpm} BPM` : rate && `${rate}%`, count && `${count}바퀴`,
   sec < 60 ? '1분 미만' : `${Math.round(sec / 60)}분`,
 ].filter(Boolean).join(' · ');
 

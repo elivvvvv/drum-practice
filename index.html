@@ -33,10 +33,6 @@
           <button type="button" id="chart-cancel" hidden>악보 만들기 취소</button>
         </div>
       </details>
-      <details class="home-card" id="find-song">
-        <summary>유튜브에서 노래 찾기</summary>
-        <div id="home-search"></div>
-      </details>
       <section class="home-card" aria-labelledby="library-heading">
         <header class="library-head">
           <h2 id="library-heading">곡 목록</h2>
@@ -90,6 +86,10 @@
           <button type="button" id="pick-pages">사진에서 고르기</button>
         </div>
         <ul class="thumbs" id="page-list"></ul>
+        <div id="page-search">
+          <p>노래를 먼저 골라 두려면 유튜브에서 찾으세요.</p>
+          <div id="page-search-box"></div>
+        </div>
         <input id="pages" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" multiple hidden>
         <input id="capture-page" type="file" accept="image/*" capture="environment" hidden>
       </section>

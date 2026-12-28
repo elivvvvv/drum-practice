@@ -7,7 +7,7 @@ import { beatTicks, drillBundle, dropBar, LEAD, readDrills, removeNote, setNote,
 import { drawDrill, layoutDrill, noteAt, scoreBarAt, S } from './drill-score.js';
 import { RATE, renderDrill, wavOf } from './drill-sound.js';
 import { PRESETS } from './drill-presets.js';
-import { addLog, dayKey, exerciseSide, logDays, logLine, swipeRow } from './exercises.js';
+import { addLog, dayKey, exerciseSide, logDays, logLine, passName, swipeRow } from './exercises.js';
 import { INK_WIDTH, inkPath, inkPoint, touchesInk } from './ink.js';
 import { createLooper } from './loop.js';
 import { CLICKS, createMetronome, preload } from './metronome.js';
@@ -454,7 +454,7 @@ function goHome() {
   choosing = false;
   weakAt = weakRound = sheetPage = 0;
   weakPicked = weakParts = [];
-  const back = hubTab === 'drills' && exerciseSide(closed?.song) ? 'drills' : 'home';
+  const back = hubTab === 'drills' ? 'drills' : 'home';
   renderSongs();
   if (hubTab !== back) history.replaceState({ drumTab: back }, '');
   showHub(back);
@@ -1029,9 +1029,19 @@ function newSong() {
     written: [], lines: [], again: false, tempo: null, first: null, saved: false, dirty: true, edit: false, link: '',
   };
 }
+// 노래를 먼저 골라 음원으로 받고, 이어서 악보 사진을 넣는다.
+async function pickSongFirst(url) {
+  const connection = savedConnection();
+  if (musicRequest) return;
+  const song = cur;
+  song.link = url;
+  showStep('music');
+  if (await takeMusic((signal) => downloadBackingTrack(connection, url, signal)) && cur === song && step === 'music') showStep('pages');
+}
 on('#new-song', 'click', () => {
   if (opening || medley) return;
   newSong();
+  searchBox($('#page-search-box'), pickSongFirst);
   showStep('pages');
 });
 
@@ -1065,6 +1075,7 @@ function renderPages() {
   describe(any ? '악보가 잘 나왔나요?' : '악보를 찍어 주세요',
     any ? '여러 장이면 연주하는 순서대로 더 넣으세요.' : '종이 악보를 카메라로 찍거나, 저장해 둔 사진을 고르세요.');
   $('#first-page').hidden = any;
+  $('#page-search').hidden = Boolean(cur.media);
   $('#more-page').hidden = $('#more-pick').hidden = !any;
   $('#page-list').replaceChildren(...pages.map((page, index) => {
     const button = (label, name, listener) => {
@@ -1332,17 +1343,6 @@ function mountSearch() {
     if (musicRequest) return;
     cur.link = $('#youtube-link').value = url;
     $('#get-youtube').click();
-  });
-
-  // 고른 노래를 새 곡의 음원으로 받고, 이어서 악보 사진을 넣는다.
-  searchBox($('#home-search'), async (url) => {
-    if (opening || medley || cur) return;
-    const connection = savedConnection();
-    newSong();
-    const song = cur;
-    song.link = url;
-    showStep('music');
-    if (await takeMusic((signal) => downloadBackingTrack(connection, url, signal)) && cur === song && step === 'music') showStep('pages');
   });
 }
 
@@ -3549,10 +3549,12 @@ function practiceEntry() {
   const weak = weakView() && Boolean(weakParts[weakAt]);
   let range = weak ? weakParts[weakAt] : hasLoop() && durationKnown() ? loopRange() : null;
   if (!weak && range?.first === 0 && range.last === cur.bars.length - 1) range = null;
+  const pass = range ? passName(barNumbers, range.first) : '';
   const rate = currentRate();
   const bpm = originalBpm(cur.tempo, cur.lines);
   return {
     id: cur.id, name: cur.title, bars: range ? rangeName(range) : '전곡',
+    ...pass && { pass },
     ...weak && { weak }, ...bpm ? { bpm: Math.round(bpm * rate) } : { rate: Math.round(rate * 100) },
   };
 }
@@ -5335,7 +5337,8 @@ async function renderWeakItems() {
           toast(`‘${song.title}’ ${name}를 약한 부분에서 뺐습니다.`, () => void saveWeak(item, bars, points));
         });
       });
-    } catch {
+    } catch (error) {
+      console.error('약한 부분을 읽지 못했습니다.', error);
       return [];
     }
   }));
@@ -5433,6 +5436,7 @@ async function chainPart(choice, context) {
 
 function stopChain() {
   if (!chain) return;
+  clearTimeout(chain.timer);
   for (const source of chain.sources) source.stop();
   for (const { paper } of chain.parts) if (paper.src) URL.revokeObjectURL(paper.src);
   chain = null;
@@ -5480,7 +5484,11 @@ async function startChain() {
 function showChain() {
   if (!chain?.parts.length || chain.start === Infinity) return;
   const now = audio().currentTime;
-  const at = chain.parts.findIndex(({ until }) => now < until);
+  const { parts } = chain;
+  const turn = (i) => parts[i].until - (parts[i + 1] ? 60 / parts[i + 1].bpm : 0);
+  const at = parts.findIndex((_, i) => now < turn(i));
+  clearTimeout(chain.timer);
+  if (at >= 0) chain.timer = setTimeout(showChain, (turn(at) - now) * 1000 + 20);
   if (at < 0) {
     note(chainEntry(chain.parts.at(-1)), 0, 1);
     stopChain();

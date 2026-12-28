@@ -128,9 +128,7 @@ fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .drill-list .swipe { touch-action: pan-y; }
 .drill-list .swipe-delete { flex: none; width: auto; justify-content: center; border: 0; border-radius: 0; background: var(--red); color: var(--on-accent); }
 .drill-list .order { flex: none; align-self: center; min-width: 32px; margin-inline-end: 8px; color: var(--blue); font-weight: 700; text-align: center; }
-#find-song { padding: 3px 16px; }
-#find-song > summary { min-height: 44px; padding-block: 9px; cursor: pointer; }
-#home-search { margin: 8px 0 9px; }
+#page-search { display: grid; align-self: stretch; gap: 8px; margin-top: 16px; }
 .search { display: grid; gap: 8px; }
 .search .row input { flex: 1; min-width: 0; }
 .search-results { max-height: 46dvh; overflow: auto; }

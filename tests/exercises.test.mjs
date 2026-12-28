@@ -5,7 +5,7 @@ import { layoutDrill } from '../drill-score.js';
 import { PRESETS } from '../drill-presets.js';
 import { rekey } from '../backup.js';
 import { validateBundle } from '../db.js';
-import { addLog, exerciseSide, logDays, logLine } from '../exercises.js';
+import { addLog, exerciseSide, logDays, logLine, passName } from '../exercises.js';
 
 let n = 0;
 const bundle = (drill) => drillBundle({
@@ -50,6 +50,9 @@ test('같은 날 같은 빠르기는 한 줄에 더하고 날마다 묶는다', 
   addLog(log, { ...entry, bpm: 100 }, 1);
   addLog(log, { ...entry, day: '2026-12-27' }, 30);
   assert.equal(log.length, 3);
+  const played = [1, 2, 1, 2, 3]; // 1–2번 마디를 도돌이로 두 번
+  assert.deepEqual(played.map((_, i) => passName(played, i)), ['1회째', '1회째', '2회째', '2회째', '']);
+  assert.equal(addLog([], entry, 1).concat(addLog([], { ...entry, pass: '2회째' }, 1)).map(logLine)[1], '5–8번 마디 · 2회째 · 약한 부분 · 96 BPM · 1분 미만');
   assert.equal(logLine(log[0]), '5–8번 마디 · 약한 부분 · 96 BPM · 1바퀴 · 3분');
   assert.deepEqual(logDays(log).map(([day, rows]) => [day, rows.length]), [['2026-12-28', 2], ['2026-12-27', 1]]);
 });

@@ -6456,6 +6456,16 @@ async function practiceList() {
   const all = await count();
   await run(`document.querySelector('#drill-kit-items .star').click()`);
   assert.equal((await names('#mine-items')).length, 2);
+  // 손가락으로 끌어도 지우기가 나온다.
+  {
+    const [x, y] = await center('#drill-kit-items li:last-child');
+    await put(true, 'Pressed', [x, y]);
+    for (const dx of [20, 60, 120]) await put(true, 'Moved', [x - dx, y]);
+    await put(true, 'Released', [x - 120, y]);
+    await until(`document.querySelector('#drill-kit-items li:last-child .swipe-delete').checkVisibility()`);
+    assert.equal(await run(`document.querySelector('#drill-review').hidden`), true);
+    await run(`document.querySelector('#drill-kit-items li:last-child').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  }
   // 왼쪽으로 끌면 지우기가 나오고, 누르면 바로 되돌릴 수 있다.
   assert.equal(await run(`document.querySelector('.swipe-delete:not([hidden])')`), null);
   const [x, y] = await center('#drill-kit-items li:first-child');
@@ -6505,6 +6515,34 @@ async function practiceList() {
   await check('이어 치는 중');
   await tap('#chain-stop');
   await tap('#close-chain');
+  // 약한 부분: 곡과 마디가 보이고, 눌러 그 부분을 치고, 지우면 그 구간만 빠진다.
+  await run(`(async () => {
+    const repo = await (await import('./db.js')).openRepo();
+    const page = { id: crypto.randomUUID(), mime: 'image/png', blob: await makePage(1) };
+    const media = { id: crypto.randomUUID(), mime: 'audio/mpeg', blob: makeSound(20) };
+    const id = crypto.randomUUID();
+    const bars = Array.from({ length: 4 }, (_, i) => ({ id: crypto.randomUUID(), songId: id, pageId: page.id, start: 1 + i * 2, end: null, joinsNext: false, x: .1 + i * .2, y: .2, w: .2, h: .2 }));
+    await repo.addAll([{ song: { id, title: '약한 곡', pageIds: [page.id], mediaId: media.id, loop: { a: null, b: null, rate: 1, prepSec: 0, weak: [{ page: 0, x: .2, y: .3 }, { page: 0, x: .6, y: .3 }] } }, assets: [page, media], bars }]);
+  })()`);
+  await open();
+  await tap('#open-drill');
+  await tap('#side [data-side="kit"]');
+  const weakRows = () => run(`[...document.querySelectorAll('#weak-items li > button:first-child')].map((node) => node.textContent)`);
+  await until(`document.querySelectorAll('#weak-items li').length === 2`);
+  assert.deepEqual(await weakRows(), ['약한 곡1번 마디', '약한 곡3번 마디']);
+  await check('약한 부분 목록');
+  const points = async () => (await stored('약한 곡')).song.loop.weak;
+  await run(`document.querySelector('#weak-items li').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+  await tap('#weak-items li:first-child .swipe-delete');
+  await until(`document.querySelectorAll('#weak-items li').length === 1`);
+  assert.deepEqual(await points(), [{ page: 0, x: .6, y: .3 }]);
+  await tap('#toast button');
+  await until(`document.querySelectorAll('#weak-items li').length === 2`);
+  assert.equal((await points()).length, 2);
+  await tap('#weak-items li:nth-child(2) > button');
+  await until(`!document.querySelector('#practice').hidden && /3번 마디/.test(document.querySelector('#tip').textContent)`);
+  await tap('#back-to-songs');
+  await until(`!document.querySelector('#drills').hidden`);
 }
 
 // 검색해서 새 곡 만들기, 음원 바꾸기(실패·취소는 그대로, 성공하면 악보·필기·약한 부분이 남는다)
@@ -6589,12 +6627,13 @@ async function searchAndReplace() {
   assert.deepEqual(after.song.loop.weak, before.song.loop.weak);
   assert.equal(after.song.title, '바꿀 곡');
   await tap('#back-to-songs');
-  // 홈에서 검색한 노래를 누르면 그 음원으로 새 곡을 만들고 악보 사진으로 이어진다.
-  await run(`document.querySelector('#find-song').open = true`);
-  await search('#home-search');
+  // 새 곡 첫 단계에서 검색한 노래를 누르면 음원을 받고 악보 사진으로 이어진다.
+  assert.equal(await run(`document.querySelector('#home .search')`), null, '내 곡에는 곡만');
+  await tap('#new-song');
+  await search('#page-search-box');
   await check('노래 찾기');
-  await run(`document.querySelector('#home-search li button').click()`);
-  await until(`!document.querySelector('#step').hidden && document.querySelector('#take-page').checkVisibility()`);
+  await run(`document.querySelector('#page-search-box li button').click()`);
+  await until(`document.querySelector('#take-page').checkVisibility() && !document.querySelector('#page-search').checkVisibility()`);
 }
 
 let failed;
