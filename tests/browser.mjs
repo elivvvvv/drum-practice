@@ -7196,6 +7196,7 @@ async function noAudio() {
   const title = '음원 없는 곡 시험';
   await open();
   await beginPhotoOnly(title);
+  await run(`window.confirm = () => true;`);
   await run(`document.querySelector('#sheet-fallback').scrollIntoView({ block: 'nearest' })`);
   await tap('#sheet-fallback');
   await until(`document.querySelector('#practice').checkVisibility()`);

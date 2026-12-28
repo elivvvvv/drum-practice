@@ -974,7 +974,7 @@ function showStep(name) {
     item.firstElementChild.textContent = i < index ? '✓' : i + 1;
   }
   $('#steps').classList.toggle('unseen', cur.edit);
-  $('#step-redraw').hidden = !canRedraw(cur) || cur.freshTiming || cur.edit || !['lines', 'sync'].includes(name);
+  $('#step-redraw').hidden = !canRedraw(cur) || cur.freshTiming || cur.edit || name !== 'lines';
   $('#step-exit').classList.toggle('unseen', cur.edit || index === 0);
   $('#step-back').textContent = cur.edit ? '‹ 연습으로' : index === 0 ? '‹ 곡 목록'
     : name === 'sync' && cur.song?.printed ? '‹ 악보 확인' : '‹ 이전';
