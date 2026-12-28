@@ -116,8 +116,25 @@ fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 #drill-list-back { text-align: start; }
 #drills h2 { font-size: 17px; }
 #drill-pick > *, #drill-review > * { min-width: 0; }
-#drill-library { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); align-items: start; gap: 16px; }
-.drill-list { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 12px; background: var(--line); }
+#drill-library > summary { min-height: 44px; padding-block: 9px; font-size: 17px; font-weight: 700; cursor: pointer; }
+#side button { flex: 1; }
+#mine-empty { font-size: 14px; }
+#weak-items:empty, #mine-items:empty, #drill-pad-items:empty, #drill-kit-items:empty { display: none; }
+#drill-restore { justify-self: start; }
+.drill-list li { display: flex; align-items: stretch; background: var(--card); }
+.drill-list li > button:first-child { flex: 1; min-width: 0; }
+.drill-list .star { flex: none; width: auto; justify-content: center; min-width: 48px; padding: 0; border: 0; border-radius: 0; background: var(--card); color: var(--sub); font-size: 22px; }
+.drill-list .star[aria-pressed='true'] { color: var(--warn); }
+.drill-list .swipe { touch-action: pan-y; }
+.drill-list .swipe-delete { flex: none; width: auto; justify-content: center; border: 0; border-radius: 0; background: var(--red); color: var(--on-accent); }
+.drill-list .order { flex: none; align-self: center; min-width: 32px; margin-inline-end: 8px; color: var(--blue); font-weight: 700; text-align: center; }
+#chain-paper { max-height: 46dvh; overflow: auto; border-radius: 8px; background: #fff; }
+#chain-paper > * { display: block; width: 100%; height: auto; }
+#log-list h2 { padding: 8px 12px; font-size: 17px; }
+#log-list ul { margin: 0; padding: 0; list-style: none; }
+#log-list li { display: grid; padding: 8px 12px; border-top: 1px solid var(--line); font-size: 14px; overflow-wrap: anywhere; }
+#log-list li span { color: var(--sub); }
+.drill-list { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--line); }
 .drill-list button {
   display: grid; gap: 3px; width: 100%; min-height: 64px; padding: 8px 12px;
   border: 0; border-radius: 0; background: var(--card); color: var(--ink); text-align: start;

@@ -140,6 +140,12 @@ async function checkKeys(selector, input) {
   assert.ok((await run('keysSeen')).every(([mode, focused]) => mode === 'none' || !focused), '두 번 누르면 글자판을 띄우지 않는다');
   assert.equal(await run(`document.querySelector('${input}').inputMode`), keys);
 }
+// 약한 부분 모두 이어서는 연습 탭의 드럼 세트에 있다.
+const tapWeakAll = async () => {
+  await tap('#open-drill');
+  await tap('#side [data-side="kit"]');
+  await tap('#weak-all');
+};
 const toastClear = async () => assert.deepEqual(await run(`(() => {
   const toast = document.querySelector('#toast').getBoundingClientRect();
   return [...document.querySelectorAll('#pad, #paper, #boxes .box, #boxes .box b, #step button, #step[data-step="lines"] .foot')].filter((node) => {
@@ -847,7 +853,7 @@ async function bottomNavigation() {
   await tap('#open-records');
   await current('open-records');
   assert.equal(await run(`document.querySelector('#records-empty').checkVisibility()`), true);
-  assert.equal(await text('#records-empty'), '곡을 처음부터 끝까지 재생하거나 반복 구간을 한 바퀴 마치면 최고 빠르기가 기록돼요.');
+  assert.equal(await text('#records-empty'), '연습하면 날마다 무엇을 쳤는지 남아요. 곡을 처음부터 끝까지 재생하거나 반복 구간을 한 바퀴 마치면 최고 빠르기가 기록돼요.');
   assert.equal(await run(`document.querySelector('#record-list').children.length`), 0);
 
   await run('history.back()');
@@ -3910,11 +3916,11 @@ async function weakMedley() {
   const key = JSON.stringify(`drum-song:${secondId}`);
 
   await open();
-  assert.match((await text('#weak-all')).trim(), /^약한 부분 연습하기/);
+  assert.match((await text('#weak-all')).trim(), /^모두 이어서 치기/);
   assert.equal(await text('#weak-all small'), '곡 2개 · 3마디');
-  assert.equal((await text('#weak-all > span:first-child')).trim(), '약한 부분 연습하기');
+  assert.equal((await text('#weak-all > span:first-child')).trim(), '모두 이어서 치기');
   await check('여러 곡 약한 부분 목록 버튼');
-  await tap('#weak-all');
+  await tapWeakAll();
   await current(first, 3, 1, false);
   await assertSpeed('', '100%');
   await tap('#speed');
@@ -3966,7 +3972,7 @@ async function weakMedley() {
   await tap('#back-to-songs');
   assert.deepEqual(await Promise.all([first, second].map(async (title) => (await stored(title)).song.loop)), loops);
 
-  await tap('#weak-all');
+  await tapWeakAll();
   await current(first, 3, 1, false);
   await tap('#loop-toggle');
   await current(second, 4, .8, false);
@@ -6057,7 +6063,7 @@ async function drillVideo() {
   assert.equal(await shown('#drill-edit'), false);
   assert.equal(await shown('#drill-hand-key'), true);
   assert.match(await text('#drill-unsure'), /물음표/);
-  assert.equal(await text('#drill-save'), '내 곡에 저장');
+  assert.equal(await text('#drill-save'), '연습에 저장');
   await run('sounds.length = 0');
   await tapIn('#drill-listen');
   await until(`sounds.some(({ loops, on }) => loops && on)`, '저장하거나 고치기 전에 재생');
@@ -6412,6 +6418,95 @@ async function chartSong() {
   }
 }
 
+// 연습 탭: 저장한 연습 가려 보이기, 별, 끌어 지우기와 되돌리기, 이어 치기, 기록
+async function practiceList() {
+  await run(`localStorage.clear(); localStorage['drum-practice.click'] = '{"lead":false}'`);
+  await open();
+  await run(`(async () => {
+    const [{ openRepo }, { drillBundle, readDrills, LEAD }, { layoutDrill }, { PRESETS }, { renderDrill, wavOf }] = await Promise.all(
+      ['./db.js', './drill.js', './drill-score.js', './drill-presets.js', './drill-sound.js'].map((name) => import(name)));
+    const repo = await openRepo();
+    for (const { id } of await repo.list()) await repo.deleteSong(id);
+    const bundles = [];
+    for (const [side, title] of [['pad', '패드 · 옛 저장'], ['kit', '연습']]) {
+      const [drill] = readDrills(PRESETS[side]).drills;
+      const layout = layoutDrill(drill);
+      const page = document.createElement('canvas');
+      Object.assign(page, { width: layout.width, height: layout.height });
+      const blob = await new Promise((done) => page.toBlob(done, 'image/png'));
+      const pcm = renderDrill(drill);
+      const made = drillBundle({ drill, layout, duration: pcm.length / 44100, newId: () => crypto.randomUUID(),
+        page: { id: crypto.randomUUID(), mime: 'image/png', blob }, media: { id: crypto.randomUUID(), mime: 'audio/wav', blob: new Blob([wavOf(pcm)], { type: 'audio/wav' }) } });
+      made.song.title = title;
+      delete made.song.exercise; // 표시가 없던 때에 저장한 것
+      bundles.push(made);
+    }
+    await repo.addAll(bundles);
+  })()`);
+  await open();
+  const names = (list) => run(`[...document.querySelectorAll('${list} li b')].map((node) => node.textContent)`);
+  assert.equal(await run(`document.querySelectorAll('#song-list li').length`), 0, '내 곡에는 곡만');
+  await tap('#open-drill');
+  await tap('#side [data-side="pad"]');
+  assert.deepEqual(await names('#mine-items'), ['패드 · 옛 저장']);
+  assert.equal(await run(`document.querySelector('#drill-kit-items').checkVisibility()`), false);
+  await tap('#side [data-side="kit"]');
+  assert.deepEqual(await names('#mine-items'), ['연습']);
+  const count = () => run(`document.querySelectorAll('#drill-kit-items li').length`);
+  const all = await count();
+  await run(`document.querySelector('#drill-kit-items .star').click()`);
+  assert.equal((await names('#mine-items')).length, 2);
+  // 왼쪽으로 끌면 지우기가 나오고, 누르면 바로 되돌릴 수 있다.
+  assert.equal(await run(`document.querySelector('.swipe-delete:not([hidden])')`), null);
+  const [x, y] = await center('#drill-kit-items li:first-child');
+  await mouse('mousePressed', [x, y]);
+  await mouse('mouseMoved', [x - 120, y]);
+  await mouse('mouseReleased', [x - 120, y]);
+  assert.equal(await run(`document.querySelector('#drill-kit-items .swipe-delete').checkVisibility()`), true);
+  assert.equal(await run(`document.querySelector('#drill-review').hidden`), true, '끌어도 연습은 열리지 않는다');
+  await check('연습 끌어 지우기');
+  await tap('#drill-kit-items li:first-child .swipe-delete');
+  assert.equal(await count(), all - 1);
+  await tap('#toast button');
+  assert.equal(await count(), all);
+  // 마우스는 오른쪽 누르기
+  await run(`document.querySelector('#drill-kit-items li').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+  await tap('#drill-kit-items li:first-child .swipe-delete');
+  await tap('#drill-restore');
+  assert.equal(await count(), all);
+  // 저장한 연습 지우기. 다시 열어도 되살아나지 않는다.
+  await run(`document.querySelector('#mine-items li').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+  await tap('#mine-items li:first-child .swipe-delete');
+  assert.deepEqual(await names('#mine-items'), []);
+  await open();
+  assert.equal(await stored('연습').catch(() => null), null, '되돌릴 시간 안에 닫아도 지워진다');
+  await tap('#open-drill');
+  await tap('#side [data-side="pad"]');
+  // 저장한 연습 열고 치면 기록이 남고, 뒤로 가면 연습 탭이다.
+  await tap('#mine-items li:first-child button');
+  await until(`!document.querySelector('#practice').hidden && !document.querySelector('#play-toggle').disabled`);
+  await tap('#play-toggle');
+  await wait(2500);
+  await tap('#play-toggle');
+  await tap('#back-to-songs');
+  await until(`!document.querySelector('#drills').hidden`);
+  await tap('#open-records');
+  assert.match(await text('#log-list'), /패드 · 옛 저장전곡 · \d+ BPM · 1분 미만/);
+  await check('기록');
+  await tap('#open-drill');
+  await check('연습 탭 패드');
+  await tap('#chain-open');
+  await run(`document.querySelectorAll('#chain-items button')[1].click()`);
+  await run(`document.querySelectorAll('#chain-items button')[0].click()`);
+  assert.deepEqual(await run(`[...document.querySelectorAll('#chain-items .order')].slice(0, 2).map((node) => node.textContent)`), ['2', '1']);
+  await check('골라서 이어 치기');
+  await tap('#chain-start');
+  await until(`/^1\\/2 · /.test(document.querySelector('#chain-now').textContent)`);
+  await check('이어 치는 중');
+  await tap('#chain-stop');
+  await tap('#close-chain');
+}
+
 let failed;
 try {
   await send('Runtime.enable');
@@ -6420,7 +6515,7 @@ try {
   await resize(width, height);
   await open();
   await touchSettings();
-  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }

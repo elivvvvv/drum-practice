@@ -33,9 +33,6 @@
           <button type="button" id="chart-cancel" hidden>악보 만들기 취소</button>
         </div>
       </details>
-      <button type="button" class="home-card home-row" id="weak-all" hidden>
-        <span>약한 부분 연습하기</span><small></small><span aria-hidden="true">›</span>
-      </button>
       <section class="home-card" aria-labelledby="library-heading">
         <header class="library-head">
           <h2 id="library-heading">곡 목록</h2>
@@ -57,7 +54,8 @@
 
     <main class="screen hub" id="records" aria-labelledby="records-heading" hidden>
       <h1 id="records-heading" tabindex="-1">기록</h1>
-      <p id="records-empty" role="status">곡을 처음부터 끝까지 재생하거나 반복 구간을 한 바퀴 마치면 최고 빠르기가 기록돼요.</p>
+      <p id="records-empty" role="status">연습하면 날마다 무엇을 쳤는지 남아요. 곡을 처음부터 끝까지 재생하거나 반복 구간을 한 바퀴 마치면 최고 빠르기가 기록돼요.</p>
+      <div class="stack" id="log-list"></div>
       <section class="home-card" id="record-card" aria-labelledby="best-heading" hidden>
         <h2 id="best-heading">최고 빠르기</h2>
         <ul id="record-list"></ul>
@@ -298,23 +296,36 @@
           <p id="drill-progress" class="busy" role="status"></p>
           <button type="button" id="drill-cancel">영상 읽기 취소</button>
         </div>
+        <div class="seg" id="side" role="group" aria-label="연습 종류">
+          <button type="button" data-side="pad">패드</button>
+          <button type="button" data-side="kit">드럼 세트</button>
+        </div>
+        <button type="button" id="chain-open" aria-haspopup="dialog">골라서 이어 치기</button>
+        <section class="stack" aria-labelledby="mine-heading">
+          <h2 id="mine-heading">지정한 연습</h2>
+          <p id="mine-empty">저장했거나 별을 누른 연습이 여기에 모여요.</p>
+          <ul class="drill-list" id="mine-items"></ul>
+        </section>
+        <section class="stack" id="weak-section" aria-labelledby="weak-heading" hidden>
+          <h2 id="weak-heading">약한 부분 연습</h2>
+          <button type="button" class="home-card home-row" id="weak-all" hidden>
+            <span>모두 이어서 치기</span><small></small><span aria-hidden="true">›</span>
+          </button>
+          <ul class="drill-list" id="weak-items"></ul>
+        </section>
+        <details id="drill-library" open>
+          <summary>기본 연습</summary>
+          <ul class="drill-list" id="drill-pad-items"></ul>
+          <ul class="drill-list" id="drill-kit-items"></ul>
+          <button type="button" class="plain" id="drill-restore" hidden></button>
+        </details>
         <section class="stack" id="drill-video-list" aria-labelledby="drill-video-heading" hidden>
           <h2 id="drill-video-heading">영상에서 읽은 연습</h2>
           <ul class="drill-list" id="drill-video-items"></ul>
           <button type="button" class="plain" id="drill-new">다른 영상 읽기</button>
         </section>
-        <div id="drill-library">
-          <section class="stack" aria-labelledby="drill-pad-heading">
-            <h2 id="drill-pad-heading">패드 연습</h2>
-            <ul class="drill-list" id="drill-pad-items"></ul>
-          </section>
-          <section class="stack" aria-labelledby="drill-kit-heading">
-            <h2 id="drill-kit-heading">드럼 세트 연습</h2>
-            <ul class="drill-list" id="drill-kit-items"></ul>
-          </section>
-        </div>
         <div class="stack" id="drill-source">
-          <h2>영상으로 연습하기</h2>
+          <h2>영상으로 연습 만들기</h2>
           <p>영상을 올리거나 링크를 넣으면 악보를 만들어요. 15분까지 읽을 수 있어요.</p>
           <button type="button" id="drill-choose">영상 파일 고르기</button>
           <input type="file" id="drill-file" accept="video/*" hidden>
@@ -348,7 +359,7 @@
             <button type="button" id="drill-faster" aria-label="10 BPM 빠르게">빠르게</button>
           </div>
           <button type="button" class="go" id="drill-listen">재생</button>
-          <button type="button" class="plain" id="drill-save">내 곡에 저장</button>
+          <button type="button" class="plain" id="drill-save">연습에 저장</button>
         </div>
         <div class="drill-wrap" id="chart-photo-actions" hidden>
           <button type="button" id="chart-photo-pick">사진으로 고치기</button>
@@ -519,6 +530,22 @@
       <button type="button" id="times-less" aria-label="반복 줄이기">−</button>
       <output id="times"></output>
       <button type="button" id="times-more" aria-label="반복 늘리기">+</button>
+    </div>
+  </dialog>
+  <dialog class="ask" id="chain-dialog" aria-labelledby="chain-heading">
+    <header class="ask-head">
+      <button type="button" class="ask-close" id="close-chain" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+      <h2 id="chain-heading" tabindex="-1" autofocus>골라서 이어 치기</h2>
+    </header>
+    <div class="stack" id="chain-pick">
+      <p>칠 순서대로 누르세요.</p>
+      <ul class="drill-list" id="chain-items"></ul>
+      <button type="button" class="go" id="chain-start" disabled>이어 치기</button>
+    </div>
+    <div class="stack" id="chain-play" hidden>
+      <p id="chain-now" role="status"></p>
+      <div id="chain-paper"></div>
+      <button type="button" class="go" id="chain-stop">멈추기</button>
     </div>
   </dialog>
   <dialog class="ask" id="connect-dialog" aria-labelledby="connect-heading">

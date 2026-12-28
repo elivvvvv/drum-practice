@@ -1,4 +1,5 @@
 // 드릴(짧은 연습 패턴)의 음표를 다루는 순수 함수. 4분음표 한 박이 24틱이다.
+import { soundSide } from './exercises.js';
 import { buildBars, endSec, timeLines } from './timing.js';
 
 export const METERS = ['2/4', '3/4', '4/4', '5/4', '6/8', '9/8', '12/8'];
@@ -130,6 +131,6 @@ export function drillBundle({ drill, page, media, duration, layout, newId }) {
   const lines = timeLines(layout.rows.map(({ x, y, w, h, count, cells }) => ({ pageId: page.id, x, y, w, h, count, cells })), LEAD, tempo);
   const bars = buildBars(lines, duration, songId, newId);
   const loop = { a: bars[0].start, b: endSec(bars, bars.length - 1, duration), rate: 1, prepSec: 0 };
-  const song = { id: songId, title: drill.title.trim() || '드릴', pageIds: [page.id], mediaId: media.id, tempo, score: { lines }, loop };
+  const song = { id: songId, title: drill.title.trim() || '드릴', pageIds: [page.id], mediaId: media.id, tempo, score: { lines }, loop, exercise: soundSide(drill) };
   return { song, assets: [page, media], bars };
 }

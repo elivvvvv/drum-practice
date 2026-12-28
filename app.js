@@ -7,6 +7,7 @@ import { beatTicks, drillBundle, dropBar, LEAD, readDrills, removeNote, setNote,
 import { drawDrill, layoutDrill, noteAt, scoreBarAt, S } from './drill-score.js';
 import { RATE, renderDrill, wavOf } from './drill-sound.js';
 import { PRESETS } from './drill-presets.js';
+import { addLog, dayKey, exerciseSide, logDays, logLine, swipeRow } from './exercises.js';
 import { INK_WIDTH, inkPath, inkPoint, touchesInk } from './ink.js';
 import { createLooper } from './loop.js';
 import { CLICKS, createMetronome, preload } from './metronome.js';
@@ -289,7 +290,10 @@ function selectHub(id) {
 
 on('#open-songs', 'click', () => selectHub('home'));
 on('#open-drill', 'click', () => selectHub('drills'));
-on('#open-records', 'click', () => selectHub('records'));
+on('#open-records', 'click', () => {
+  renderRecords();
+  selectHub('records');
+});
 globalThis.addEventListener?.('popstate', ({ state }) => {
   const closingClick = clickHistoryBack;
   clickHistoryBack = false;
@@ -317,21 +321,42 @@ globalThis.addEventListener?.('popstate', ({ state }) => {
   }
 });
 
+const exerciseKey = 'drum-practice.exercises';
+// starred·hidden은 기본 연습의 이름표, names는 지운 뒤에도 기록에 보일 연습 이름이다.
+const exercises = { starred: [], hidden: [], names: {}, side: 'pad', basic: true, ...readLocal(exerciseKey) };
+const saveExercises = () => saveLocal(exerciseKey, exercises);
+
+const logKey = 'drum-practice.log';
+const logRead = () => {
+  const log = readLocal(logKey);
+  return Array.isArray(log) ? log : [];
+};
+const note = (entry, sec, count) => saveLocal(logKey, addLog(logRead(), { day: dayKey(), ...entry }, sec, count));
+
 function renderRecords() {
-  const rows = songs.flatMap(({ song }) => {
-    const record = bestText(song.id);
+  const names = new Map([...Object.entries(exercises.names), ...songs.map(({ song }) => [song.id, song.title])]);
+  const rows = [...names].flatMap(([id, title]) => {
+    const record = bestText(id);
     return record ? [element('li', { className: 'home-row' },
-      element('strong', { textContent: song.title }), element('span', { textContent: record }))] : [];
+      element('strong', { textContent: title }), element('span', { textContent: record }))] : [];
   });
   $('#record-list').replaceChildren(...rows);
   $('#record-card').hidden = !rows.length;
-  $('#records-empty').hidden = Boolean(rows.length);
+  const days = logDays(logRead());
+  $('#log-list').replaceChildren(...days.slice(0, 30).map(([day, items]) => element('section', { className: 'home-card' },
+    element('h2', { textContent: `${Number(day.slice(5, 7))}월 ${Number(day.slice(8))}일` }),
+    element('ul', {}, ...items.map((item) => element('li', {},
+      element('b', { textContent: item.name }), element('span', { textContent: logLine(item) })))))));
+  $('#records-empty').hidden = Boolean(rows.length || days.length);
 }
 
 function renderSongs() {
   const list = $('#song-list');
   songs.sort((a, b) => a.song.title.localeCompare(b.song.title, 'ko'));
-  list.replaceChildren(...songs.map((item) => {
+  for (const { song } of songs) if (exerciseSide(song)) exercises.names[song.id] = song.title;
+  saveExercises();
+  const own = songs.filter(({ song }) => !exerciseSide(song));
+  list.replaceChildren(...own.map((item) => {
     const { song, ready } = item;
     const title = element('div', { className: 'song-name' }, element('b', { textContent: song.title }));
     const record = bestText(song.id);
@@ -344,10 +369,11 @@ function renderSongs() {
     remove.addEventListener('click', () => removeSong(item));
     return element('li', {}, open, remove);
   }));
-  list.hidden = !songs.length;
+  list.hidden = !own.length;
   renderWeakAll();
   renderRecords();
-  showStatus($('#library-state'), songs.length ? '' : '아직 곡이 없습니다. 악보 사진과 유튜브 링크만 있으면 됩니다.');
+  if (!$('#drills').hidden) renderPracticeLists();
+  showStatus($('#library-state'), own.length ? '' : '아직 곡이 없습니다. 악보 사진과 유튜브 링크만 있으면 됩니다.');
 }
 
 const weakSongs = () => songs.filter(({ song, ready }) => ready && song.loop.weak?.length);
@@ -360,23 +386,46 @@ function renderWeakAll() {
   button.querySelector('small').textContent = `곡 ${items.length}개 · ${count}마디`;
 }
 
+// 되돌릴 수 있는 동안 앱이 꺼져도 지운 것이 되살아나지 않게 남긴다. 다음에 열 때 마저 지운다.
+const pendingKey = 'drum-practice.pending-delete';
+const pendingDeletes = () => {
+  const ids = readLocal(pendingKey);
+  return Array.isArray(ids) ? ids : [];
+};
+const setPending = (id, on) => saveLocal(pendingKey, [...pendingDeletes().filter((item) => item !== id), ...on ? [id] : []]);
+
+async function finishPendingDeletes() {
+  for (const id of pendingDeletes()) {
+    if (!syncState.removed.includes(id)) syncState.removed.push(id);
+    saveSyncState();
+    await repo.deleteSong(id);
+    setPending(id, false);
+  }
+}
+
 function removeSong(item) {
   const { id } = item.song;
+  const exercise = exerciseSide(item.song);
   songs.splice(songs.indexOf(item), 1);
   deleting = id;
+  setPending(id, true);
   renderSongs();
   const restore = () => {
+    setPending(id, false);
     if (deleting === id) deleting = null;
     if (!songs.some(({ song }) => song.id === id)) songs.push(item);
     renderSongs();
   };
-  toast(`‘${item.song.title}’ 곡을 지웠습니다.`, restore, async () => {
+  toast(`‘${item.song.title}’ ${exercise ? '연습을' : '곡을'} 지웠습니다.`, restore, async () => {
     if (deleting === id) deleting = null;
     syncState.removed.push(id);
     saveSyncState();
     try {
       await repo.deleteSong(id);
-      forgetBest(id);
+      setPending(id, false);
+      // 연습을 지워도 기록은 남긴다. 같은 기본 연습은 다시 저장할 수 있다.
+      if (exercise) for (const work of Object.values(presetWorks)) work.saved.clear();
+      else forgetBest(id);
       scheduleSync();
     } catch {
       syncState.removed = syncState.removed.filter((removed) => removed !== id);
@@ -405,9 +454,10 @@ function goHome() {
   choosing = false;
   weakAt = weakRound = sheetPage = 0;
   weakPicked = weakParts = [];
+  const back = hubTab === 'drills' && exerciseSide(closed?.song) ? 'drills' : 'home';
   renderSongs();
-  if (hubTab !== 'home') history.replaceState({ drumTab: 'home' }, '');
-  showHub('home');
+  if (hubTab !== back) history.replaceState({ drumTab: back }, '');
+  showHub(back);
   if (songsStale) void loadSongs();
   scheduleSync();
   return closed;
@@ -451,7 +501,7 @@ async function loadSongs() {
   const counts = await repo.countBars(list.map(({ id }) => id));
   if (cur || medley) return;
   const ids = new Set(list.map(({ id }) => id));
-  for (const id of Object.keys(best)) if (!ids.has(id)) forgetBest(id);
+  for (const id of Object.keys(best)) if (!ids.has(id) && !Object.hasOwn(exercises.names, id)) forgetBest(id);
   songsStale = false;
   const next = list.map((song, index) => ({ song, ready: counts[index] > 0 }))
     .filter(({ song: { id } }) => id !== deleting && !syncState.removed.includes(id));
@@ -474,7 +524,7 @@ function scheduleSync() {
 async function syncNow() {
   const connection = savedConnection();
   // 연주 중에는 소리가 끊기지 않게 기다린다. 멈춘 뒤 다음 차례에 맞춘다.
-  if (!connection || player?.playing || medleyResume || clicker?.running) return;
+  if (!connection || player?.playing || medleyResume || clicker?.running || chain) return;
   if (syncing) return scheduleSync();
   syncing = true;
   try {
@@ -819,6 +869,7 @@ function mountMedia() {
     },
     onCount(count) {
       if (medleyLoad || !cur || practice.hidden) return;
+      if (count) note(practiceEntry(), 0, 1);
       if (count && practiceRange) {
         saveBest('loop', lapRate);
         lapRate = currentRate();
@@ -848,6 +899,7 @@ function mountMedia() {
     },
     onEnd() {
       if (cur && !practice.hidden && !medley && !practiceRange) saveBest('whole', wholeRate);
+      if (cur && !practice.hidden && !medley && !practiceRange) note(practiceEntry(), 0, 1);
       wholeRate = null;
     },
     onError(message) {
@@ -3333,6 +3385,38 @@ function startRecord(from) {
   }
 }
 
+// 지금 치는 것: 곡, 마디, 빠르기
+function practiceEntry() {
+  const weak = weakView() && Boolean(weakParts[weakAt]);
+  let range = weak ? weakParts[weakAt] : hasLoop() && durationKnown() ? loopRange() : null;
+  if (!weak && range?.first === 0 && range.last === cur.bars.length - 1) range = null;
+  const rate = currentRate();
+  const bpm = originalBpm(cur.tempo, cur.lines);
+  return {
+    id: cur.id, name: cur.title, bars: range ? rangeName(range) : '전곡',
+    ...weak && { weak }, ...bpm ? { bpm: Math.round(bpm * rate) } : { rate: Math.round(rate * 100) },
+  };
+}
+
+let tickedAt = performance.now();
+let loops = 0; // 미리 듣기에서 지난 시간
+function tick() {
+  const now = performance.now();
+  const sec = Math.min(2, (now - tickedAt) / 1000);
+  tickedAt = now;
+  showChain();
+  if (document.hidden) return;
+  if (cur && !practice.hidden && !medleyLoad && player?.playing) note(practiceEntry(), sec, 0);
+  else if (chain?.at >= 0) note(chainEntry(chain.parts[chain.at]), sec, 0);
+  else if (preview && currentDrill() && !chartEdit) {
+    const drill = currentDrill();
+    const length = preview.loopEnd - preview.loopStart;
+    loops += sec;
+    note({ id: drillWork.preset ? presetKey(drillWork.preset, drillWork.at) : 'video', name: drillName(drillWork, drillWork.at), bpm: drill.bpm }, sec, loops >= length ? 1 : 0);
+    if (loops >= length) loops -= length;
+  } else loops = 0;
+}
+
 function setPracticeLoop(loop) {
   const range = loop.a !== null && loop.b !== null && loop.a < loop.b ? loop : null;
   if (range?.a !== practiceRange?.a || range?.b !== practiceRange?.b) lapRate = null;
@@ -3547,8 +3631,8 @@ function hitBar(bar, box, num, index) {
   return hit;
 }
 
-function rangeName({ first, last }) {
-  const runs = barRuns(barNumbers.slice(first, last + 1));
+function rangeName({ first, last }, numbers = barNumbers) {
+  const runs = barRuns(numbers.slice(first, last + 1));
   return `${runs.map(({ first, last }) => first === last ? first : `${first}–${last}`).join(' → ')}번 마디`;
 }
 
@@ -4509,7 +4593,7 @@ preload(click.sound);
 
 // 소리가 나는 동안 화면이 꺼지지 않게 한다. 안 되는 기기에서는 그냥 둔다.
 function keepAwake() {
-  const want = Boolean(player?.playing || clicker?.running);
+  const want = Boolean(player?.playing || clicker?.running || chain);
   if (want === Boolean(awake)) return;
   if (want) {
     // 거절되면 비워 두어 다음에 다시 청한다. iOS는 누름을 뗀 뒤에야 허락한다.
@@ -4982,6 +5066,8 @@ function drillName(work, index) {
   return preset && title === PRESETS[preset].drills[index].title ? presetCopy[preset][index][0] : title;
 }
 
+const presetKey = (preset, index) => `${preset}:${PRESETS[preset].drills[index].title}`;
+
 function fillDrillList(node, work) {
   node.replaceChildren(...work.list.map((drill, index) => {
     const description = work.preset ? presetCopy[work.preset][index][1]
@@ -4992,9 +5078,274 @@ function fillDrillList(node, work) {
       element('b', { textContent: drillName(work, index) }),
       element('small', { textContent: description }));
     button.addEventListener('click', () => showDrill(index, work));
-    return element('li', {}, button);
+    const row = element('li', {}, button);
+    row.dataset.at = index;
+    return row;
   }));
 }
+
+// 기본 연습 한 줄. mine은 지정한 연습 목록의 줄이다.
+function presetRow(preset, index, mine) {
+  const work = presetWorks[preset];
+  const key = presetKey(preset, index);
+  const name = drillName(work, index);
+  const starred = exercises.starred.includes(key);
+  const button = element('button', { type: 'button' },
+    element('b', { textContent: name }),
+    element('small', { textContent: mine ? `${preset === 'pad' ? '패드' : '드럼 세트'} · ${work.list[index].bpm} BPM` : presetCopy[preset][index][1] }));
+  button.addEventListener('click', () => showDrill(index, work));
+  const row = element('li', {}, button);
+  if (!mine) {
+    row.dataset.at = index;
+    const star = element('button', { type: 'button', className: 'star', textContent: starred ? '★' : '☆', ariaPressed: String(starred), ariaLabel: `${name} 지정` });
+    star.addEventListener('click', () => {
+      exercises.starred = starred ? exercises.starred.filter((item) => item !== key) : [...exercises.starred, key];
+      saveExercises();
+      renderPracticeLists();
+      $(`#drill-${preset}-items [data-at="${index}"] .star`)?.focus({ preventScroll: true });
+    });
+    row.append(star);
+  }
+  return swipeRow(row, name, () => {
+    const before = { starred: exercises.starred, hidden: exercises.hidden };
+    exercises.starred = before.starred.filter((item) => item !== key);
+    if (!mine) exercises.hidden = [...before.hidden, key];
+    saveExercises();
+    renderPracticeLists();
+    toast(mine ? `‘${name}’을(를) 지정에서 뺐습니다.` : `‘${name}’ 연습을 지웠습니다.`, () => {
+      Object.assign(exercises, before);
+      saveExercises();
+      renderPracticeLists();
+    });
+  });
+}
+
+const savedExercises = (side) => songs.filter(({ song }) => exerciseSide(song) === side);
+const shownPresets = (side) => presetWorks[side].list.map((_, index) => index).filter((index) => !exercises.hidden.includes(presetKey(side, index)));
+
+function savedRow(item) {
+  const { song } = item;
+  const button = element('button', { type: 'button' },
+    element('b', { textContent: song.title }),
+    element('small', { textContent: `${exerciseSide(song) === 'pad' ? '패드' : '드럼 세트'} · ${Math.round(song.tempo?.bpm ?? 0) || '-'} BPM` }));
+  button.addEventListener('click', () => openSong(item, button));
+  return swipeRow(element('li', {}, button), song.title, () => removeSong(item));
+}
+
+function renderPracticeLists() {
+  const side = exercises.side === 'kit' ? 'kit' : 'pad';
+  for (const button of $('#side').children) button.setAttribute('aria-pressed', String(button.dataset.side === side));
+  const mine = [
+    ...savedExercises(side).map(savedRow),
+    ...shownPresets(side).filter((index) => exercises.starred.includes(presetKey(side, index))).map((index) => presetRow(side, index, true)),
+  ];
+  $('#mine-items').replaceChildren(...mine);
+  $('#mine-empty').hidden = Boolean(mine.length);
+  for (const preset of Object.keys(presetWorks)) {
+    const list = $(`#drill-${preset}-items`);
+    list.hidden = preset !== side;
+    list.replaceChildren(...shownPresets(preset).map((index) => presetRow(preset, index)));
+  }
+  $('#drill-restore').hidden = !exercises.hidden.some((key) => key.startsWith(`${side}:`));
+  $('#drill-restore').textContent = '지운 기본 연습 다시 꺼내기';
+  $('#drill-library').open = exercises.basic;
+  $('#weak-section').hidden = side !== 'kit' || !weakSongs().length;
+  void renderWeakItems();
+}
+
+let weakRender = 0;
+async function renderWeakItems() {
+  const render = ++weakRender;
+  const groups = await Promise.all(weakSongs().map(async (item) => {
+    try {
+      const { song, bars } = await repo.load(item.song.id);
+      const laid = { song, bars };
+      layoutLines(laid);
+      const numbers = laid.lines.flatMap(({ nums }) => nums);
+      const pageIds = song.pageIds;
+      // 저장 중일 수 있어 목록의 표시를 쓴다.
+      const points = item.song.loop.weak ?? [];
+      return weakSections(weakBars(bars, pageIds, points)).map((range, at) => {
+        const name = rangeName(range, numbers);
+        const button = element('button', { type: 'button' },
+          element('b', { textContent: song.title }), element('small', { textContent: name }));
+        button.addEventListener('click', () => openWeak(item, at, button));
+        return swipeRow(element('li', {}, button), `${song.title} ${name}`, () => {
+          const kept = points.filter((point) => !weakBars(bars, pageIds, [point]).some((index) => index >= range.first && index <= range.last));
+          void saveWeak(item, bars, kept);
+          toast(`‘${song.title}’ ${name}를 약한 부분에서 뺐습니다.`, () => void saveWeak(item, bars, points));
+        });
+      });
+    } catch {
+      return [];
+    }
+  }));
+  if (render === weakRender) $('#weak-items').replaceChildren(...groups.flat());
+}
+
+async function saveWeak(item, bars, weak) {
+  const before = item.song.loop;
+  item.song.loop = { ...before, weak };
+  renderWeakAll();
+  renderPracticeLists();
+  try {
+    if (item.song.chart) await repo.saveChartLoop(item.song.id, { weak }, bars, item.song.pageIds);
+    else await repo.savePractice(item.song.id, bars, item.song.loop);
+    scheduleSync();
+  } catch (error) {
+    item.song.loop = before;
+    renderWeakAll();
+    renderPracticeLists();
+    toast(saveFailed(error));
+  }
+}
+
+async function openWeak(item, at, button) {
+  await openSong(item, button);
+  if (cur?.id !== item.song.id || practice.hidden) return;
+  if (cur.loop.view !== 'weak') await setLoop({ view: 'weak' });
+  if (!weakParts[at]) return;
+  moveWeak(at);
+}
+
+on('#side', 'click', (event) => {
+  const side = event.target.closest('button')?.dataset.side;
+  if (!side) return;
+  exercises.side = side;
+  saveExercises();
+  renderPracticeLists();
+});
+on('#drill-library', 'toggle', () => {
+  exercises.basic = $('#drill-library').open;
+  saveExercises();
+});
+on('#drill-restore', 'click', () => {
+  exercises.hidden = exercises.hidden.filter((key) => !key.startsWith(`${exercises.side === 'kit' ? 'kit' : 'pad'}:`));
+  saveExercises();
+  renderPracticeLists();
+});
+
+/* ---------- 골라서 이어 치기 ---------- */
+const chainDialog = $('#chain-dialog');
+let chainPicked = [];
+let chain = null; // 치는 중이면 {sources, parts, start, at}
+
+function chainChoices() {
+  const side = exercises.side === 'kit' ? 'kit' : 'pad';
+  return [
+    ...savedExercises(side).map((item) => ({ key: item.song.id, name: item.song.title, bpm: item.song.tempo?.bpm, item })),
+    ...shownPresets(side).map((index) => ({ key: presetKey(side, index), name: drillName(presetWorks[side], index), bpm: presetWorks[side].list[index].bpm, drill: presetWorks[side].list[index] })),
+  ];
+}
+
+function renderChain() {
+  $('#chain-items').replaceChildren(...chainChoices().map((choice) => {
+    const order = chainPicked.indexOf(choice.key);
+    const button = element('button', { type: 'button', ariaPressed: String(order >= 0) },
+      element('b', { textContent: choice.name }), element('small', { textContent: `${Math.round(choice.bpm)} BPM` }));
+    button.addEventListener('click', () => {
+      chainPicked = order < 0 ? [...chainPicked, choice.key] : chainPicked.filter((key) => key !== choice.key);
+      renderChain();
+    });
+    return element('li', {}, button, element('span', { className: 'order', textContent: order < 0 ? '' : order + 1 }));
+  }));
+  $('#chain-start').disabled = !chainPicked.length;
+  $('#chain-start').textContent = chainPicked.length ? `${chainPicked.length}개 이어 치기` : '이어 치기';
+}
+
+// 한 연습의 소리(첫 박부터 끝까지)와 악보 그림
+async function chainPart(choice, context) {
+  if (choice.drill) {
+    const pcm = renderDrill(choice.drill);
+    const buffer = context.createBuffer(1, pcm.length, RATE);
+    buffer.copyToChannel(pcm, 0);
+    const layout = layoutDrill(choice.drill);
+    const paper = element('canvas', { width: layout.width, height: layout.height });
+    drawDrill(paper.getContext('2d'), choice.drill, layout);
+    return { ...choice, buffer, from: LEAD, length: pcm.length / RATE - 1 - LEAD, paper };
+  }
+  const { song, assets, bars } = await repo.load(choice.item.song.id);
+  const byId = new Map(assets.map((asset) => [asset.id, asset]));
+  const buffer = await context.decodeAudioData(await byId.get(song.mediaId).blob.arrayBuffer());
+  const from = bars[0].start;
+  const paper = element('img', { alt: '연습 악보', src: URL.createObjectURL(byId.get(song.pageIds[0]).blob) });
+  return { ...choice, buffer, from, length: endSec(bars, bars.length - 1, buffer.duration) - from, paper };
+}
+
+function stopChain() {
+  if (!chain) return;
+  for (const source of chain.sources) source.stop();
+  for (const { paper } of chain.parts) if (paper.src) URL.revokeObjectURL(paper.src);
+  chain = null;
+  $('#chain-pick').hidden = false;
+  $('#chain-play').hidden = true;
+  keepAwake();
+}
+
+async function startChain() {
+  stopPreview();
+  const choices = chainPicked.map((key) => chainChoices().find((choice) => choice.key === key)).filter(Boolean);
+  if (!choices.length) return;
+  const run = chain = { sources: [], parts: [], at: -1, start: Infinity };
+  $('#chain-pick').hidden = true;
+  $('#chain-play').hidden = false;
+  $('#chain-now').textContent = '소리를 준비하는 중입니다.';
+  $('#chain-paper').replaceChildren();
+  keepAwake();
+  try {
+    await wake();
+    const context = audio();
+    for (const choice of choices) {
+      const part = await chainPart(choice, context);
+      if (chain !== run) return;
+      run.parts.push(part);
+    }
+    run.start = context.currentTime + 0.3;
+    let when = run.start;
+    for (const part of run.parts) {
+      const source = context.createBufferSource();
+      source.buffer = part.buffer;
+      source.connect(audioOutput(context));
+      source.start(when, part.from, part.length);
+      part.until = when += part.length;
+      run.sources.push(source);
+    }
+    showChain();
+  } catch {
+    if (chain !== run) return;
+    stopChain();
+    toast('소리를 준비하지 못했습니다. 다시 시도해 주세요.');
+  }
+}
+
+function showChain() {
+  if (!chain?.parts.length || chain.start === Infinity) return;
+  const now = audio().currentTime;
+  const at = chain.parts.findIndex(({ until }) => now < until);
+  if (at < 0) {
+    note(chainEntry(chain.parts.at(-1)), 0, 1);
+    stopChain();
+    return toast('이어 치기를 마쳤습니다.');
+  }
+  if (at === chain.at) return;
+  for (const part of chain.parts.slice(Math.max(0, chain.at), at)) note(chainEntry(part), 0, 1);
+  chain.at = at;
+  $('#chain-now').textContent = `${at + 1}/${chain.parts.length} · ${chain.parts[at].name} · ${Math.round(chain.parts[at].bpm)} BPM`;
+  $('#chain-paper').replaceChildren(chain.parts[at].paper);
+}
+
+const chainEntry = ({ key, name, bpm }) => ({ id: key, name, bpm: Math.round(bpm) });
+
+on('#chain-open', 'click', () => {
+  chainPicked = [];
+  renderChain();
+  chainDialog.showModal();
+});
+on('#chain-start', 'click', () => void startChain());
+on('#chain-stop', 'click', stopChain);
+on('#close-chain', 'click', () => chainDialog.close());
+chainDialog.addEventListener('close', stopChain);
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopChain(); });
 
 function paintDrill(work = drillWork) {
   $('#drill-reading').hidden = Boolean(chartEdit) || !drillWork.preset || !videoWork.list;
@@ -5015,7 +5366,7 @@ function paintDrill(work = drillWork) {
   if (drillScreen.hidden) return;
   if (drillPlaying) renderReview();
   else {
-    for (const [preset, item] of Object.entries(presetWorks)) fillDrillList($(`#drill-${preset}-items`), item);
+    renderPracticeLists();
     if (list) fillDrillList($('#drill-video-items'), videoWork);
   }
 }
@@ -5088,7 +5439,7 @@ function renderReview() {
   $('#drill-faster').disabled = saving || drill.bpm >= 300;
   $('#drill-listen').textContent = preview ? '멈추기' : '재생';
   $('#drill-save').disabled = done || saving || (chart && (!chartEdited() || Boolean(chartEdit.pendingPhoto)));
-  $('#drill-save').textContent = done ? '저장했어요' : saving ? '작업 중…' : chart ? '고친 악보 저장' : '내 곡에 저장';
+  $('#drill-save').textContent = done ? '저장했어요' : saving ? '작업 중…' : chart ? '고친 악보 저장' : '연습에 저장';
 
   const selected = correctingScore() ? selectedNote(drill) : null;
   drawPracticeScore(drill, selected);
@@ -5256,7 +5607,7 @@ async function saveDrill() {
   // 같은 이름이 이미 있으면 한 번 더 눌러야 저장한다.
   if (dupAsked !== drill.title && songs.some(({ song }) => song.title === drill.title)) {
     dupAsked = drill.title;
-    return drillSay(`‘${drill.title}’은(는) 이미 내 곡에 있습니다. 하나 더 만들려면 [내 곡에 저장]을 한 번 더 누르세요.`);
+    return drillSay(`‘${drill.title}’은(는) 이미 저장한 연습입니다. 하나 더 만들려면 [연습에 저장]을 한 번 더 누르세요.`);
   }
   dupAsked = null;
   stopPreview();
@@ -5290,7 +5641,7 @@ async function saveDrill() {
     }
     if (drillWork !== work) return;
     paintDrill();
-    drillSay(`‘${bundle.song.title}’을(를) 이 기기의 내 곡에 저장했습니다.`, 'good');
+    drillSay(`‘${bundle.song.title}’을(를) 지정한 연습에 저장했습니다.`, 'good');
     leavePreset();
   } catch (error) {
     work.saving = false;
@@ -5331,7 +5682,7 @@ on('#drill-list-back', 'click', () => {
   drillWork = videoWork;
   drillPlaying = discardAsked = false;
   paintDrill();
-  const button = $(`#drill-${preset ?? 'video'}-items`).children[at]?.firstElementChild;
+  const button = $(`#drill-${preset ?? 'video'}-items [data-at="${at}"]`)?.firstElementChild;
   button?.focus({ preventScroll: true });
   button?.scrollIntoView({ block: 'nearest' });
 });
@@ -5840,11 +6191,13 @@ if (globalThis.matchMedia?.('(display-mode: standalone)').matches || globalThis.
 try {
   repo = await openRepo();
   readSyncState();
+  await finishPendingDeletes();
   await loadSongs();
   $('#new-song').disabled = $('#open-backup').disabled = $('#open-connect').disabled = $('#open-drill').disabled = $('#open-records').disabled = $('#chart-choose').disabled = $('#chart-get').disabled = false;
   scheduleSync();
   resumeDrill();
   resumeChart();
+  setInterval(tick, 1000);
   addEventListener('online', resumeChart);
   addEventListener('online', scheduleSync);
   addEventListener('online', resumeDrill);
