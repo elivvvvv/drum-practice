@@ -7054,7 +7054,7 @@ async function autoFirst() {
         const level = sec < 10 || sec >= 24 ? .015 : sec < 14 || sec >= 18 ? .12 : .54;
         data[i + 44] = 128 + 126 * (level + (sec % .5 < .028 ? .15 : 0)) * Math.sin(i * .62);
       }
-      pick('#media', [new File([data], ${JSON.stringify(name + '.wav')}, { type: 'audio/wav' })]);
+      pick('#media', [new File([data], ${JSON.stringify(name + '.wav')}, { type: 'audio/mpeg' })]);
     })()`);
     await until(visible('#title-field'));
     await click('#step-next');
