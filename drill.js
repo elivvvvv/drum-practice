@@ -134,3 +134,30 @@ export function drillBundle({ drill, page, media, duration, layout, newId }) {
   const song = { id: songId, title: drill.title.trim() || '드릴', pageIds: [page.id], mediaId: media.id, tempo, score: { lines }, loop, exercise: soundSide(drill) };
   return { song, assets: [page, media], bars };
 }
+
+// 음표 확인과 반복 구조의 경고는 독립적으로 남긴다.
+export function reviewBars(list) {
+  let number = 1;
+  return list.flatMap(({ bars }, line) => bars.flatMap(({ issue, notes, span }, bar) => {
+    const reason = issue || (notes.some(({ seen }) => !seen) && '확실하지 않은 음표가 있어요');
+    const at = { line, bar, number, span, reason };
+    number += span;
+    return reason ? [at] : [];
+  }));
+}
+
+export function confirmBars(list, selected) {
+  const requested = new Set(selected.map(({ line, bar }) => `${line}:${bar}`));
+  const issues = reviewBars(list);
+  const confirmed = issues.filter(({ line, bar }) => requested.has(`${line}:${bar}`));
+  const last = confirmed.at(-1)?.number ?? Infinity;
+  const remaining = issues.filter(({ line, bar }) => !requested.has(`${line}:${bar}`));
+  const changed = new Map();
+  for (const { line, bar } of confirmed) {
+    const row = changed.get(line) ?? { ...list[line], bars: [...list[line].bars] };
+    const { issue, notes, ...rest } = row.bars[bar];
+    row.bars[bar] = { ...rest, notes: notes.map((note) => ({ ...note, seen: true })) };
+    changed.set(line, row);
+  }
+  return { changed, next: remaining.find(({ number }) => number > last) ?? remaining[0] };
+}

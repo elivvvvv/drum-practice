@@ -936,6 +936,13 @@ body:has(#click-dialog[open]:not(.practice)) .bottom-nav {
 #sheet-reference { margin: 0; min-width: 0; }
 #sheet-reference figcaption { margin-bottom: 4px; }
 #sheet-reference canvas { display: block; width: 100%; height: auto; border-radius: 8px; }
+#sheet-selection small:not([hidden]) { display: block; }
+#sheet-select[aria-pressed="true"], #sheet-warning-list [aria-pressed="true"] { outline: 2px solid currentColor; outline-offset: -3px; }
+.sheet-selecting #drill-score canvas { touch-action: pan-y; cursor: crosshair; user-select: none; }
+.sheet-selecting #sheet-warning-list { user-select: none; }
+.sheet-selecting #sheet-warning-list li { display: flex; align-items: center; }
+.sheet-selecting #sheet-warning-list button { min-width: 0; white-space: normal; text-align: start; }
+#sheet-warning-list .selection-handle { display: inline-grid; place-items: center; flex: 0 0 44px; min-height: 44px; touch-action: none; cursor: ns-resize; }
 #sheet-warnings { max-width: 100%; }
 #sheet-warning-list { max-height: 24dvh; overflow: auto; padding-inline-start: 24px; }
 

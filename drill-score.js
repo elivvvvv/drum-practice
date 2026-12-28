@@ -165,7 +165,7 @@ export function layoutDrill(drill, { width = WIDTH, compact = false, per: fixed,
 const INK = '#000';
 const GUESS = '#8a4a00';
 
-export function drawDrill(context, drill, layout, { selected, marks = false, compact = false } = {}) {
+export function drawDrill(context, drill, layout, { selected, selectedBars, marks = false, compact = false } = {}) {
   const g = context;
   const ink = compact ? '#14181f' : INK;
   const { width, height, rows, notes, rests, groups, chart, dense } = layout;
@@ -205,6 +205,21 @@ export function drawDrill(context, drill, layout, { selected, marks = false, com
   if (picked) {
     paint('#ffbf66');
     g.fillRect(picked.x - 0.9 * S, rows[picked.row].top - 5 * S, 2 * S, 11 * S);
+  }
+
+  if (selectedBars?.length) {
+    paint(ink);
+    g.save();
+    g.lineWidth = 0.25 * S;
+    g.setLineDash([S, 0.5 * S]);
+    for (const row of rows) {
+      for (const [i, cell] of row.cells.entries()) {
+        if (selectedBars.includes(row.first + i)) {
+          g.strokeRect(cell.x * width + S / 2, cell.y * height + S / 2, cell.w * width - S, cell.h * height - S);
+        }
+      }
+    }
+    g.restore();
   }
 
   paint(ink);

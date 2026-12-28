@@ -100,7 +100,7 @@ export function follow(strength, fps, known, rest, beats) {
   return Object.defineProperty(lines, 'beat', { value: best.beat });
 }
 
-// 적은 BPM 가까이(±8%)에서 음원의 빠르기를 잰다. 두 배나 절반은 찾지 않는다.
+// 적은 BPM 주변에서 찾고, 먼 후보에는 더 강한 박과 구간 일치를 요구한다.
 // 끝까지 일정한 곡만 값을 주고, 흔들리거나 확실하지 않으면 null이다.
 export function steadyBpm(strength, fps, near) {
   const seconds = strength.length / fps;
@@ -121,78 +121,112 @@ export function steadyBpm(strength, fps, near) {
     }
     return { re, im, sum };
   };
-  const score = (bpm) => [1, 2].reduce((total, part) => {
-    const { re, im, sum } = fold(bpm, part, 0, strength.length);
+  const score = (bpm, from = 0, to = strength.length) => [1, 2].reduce((total, part) => {
+    const { re, im, sum } = fold(bpm, part, from, to);
     return total + (sum ? Math.hypot(re, im) / sum : 0);
   }, 0);
-  const peak = (from, to, step, strengthOnly = false) => {
+  const peak = (from, to, step, measure = score) => {
     let best = { bpm: from, value: -1 };
     for (let bpm = from; bpm <= to; bpm += step) {
-      const value = score(bpm);
+      const value = measure(bpm);
       if (value > best.value) best = { bpm, value };
     }
-    return strengthOnly ? best.value : best.bpm;
+    return best;
   };
-  const coarse = 60 / seconds / 8; // 곡 전체에서 반 박이 1/4바퀴 어긋나는 간격
-  const found = peak(near * 0.92, near * 1.08, coarse);
-  const exact = peak(found - coarse, found + coarse, coarse / 20);
+  const coarse = 60 / span / 8;
+  const sample = (bpm) => [0.2, 0.5, 0.8].reduce((total, at) => {
+    const from = Math.round((seconds * at - span / 2) * fps);
+    return total + score(bpm, from, from + span * fps);
+  }, 0);
+  // 한 옥타브 폭에서 악보와 가장 가까운 박 범위를 고른다.
+  const min = Math.max(30, near / Math.SQRT2);
+  const max = Math.min(300, near * Math.SQRT2);
+  const found = peak(min, max, coarse, sample).bpm;
+  const fine = 60 / seconds / 8;
+  const refined = peak(Math.max(min, found - coarse), Math.min(max, found + coarse), fine).bpm;
+  const { bpm: exact, value } = peak(Math.max(min, refined - fine), Math.min(max, refined + fine), fine / 20);
+  const rival = (ratio) => peak(exact * ratio - fine, exact * ratio + fine, fine / 2).value;
   // 1.5배처럼 박이 가끔만 겹치는 빠르기에 걸렸으면 권하지 않는다.
-  const value = score(exact);
-  if ([2 / 3, 3 / 4, 4 / 3, 3 / 2].some((ratio) => peak(exact * ratio - coarse, exact * ratio + coarse, coarse / 2, true) > value)) return null;
+  if ([2 / 3, 3 / 4, 4 / 3, 3 / 2].some((ratio) => rival(ratio) > value)) return null;
+  const far = Math.abs(exact / near - 1) > 0.08;
+  if (rival(0.5) >= value * 0.87 || rival(2) > value + 0.08 || (far && value < 0.55)) return null;
   const bpm = Math.abs(exact - Math.round(exact)) <= 0.05 ? Math.round(exact) : Math.round(exact * 10) / 10;
 
   // 구간마다 박 자리가 곡 전체와 얼마나 다른지 본다.
-  const parts = Array.from({ length: count }, (_, i) => fold(exact, 2, i * span * fps, (i + 1) * span * fps))
-    .filter(({ re, im, sum }) => sum && Math.hypot(re, im) / sum > 0.15);
+  const part = far ? 1 : 2;
+  const parts = Array.from({ length: count }, (_, i) => fold(exact, part, i * span * fps, (i + 1) * span * fps))
+    .filter(({ re, im, sum }) => sum && Math.hypot(re, im) / sum > (far ? 0.24 : 0.15));
   const all = parts.reduce(([re, im], part) => [re + part.re, im + part.im], [0, 0]);
   const middle = Math.atan2(all[1], all[0]);
-  const half = 30 / exact;
+  const period = 60 / (part * exact);
   const off = parts.map(({ re, im }) => {
     const turn = (Math.atan2(im, re) - middle) / (2 * Math.PI);
-    return Math.abs(turn - Math.round(turn)) * half;
+    return Math.abs(turn - Math.round(turn)) * period;
   });
   const steady = off.filter((sec) => sec <= 0.03).length;
   return parts.length >= count * 0.8 && steady >= parts.length * 0.85 ? bpm : null;
 }
 
-// 아직 한 번도 치지 않은 곡의 첫 박을 짐작한다. 악보가 음원을 거의 다 채워
-// 앞뒤 남는 시간이 두 마디 안일 때만 값을 주고, 아니면 null이다. 늘 사람이 확인해야 한다.
+// 박의 위상에 맞는 시작 후보마다 줄 경계와 곡의 시작·끝을 비교한다.
 export function guessFirst(peaks, strength, fps, counts, { bpm, beats }, duration, pickup) {
   const beat = 60 / bpm;
   const bar = beats * beat;
-  const room = duration - counts.reduce((sum, count) => sum + count, 0) * bar;
-  if (!(beat > 0) || counts.length < 2 || !(room >= 0 && room <= 2 * bar)) return null;
+  const span = counts.reduce((sum, count) => sum + count, 0) * bar;
+  const lowest = pickup ? -(beats - 1) * beat : 0;
+  const latest = duration - span;
+  if (!(beat > 0 && Number.isFinite(latest)) || counts.length < 2 || latest < lowest - 0.05) return null;
 
-  let re = 0;
-  let im = 0;
+  // 전주와 후주 소리가 커도, 후보가 덮는 구간의 박 위상만 잰다.
+  const re = new Float64Array(strength.length + 1);
+  const im = new Float64Array(re.length);
+  const energy = new Float64Array(re.length);
   for (let i = 0; i < strength.length; i++) {
     const turn = 2 * Math.PI * ((i + 0.5) / fps) / beat;
-    re += strength[i] * Math.cos(turn);
-    im += strength[i] * Math.sin(turn);
+    re[i + 1] = re[i] + strength[i] * Math.cos(turn);
+    im[i + 1] = im[i] + strength[i] * Math.sin(turn);
+    energy[i + 1] = energy[i] + strength[i];
   }
-  const phase = (Math.atan2(im, re) / (2 * Math.PI) * beat + beat) % beat;
-
   const sums = new Float64Array(peaks.length + 1);
   for (let i = 0; i < peaks.length; i++) sums[i + 1] = sums[i] + Math.log(1e-3 + peaks[i]);
+  const floor = Math.log(1e-3);
   const level = (from, to) => {
-    const a = Math.max(0, Math.min(peaks.length, Math.round(from * fps)));
-    const b = Math.max(0, Math.min(peaks.length, Math.round(to * fps)));
-    return b > a ? (sums[b] - sums[a]) / (b - a) : Math.log(1e-3);
+    const a = Math.round(from * fps);
+    const b = Math.round(to * fps);
+    const left = Math.max(0, Math.min(peaks.length, a));
+    const right = Math.max(0, Math.min(peaks.length, b));
+    return b > a ? (sums[right] - sums[left] + (b - a - right + left) * floor) / (b - a) : floor;
   };
-
-  // 못갖춘마디가 아니면 첫 박은 음원 안에 있다.
-  const lowest = pickup ? -(beats - 1) * beat : 0;
+  const edge = (rise) => Math.min(2, Math.max(0, rise));
+  const changesAt = counts.slice(0, -1);
   let best = null;
-  for (let n = Math.ceil((lowest - 0.05 - phase) / beat); phase + n * beat <= room + 0.05; n++) {
-    const first = Math.max(lowest, phase + n * beat);
+  let second = -Infinity;
+  for (let n = Math.round(lowest / beat); n * beat <= latest + beat / 2 + 0.05; n++) {
+    const start = n * beat;
+    const a = Math.max(0, Math.round(start * fps));
+    const b = Math.min(strength.length, Math.round((start + span) * fps));
+    const sum = energy[b] - energy[a];
+    const x = re[b] - re[a];
+    const y = im[b] - im[a];
+    if (!sum || Math.hypot(x, y) / sum < 0.18) continue;
+    const aligned = start + Math.atan2(y, x) * beat / (2 * Math.PI);
+    if (aligned < lowest - 0.05 || aligned > latest + 0.05) continue;
+    const first = Math.max(lowest, aligned);
+    const end = first + span;
+    if (level(Math.max(0, first), end) < floor + 0.5) continue;
     let at = first;
-    let score = 0;
-    // 곡의 흐름은 줄이 바뀌는 곳에서 크게 달라진다.
-    for (let i = 1; i < counts.length; i++) {
-      at += counts[i - 1] * bar;
-      score += Math.abs(level(at, at + bar) - level(at - bar, at));
+    let changes = 0;
+    for (const count of changesAt) {
+      at += count * bar;
+      changes += Math.min(2, Math.abs(level(at, at + beat) - level(at - beat, at)));
     }
-    if (!best || score > best.score) best = { first, score };
+    const score = changes / (counts.length - 1) +
+      0.5 * edge(level(first, first + beat) - level(first - beat, first)) +
+      0.5 * edge(level(end - beat, end) - level(end, end + beat));
+    if (!best || score > best.score) {
+      second = best?.score ?? -Infinity;
+      best = { first, score };
+    } else second = Math.max(second, score);
   }
-  return best ? Math.round(best.first * 1000) / 1000 : null;
+  return best && best.score >= 0.65 && best.score - second >= 0.28
+    ? Math.round(best.first * 1000) / 1000 : null;
 }
