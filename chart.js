@@ -1,7 +1,9 @@
 // 채보 마디의 음표와 곡 시각을 보통 곡의 악보·재생 정보로 묶는다.
 import { beatsOf, METERS, readBar } from './drill.js';
-import { drawDrill, layoutDrill } from './drill-score.js';
-import { weakBars } from './timing.js';
+import { drawDrill, layoutDrill, PRINTED_DURATIONS } from './drill-score.js';
+import { linesFromScore } from './autofill.js';
+import { problemOf } from './repeats.js';
+import { splitBox, weakBars } from './timing.js';
 
 const ROWS_PER_PAGE = 8;
 const MAX_SONG_BYTES = 4 * 1024 * 1024;
@@ -13,6 +15,175 @@ function checkSize(bundle) {
     throw new Error('악보 정보가 너무 커서 기기 사이에 맞출 수 없습니다.');
   }
   return bundle;
+}
+
+const AT_END = new Set(['repeat', 'tocoda', 'ds', 'dc', 'fine']);
+const METER_CHANGE = '박자가 바뀌는 악보는 새로 그릴 수 없습니다.';
+const UNREADABLE = '읽지 못한 악보 쪽이 있습니다.';
+const cleanReason = (value) => typeof value === 'string' ? value.trim().slice(0, 100) : '';
+
+export function printedSheet(raw, pages) {
+  const { lines, dropped, emptyPages, bpm, beats } = linesFromScore(raw, pages, { printed: true });
+  if (raw?.meterChanged || lines.some(({ unsure }) => /(?:박자표?|박자 기호).{0,12}(?:바뀌|변경|변화|달라)/.test(unsure))) throw new Error(METER_CHANGE);
+  if (dropped || emptyPages) throw new Error(UNREADABLE);
+  const rows = lines.map(({ pageId, x, y, w, h, measures, marks, unsure }) => {
+    let at = 0;
+    const bars = measures.map((measure, src) => {
+      const { span } = measure;
+      const signs = (marks ?? []).filter(({ bar }) => bar >= at && bar < at + span).map(({ kind, times }) =>
+        ({ kind, ...times && { times } }));
+      const ending = signs.find(({ kind }) => /^end[123]$/.test(kind))?.kind.at(-1);
+      at += span;
+      return { ...measure, ...ending && { volta: ending }, src, signs, notes: [] };
+    });
+    return { pageId, crop: { x, y, w, h }, bars, unsure };
+  });
+  return {
+    meter: METERS.includes(raw?.meter) ? raw.meter : null, bpm, beats, rows,
+  };
+}
+
+// Keep batches small enough for the structured note output as well as the JPEG request.
+export function sheetBatches(rows) {
+  const batches = [];
+  let count = 0;
+  for (const row of rows) {
+    if (!batches.length || batches.at(-1).length === 8 || count + row.bars.length > 24) {
+      batches.push([]);
+      count = 0;
+    }
+    batches.at(-1).push(row);
+    count += row.bars.length;
+  }
+  return batches;
+}
+
+function numbered(items, length) {
+  const byNumber = new Map();
+  let mismatch = false;
+  for (const item of Array.isArray(items) ? items : []) {
+    const n = item?.number;
+    if (!Number.isInteger(n) || n < 1 || n > length || byNumber.has(n)) {
+      mismatch = true;
+      if (byNumber.has(n)) byNumber.set(n, null);
+    } else byNumber.set(n, item);
+  }
+  return { byNumber, mismatch: mismatch || byNumber.size !== length };
+}
+
+export function readSheetBatch(rows, raw, meterHint) {
+  if (raw?.meterChanged || (meterHint && METERS.includes(raw?.meter) && meterHint !== raw.meter)) throw new Error(METER_CHANGE);
+  const meter = meterHint ?? raw?.meter;
+  if (!METERS.includes(meter)) throw new Error('박자표를 읽지 못했습니다.');
+  const lines = numbered(raw?.lines, rows.length);
+  return {
+    meter,
+    rows: rows.map((row, index) => {
+      const rawLine = lines.byNumber.get(index + 1);
+      const slots = numbered(rawLine?.bars, row.bars.length);
+      let hasRead = false;
+      const bars = row.bars.map((bar, i) => {
+        const item = slots.byNumber.get(i + 1);
+        const { notes, unsure } = readBar(item, meter);
+        const read = Array.isArray(item?.notes) && item.notes.length > 0;
+        hasRead ||= read && (!unsure || notes.length > 0);
+        const durs = new Map(read ? item.notes.filter(Boolean).map(({ tick, dur }) => [tick, dur]) : []);
+        const issue = [...new Set([
+          lines.mismatch && '읽은 줄 수가 맞지 않아요',
+          slots.mismatch && '읽은 마디 수가 맞지 않아요',
+          row.unsure, cleanReason(rawLine?.unsure), cleanReason(item?.unsure),
+          read ? unsure : '음표를 읽지 못했어요',
+          read && item.notes.some((note) => note?.seen !== true) && '확실하지 않은 음표나 쉼표가 있어요',
+          bar.symbol && notes.length && '쉼표나 반복 기호를 확인해 주세요',
+        ].filter(Boolean))].join(' · ');
+        return { ...bar, notes: bar.symbol ? [] : notes.map((note) => {
+          const dur = durs.get(note.tick);
+          return !unsure && PRINTED_DURATIONS.has(dur) ? { ...note, dur } : note;
+        }), ...issue && { issue } };
+      });
+      const { unsure, ...rest } = row;
+      return { ...rest, bars, hasRead };
+    }),
+  };
+}
+
+export function finishPrintedSheet({ bpm, beats }, meter, rows, sourceIds) {
+  const pages = sourceIds.map((id) => {
+    const page = rows.filter(({ pageId }) => pageId === id);
+    if (!page.some(({ hasRead }) => hasRead)) throw new Error(UNREADABLE);
+    return page.map(({ crop, bars }) => ({ crop, bars }));
+  });
+  const sheet = { sourceIds, pages, meter, bpm, beats: beats ?? beatsOf(meter) };
+  const problem = problemOf(sheetScore(sheet, '', sourceIds).lines);
+  if (problem) for (const { bars } of pages.flat(1)) for (const bar of bars) {
+    if (bar.signs.length) bar.issue = [bar.issue, problem].filter(Boolean).join(' · ');
+  }
+  return sheet;
+}
+
+export const sheetIssues = ({ pages }) => {
+  let number = 1;
+  return pages.flat(1).flatMap(({ bars }, line) => bars.flatMap(({ span, issue, notes }, bar) => {
+    const start = number;
+    number += span;
+    const reason = issue || (notes.some(({ seen }) => !seen) && '확실하지 않은 음표가 있어요');
+    return reason ? [{ number: start, span, reason, line, bar }] : [];
+  }));
+};
+
+export function sheetPage(sheet, title, index) {
+  const rows = sheet.pages[index];
+  const drill = { title, meter: sheet.meter, bpm: sheet.bpm, bars: rows.flatMap(({ bars }) => bars), final: index === sheet.pages.length - 1 };
+  const layout = layoutDrill(drill, { chart: true, dense: true, printed: rows.map(({ bars }) => bars.length) });
+  return { drill, layout };
+}
+
+export async function renderSheetPages(sheet, title, newId) {
+  return renderPages(sheet.pages.length, (index) => sheetPage(sheet, title, index), newId);
+}
+
+export function sheetScore(sheet, title, pageIds) {
+  return { lines: pageIds.flatMap((pageId, index) => {
+    const { layout } = sheetPage(sheet, title, index);
+    return layout.rows.map(({ x, y, w, h, cells }, row) => {
+      const { bars } = sheet.pages[index][row];
+      const groups = bars.map(({ span }) => span);
+      const count = groups.reduce((a, b) => a + b, 0);
+      let offset = 0;
+      const marks = bars.flatMap(({ span, signs }) => {
+        const result = signs.map((mark) => ({ ...mark, bar: offset + (AT_END.has(mark.kind) ? span - 1 : 0) }));
+        offset += span;
+        return result;
+      });
+      return { pageId, x, y, w, h, count, cells: cells.flatMap((cell, i) => splitBox(cell, groups[i])),
+        ...groups.some((span) => span > 1) && { groups }, ...marks.length && { marks } };
+    });
+  }) };
+}
+
+export function sheetBundle({ song, pages, sources, media }) {
+  const assets = [...pages, media, ...sources];
+  if (assets.some(({ blob }) => blob.size > 500 * 1024 * 1024)) {
+    throw new Error('파일은 500MB까지 기기 사이에 맞출 수 있습니다.');
+  }
+  return checkSize({ song, assets, bars: [] });
+}
+
+// Printed rows never reflow during a note edit, so all coordinates stay in place.
+export function replaceSheetPages({ song, assets, bars }, printed, pages) {
+  const pageIds = pages.map(({ id }) => id);
+  const moveId = (id) => chartPageId(id, song.pageIds, pageIds);
+  const move = (items) => items.map((item) => ({ ...item, pageId: moveId(item.pageId) }));
+  return checkSize({
+    song: {
+      ...song, printed, pageIds,
+      ...song.score && { score: { ...song.score, lines: move(song.score.lines) } },
+      ...song.draft && { draft: { ...song.draft, lines: move(song.draft.lines) } },
+      ...song.notes && { notes: Object.fromEntries(Object.entries(song.notes).map(([id, strokes]) => [moveId(id), strokes])) },
+    },
+    assets: [...pages, ...assets.filter(({ id }) => !song.pageIds.includes(id))],
+    bars: move(bars),
+  });
 }
 
 export function readChart(raw) {
@@ -49,19 +220,23 @@ export function chartPage(chart, index) {
 }
 
 export async function renderChartPages(chart, newId) {
+  return renderPages(chart.pages.length, (index) => chartPage(chart, index), newId);
+}
+
+async function renderPages(count, layoutPage, newId) {
   const pages = [];
-  for (let index = 0; index < chart.pages.length; index++) {
-    const { drill, layout } = chartPage(chart, index);
+  for (let index = 0; index < count; index++) {
+    const { drill, layout } = layoutPage(index);
     const canvas = document.createElement('canvas');
     canvas.width = Math.ceil(layout.width);
     canvas.height = Math.ceil(layout.height);
     const context = canvas.getContext('2d');
     context.scale(canvas.width / layout.width, canvas.height / layout.height);
     drawDrill(context, drill, layout, { marks: true });
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'))
+      .finally(() => { canvas.width = canvas.height = 1; });
     if (!blob) throw new Error('악보 그림을 만들지 못했습니다.');
     pages.push({ id: newId(), mime: 'image/png', blob });
-    canvas.width = canvas.height = 1;
   }
   return pages;
 }

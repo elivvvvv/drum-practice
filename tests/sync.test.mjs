@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { chartBundle, layoutChart, readChart, replaceChartPages } from '../chart.js';
+import { chartBundle, finishPrintedSheet, layoutChart, printedSheet, readChart, readSheetBatch, replaceChartPages, replaceSheetPages, sheetBundle, sheetScore } from '../chart.js';
 import { validateBundle } from '../db.js';
 import { wavOf } from '../drill-sound.js';
 import { syncSongs, SyncError } from '../sync.js';
@@ -88,6 +88,40 @@ function makeDevice() {
 
 const setRate = (rate) => ({ song }) => { song.loop.rate = rate; };
 const setStart = (start) => ({ bars }) => { bars[0].start = start; };
+
+test('사진 원본도 두 기기에 맞추고 음표를 고칠 때는 바뀐 PNG만 보낸다', async (t) => {
+  const { mac, ipad, id: oldId, server } = await pair(t);
+  const old = await ipad.repo.load(oldId);
+  const file = (mime) => ({ id: randomUUID(), mime, blob: new Blob(['file'], { type: mime }) });
+  const [source, page, media] = [file('image/jpeg'), file('image/png'), file('audio/mpeg')];
+  const raw = { meter: '4/4', lines: [{ page: 1, top: .2, bottom: .3, measures: [{ left: .1, right: .9, bars: 1 }] }] };
+  const structure = printedSheet(raw, [source]);
+  const read = readSheetBatch(structure.rows, { meter: '4/4', lines: [
+    { number: 1, bars: [{ number: 1, notes: [{ tick: 0, dur: 96, on: ['kick'], seen: true }] }] },
+  ] }, '4/4');
+  const printed = finishPrintedSheet(structure, read.meter, read.rows, [source.id]);
+  const song = { id: randomUUID(), title: '그린 악보', pageIds: [page.id], mediaId: media.id,
+    loop: { a: null, b: null, rate: 1, prepSec: 0 }, printed, score: sheetScore(printed, '그린 악보', [page.id]) };
+  const first = sheetBundle({ song, pages: [page], sources: [source], media });
+  await mac.repo.addAll([first]);
+  await mac.sync();
+  await ipad.sync();
+  const synced = await ipad.repo.load(song.id);
+  assert.deepEqual(synced.song, song);
+  assert.equal(await synced.assets[2].blob.text(), 'file');
+  const count = server.uploads;
+  const changed = structuredClone(printed);
+  changed.pages[0][0].bars[0].notes[0].on = ['snare'];
+  const newPage = file('image/png');
+  await mac.repo.saveSong(replaceSheetPages(first, changed, [newPage]));
+  await mac.sync();
+  await ipad.sync();
+  const after = await ipad.repo.load(song.id);
+  assert.equal(server.uploads, count + 1);
+  assert.deepEqual(after.song.printed, changed);
+  assert.deepEqual(after.assets.map(({ id }) => id), [newPage.id, media.id, source.id]);
+  assert.deepEqual(await ipad.repo.load(oldId), old);
+});
 
 async function pair(t) {
   const server = makeServer(t);

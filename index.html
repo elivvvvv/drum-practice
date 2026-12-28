@@ -16,23 +16,6 @@
     <main class="screen hub home" id="home" aria-labelledby="songs-heading">
       <h1 id="songs-heading" tabindex="-1">내 곡</h1>
       <button type="button" class="go" id="new-song" disabled>새 곡 만들기</button>
-      <details class="home-card" id="chart-create">
-        <summary>노래로 악보 만들기</summary>
-        <div class="stack">
-          <div class="stack" id="chart-source">
-            <button type="button" id="chart-choose" disabled>노래 파일 고르기</button>
-            <input type="file" id="chart-file" accept="audio/mpeg,audio/mp4,audio/wav,audio/x-wav,video/mp4,.mp3,.m4a,.wav,.mp4" hidden>
-            <label for="chart-link">유튜브 링크</label>
-            <div class="row">
-              <input id="chart-link" type="url" placeholder="여기를 눌러 붙여 넣기" autocomplete="off" autocapitalize="none" spellcheck="false">
-              <button type="button" id="chart-get" disabled>소리 가져오기</button>
-            </div>
-          </div>
-          <p id="chart-state" role="status"></p>
-          <button type="button" id="chart-retry" hidden>다시 시도</button>
-          <button type="button" id="chart-cancel" hidden>악보 만들기 취소</button>
-        </div>
-      </details>
       <button type="button" class="home-card home-row" id="weak-all" hidden>
         <span>약한 부분 연습하기</span><small></small><span aria-hidden="true">›</span>
       </button>
@@ -111,6 +94,8 @@
             <button type="button" class="plain" id="pick-media">내 음악 파일에서 고르기</button>
             <input id="media" type="file" accept=".mp3,.m4a,.mp4,audio/mpeg,audio/mp4,audio/x-m4a,video/mp4" hidden>
           </div>
+          <button type="button" id="sheet-stop" hidden>악보 읽기 취소</button>
+          <button type="button" class="plain" id="sheet-fallback" hidden>사진으로 계속</button>
         </div>
       </section>
 
@@ -325,9 +310,17 @@
           <p id="chart-edit-state" role="status"></p>
           <button type="button" id="chart-photo-undo" hidden>되돌리기</button>
           <button type="button" id="chart-photo-cancel" hidden>취소</button>
+          <details id="sheet-warnings" hidden>
+            <summary id="sheet-warning-count"></summary>
+            <ul id="sheet-warning-list"></ul>
+          </details>
         </div>
         <div class="drill-paper">
           <div id="drill-score" tabindex="0" aria-label="악보 보기"><canvas role="img" aria-label="연습 악보"></canvas></div>
+          <figure id="sheet-reference" hidden>
+            <figcaption>원본 악보</figcaption>
+            <canvas role="img" aria-label="원본 악보 줄"></canvas>
+          </figure>
           <p id="drill-hand-key" hidden>R은 오른손, L은 왼손</p>
           <p id="drill-unsure" class="warning"></p>
         </div>
@@ -387,6 +380,9 @@
                 <button type="button" id="drill-flam">작게 한 번 먼저 치기</button>
                 <button type="button" id="drill-remove">음표 빼기</button>
               </div>
+              <label class="row" id="sheet-duration" hidden>음표 길이
+                <select id="sheet-duration-value"></select>
+              </label>
               <div class="drill-wrap" id="drill-splits" role="group" aria-label="이 박 나누기"><span>한 박에 몇 번 칠까요?</span>
                 <button type="button" data-split="1" aria-label="이 박 1개로">1</button>
                 <button type="button" data-split="2" aria-label="이 박 2개로">2</button>
@@ -397,6 +393,7 @@
               </div>
               <div class="drill-wrap">
                 <button type="button" id="drill-drop-bar">이 마디 빼기</button>
+                <button type="button" id="sheet-confirm-bar" hidden>이 마디 확인했어요</button>
                 <button type="button" id="drill-undo">되돌리기</button>
               </div>
             </fieldset>

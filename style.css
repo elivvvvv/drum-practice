@@ -891,6 +891,17 @@ body:has(#click-dialog[open]:not(.practice)) .bottom-nav {
 .chart-edit :is(#chart-photo-pick, #drill-save) { width: min(100%, 220px); min-height: 48px; padding-inline: 8px; }
 .chart-edit #drill-save { background: var(--button); border-color: var(--control); }
 
+#sheet-reference { margin: 0; min-width: 0; }
+#sheet-reference figcaption { margin-bottom: 4px; }
+#sheet-reference canvas { display: block; width: 100%; height: auto; border-radius: 8px; }
+#sheet-warnings { max-width: 100%; }
+#sheet-warning-list { max-height: 24dvh; overflow: auto; padding-inline-start: 24px; }
+
+@media (orientation: landscape) {
+  .sheet-edit .drill-paper { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sheet-edit #drill-unsure, .sheet-edit #drill-hand-key { grid-column: 1 / -1; }
+}
+
 @media (orientation: landscape) and (min-width: 900px) and (min-height: 501px) {
   #drills.chart-edit #drill-review {
     flex: 1 1 0; min-height: 0;
@@ -907,3 +918,8 @@ body:has(#click-dialog[open]:not(.practice)) .bottom-nav {
   #drills.chart-edit #chart-photo-actions { grid-area: 3 / 2; justify-content: start; }
   #drills.chart-edit .drill-actions { grid-area: 4 / 2; }
 }
+
+#drills.sheet-edit #drill-review { grid-template-rows: auto auto auto auto auto; }
+#drills.sheet-edit .drill-paper { grid-template-rows: auto; }
+#drills.sheet-edit #drill-score { align-self: start; contain: none; container-type: normal; }
+#drills.sheet-edit #drill-score canvas { max-width: 100%; }

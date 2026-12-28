@@ -1,0 +1,173 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { linesFromScore } from '../autofill.js';
+import { pack, rekey, unpack } from '../backup.js';
+import { finishPrintedSheet, printedSheet, readSheetBatch, replaceSheetPages, sheetBatches, sheetBundle, sheetIssues, sheetPage, sheetScore } from '../chart.js';
+import { validateBundle } from '../db.js';
+import { drawDrill, scoreBarAt } from '../drill-score.js';
+import { expand } from '../repeats.js';
+import { lineCrop, normalizeScorePaper, scorePageSize } from '../scan-ui.js';
+import { describeSong } from '../sync.js';
+import { buildBars, timeLines } from '../timing.js';
+
+const assets = (id, mime, contents = id) => ({ id, mime, blob: new Blob([contents], { type: mime }) });
+const sources = [assets('photo1', 'image/jpeg'), assets('photo2', 'image/png')];
+const pages = [assets('png1', 'image/png'), assets('png2', 'image/png')];
+const media = assets('song-audio', 'audio/mpeg');
+const loop = { a: null, b: null, rate: 1, prepSec: 0 };
+const note = (on = ['kick'], dur = 96, seen = true) => ({ tick: 0, dur, on, seen });
+const line = (page, top, slots) => ({
+  page, top, bottom: top + .07, unsure: '',
+  measures: slots.map(([bars, marks, extra], i) => ({
+    left: .12 + i * .78 / slots.length, right: .12 + (i + 1) * .78 / slots.length, bars, marks, ...extra,
+  })),
+});
+const printed = {
+  bpm: 120, beats: 4, meter: '4/4',
+  lines: [
+    line(1, .2, [[1, ['segno', 'start']], [1, ['end1', 'repeat']], [1, ['end2', 'tocoda']]]),
+    line(1, .39, [[2, [], { symbol: 'rest' }], [1, ['ds']]]),
+    line(2, .2, [[1, ['coda']], [1, ['fine']]]),
+  ],
+};
+
+function sheetFixture(raw = printed, read = ({ span, symbol }) => [note(span > 1 || symbol ? [] : ['kick'])]) {
+  const structure = printedSheet(raw, sources);
+  const { rows, meter } = readSheetBatch(structure.rows, {
+    meter: '4/4',
+    lines: structure.rows.map(({ bars }, i) => ({
+      number: i + 1, bars: bars.map((bar, j) => ({ number: j + 1, notes: read(bar, j, i) })),
+    })),
+  }, '4/4');
+  return finishPrintedSheet(structure, meter, rows, sources.map(({ id }) => id));
+}
+
+function newBundle(sheet = sheetFixture()) {
+  const pageIds = pages.map(({ id }) => id);
+  const score = sheetScore(sheet, '연습곡', pageIds);
+  const draft = { lines: expand(score.lines).map(({ pageId, x, y, w, h, count }) => ({ pageId, x, y, w, h, count, start: null })) };
+  const song = { id: 'song', title: '연습곡', pageIds, mediaId: media.id, loop, score, printed: sheet, draft };
+  return sheetBundle({ song, pages, sources, media });
+}
+
+test('인쇄 줄과 마디를 유지하고, 반복·괄호·세뇨·코다는 재생할 때만 펼친다', () => {
+  const bundle = newBundle();
+  const { lines } = bundle.song.score;
+  assert.deepEqual(lines.map(({ pageId, count }) => [pageId, count]), [['png1', 3], ['png1', 3], ['png2', 2]]);
+  assert.deepEqual(lines[1].groups, [2, 1]);
+  assert.equal(lines[1].cells[0].w, lines[1].cells[1].w);
+  const original = linesFromScore(printed, sources, { printed: true }).lines;
+  const order = (rows) => expand(rows).flatMap(({ nums }) => nums);
+  assert.deepEqual(order(lines), order(original));
+  assert.deepEqual(order(lines), [1, 2, 1, 3, 4, 5, 6, 1, 3, 7, 8]);
+  const { layout, drill } = sheetPage(bundle.song.printed, bundle.song.title, 0);
+  assert.deepEqual(layout.rows.map(({ count }) => count), [3, 2]);
+  assert.equal(scoreBarAt(layout, layout.rests[0].x, layout.rows[1].top), 3);
+  assert.equal(layout.notes.find(({ bar }) => bar === 4).len, 96);
+  assert.deepEqual(sheetIssues(bundle.song.printed), []);
+  const written = [];
+  const context = new Proxy({ fillText: (content) => written.push(content) }, {
+    get: (object, property) => object[property] ?? (() => {}),
+  });
+  drawDrill(context, drill, layout, { marks: true });
+  for (const text of ['1.', '2.', '2', 'D.S.', 'To Coda']) assert.ok(written.includes(text), text);
+});
+
+test('줄과 마디를 번호로 배치하고, 누락·마디 길이·불확실한 쉼표를 표시한다', () => {
+  const { rows: [row] } = printedSheet(printed, sources);
+  const { rows } = readSheetBatch([row], { meter: '4/4', lines: [{ number: 1, bars: [
+    { number: 3, notes: [note([], 96, false)] },
+    { number: 1, notes: [note(['ride'], 72)] },
+    { number: 4, notes: [note(['snare'])] },
+  ] }] }, null);
+  const [first, middle, last] = rows[0].bars;
+  assert.deepEqual(first.notes.map(({ on, seen }) => [on, seen]), [[['ride'], false]]);
+  assert.match(first.issue, /마디 수.*박자/);
+  assert.match(middle.issue, /음표를 읽지/);
+  assert.deepEqual(middle.notes, []);
+  assert.deepEqual(last.notes, []);
+  assert.match(last.issue, /쉼표/);
+  assert.equal(sheetIssues({ pages: [rows] }).length, 3);
+  const warnings = [];
+  const { drill, layout } = sheetPage({ meter: '4/4', pages: [rows] }, '확인', 0);
+  drawDrill(new Proxy({ fillText: (text) => warnings.push(text) }, { get: (object, key) => object[key] ?? (() => {}) }),
+    drill, layout, { marks: true });
+  assert.ok(warnings.filter((text) => text === '?').length >= 3);
+});
+
+test('읽을 수 없는 쪽과 바뀌는 박자는 사진 방식으로 돌아갈 수 있게 알린다', () => {
+  assert.throws(() => printedSheet({ ...printed, lines: printed.lines.slice(0, 2) }, sources), /읽지 못한 악보 쪽/);
+  assert.throws(() => printedSheet({ ...printed, meterChanged: true }, sources), /박자가 바뀌/);
+  const structure = printedSheet(printed, sources);
+  assert.throws(() => readSheetBatch(structure.rows, { meter: '6/8' }, '4/4'), /박자가 바뀌/);
+  assert.throws(() => finishPrintedSheet(structure, '4/4', structure.rows, sources.map(({ id }) => id)), /읽지 못한 악보 쪽/);
+  const jobs = sheetBatches(Array.from({ length: 13 }, () => ({ bars: Array(4) })));
+  assert.deepEqual(jobs.map((job) => job.length), [6, 6, 1]);
+});
+
+test('그린 악보와 원본 사진을 백업·복사하고 동기화 형식에 맞춘다', async () => {
+  const bundle = newBundle();
+  validateBundle(bundle);
+  const doc = await describeSong(bundle);
+  assert.ok(Buffer.byteLength(doc.text) < 4 * 1024 * 1024);
+  assert.deepEqual(JSON.parse(doc.text).assets.map(({ id }) => id), ['png1', 'png2', 'song-audio', 'photo1', 'photo2']);
+  const restored = await unpack(pack([bundle]));
+  assert.equal((await describeSong(restored[0])).text, doc.text);
+  assert.deepEqual(await Promise.all(restored[0].assets.map(({ blob }) => blob.text())),
+    await Promise.all(bundle.assets.map(({ blob }) => blob.text())));
+  let id = 0;
+  const [copy] = rekey(restored, () => `copy-${++id}`);
+  validateBundle(copy);
+  assert.deepEqual(copy.song.printed.sourceIds, ['copy-5', 'copy-6']);
+  assert.deepEqual(copy.song.printed.pages, bundle.song.printed.pages);
+  assert.throws(() => validateBundle({ ...copy, assets: copy.assets.slice(0, -1) }), /그린 악보/);
+  assert.throws(() => newBundle({ ...bundle.song.printed, extra: '가'.repeat(1_400_000) }), /악보 정보가 너무 커서/);
+});
+
+test('음표 고치기는 같은 곡·마디의 기록과 잉크를 새 PNG에 유지한다', () => {
+  const bundle = newBundle();
+  let id = 0;
+  bundle.bars = buildBars(timeLines(expand(bundle.song.score.lines), .2, { bpm: 120, beats: 4 }), 40, bundle.song.id, () => `bar-${++id}`);
+  const { x, y, w, h } = bundle.bars[0];
+  const ink = [{ color: '#dd2222', points: [[x * 1000, y * 1000, 3], [(x + w / 2) * 1000, (y + h / 2) * 1000, 4]] }];
+  bundle.song.notes = { png1: ink };
+  bundle.song.loop = { ...loop, weak: [{ page: 0, x: x + w / 2, y: y + h / 2 }] };
+  const changed = structuredClone(bundle.song.printed);
+  changed.pages[0][0].bars[0].notes[0].on = ['snare'];
+  const replaced = replaceSheetPages(bundle, changed, pages.map(({ id }) => assets(id + '-new', 'image/png')));
+  validateBundle(replaced);
+  assert.equal(replaced.song.id, bundle.song.id);
+  assert.deepEqual(replaced.song.notes, { 'png1-new': ink });
+  assert.deepEqual(replaced.bars, bundle.bars.map((bar) => ({ ...bar, pageId: bar.pageId + '-new' })));
+  assert.deepEqual(replaced.song.loop, bundle.song.loop);
+  assert.deepEqual(replaced.assets.slice(2), bundle.assets.slice(2));
+  assert.deepEqual(replaced.song.draft.lines, bundle.song.draft.lines.map((row) => ({ ...row, pageId: row.pageId + '-new' })));
+});
+
+test('사진 악보로 저장된 옛 곡과 예전 마디·잉크는 백업과 동기화에서 그대로다', async () => {
+  const page = assets('old-page', 'image/jpeg');
+  const song = {
+    id: 'old-song', title: '옛 곡', pageIds: [page.id], mediaId: media.id, loop,
+    notes: { [page.id]: [{ color: '#dd2222', points: [[200, 300, 3], [300, 400, 4]] }] },
+  };
+  const bars = [{ id: 'old-bar', songId: song.id, pageId: page.id, start: 1.23, end: null,
+    x: .1, y: .2, w: .8, h: .1, joinsNext: true }];
+  const old = { song, assets: [page, media], bars };
+  const before = await describeSong(old);
+  const [restored] = await unpack(pack([old]));
+  assert.deepEqual(restored.song, song);
+  assert.deepEqual(restored.bars, bars);
+  assert.equal(await restored.assets[0].blob.text(), await page.blob.text());
+  assert.deepEqual(await describeSong(restored), before);
+  assert.equal('printed' in restored.song, false);
+});
+
+test('원본과 정규화 복사본에서 같은 줄의 같은 픽셀 범위를 사용한다', () => {
+  assert.deepEqual(scorePageSize(3000, 4000), [1500, 2000]);
+  assert.deepEqual(lineCrop({ x: .1, y: .101, w: .8, h: .071 }, 1500, 2000), [150, 202, 1200, 142]);
+  const shade = new Uint8ClampedArray(16 * 16 * 4).fill(120);
+  const output = normalizeScorePaper(shade, 16, 16);
+  assert.ok(output[0] > shade[0] + 70);
+  assert.equal(output[0], output[1]);
+  assert.equal(output[3], shade[3]);
+});

@@ -12,12 +12,17 @@ const starts = (row) => (row ? 1.9 : 4.9) * S;
 export const HEADS = { crash: -0.6, hihat: -0.6, hihat_open: -0.6, ride: -1.1, tom1: 0.5, tom2: 1, snare: 1.5, rim: 1.5, floor: 2.5, kick: 3.5, hihat_pedal: 4.5 };
 const CROSS = new Set(['crash', 'hihat', 'hihat_open', 'hihat_pedal', 'ride', 'rim']);
 const FLAGS = { 12: 1, 8: 1, 9: 2, 6: 2, 4: 2, 3: 3, 2: 3 };
-const DOTTED = new Set([36, 18, 9]);
+const DOTTED = new Set([72, 36, 18, 9]);
 const BINARY = [36, 24, 18, 12, 9, 6, 3];
 const TRIPLET = [16, 12, 8, 6, 4, 2];
+export const PRINTED_DURATIONS = new Map([
+  [96, '온음표'], [72, '점2분음표'], [48, '2분음표'], [36, '점4분음표'], [24, '4분음표'],
+  [18, '점8분음표'], [16, '4분 셋잇단음표'], [12, '8분음표'], [9, '점16분음표'], [8, '8분 셋잇단음표'],
+  [6, '16분음표'], [4, '16분 셋잇단음표'], [3, '32분음표'], [2, '32분 셋잇단음표'],
+]);
 
 // 한 마디를 음표와 쉼표로 자른다. 박에서 끊고, 4분음표보다 길면 나머지는 쉰다.
-export function pieces(notes, meter) {
+export function pieces(notes, meter, { printed = false } = {}) {
   const total = barTicks(meter);
   const beat = beatTicks(meter);
   const triplet = (tick) => {
@@ -35,7 +40,7 @@ export function pieces(notes, meter) {
   rests(0, notes[0]?.tick ?? total);
   notes.forEach((note, i) => {
     const next = notes[i + 1]?.tick ?? total;
-    const len = length(note.tick, next);
+    const len = printed && note.dur && note.dur <= next - note.tick ? note.dur : length(note.tick, next);
     out.push({ tick: note.tick, len, triplet: triplet(note.tick), note });
     rests(note.tick + len, next);
   });
@@ -52,35 +57,37 @@ function barsPerLine(drill, events, staffWidth) {
 }
 
 // 줄 상자와 음표 자리를 셈한다. 그리기 없이도 저장할 곡의 칸을 만들 수 있다.
-export function layoutDrill(drill, { width = WIDTH, compact = false, per: fixed, chart = false, dense = false } = {}) {
+export function layoutDrill(drill, { width = WIDTH, compact = false, per: fixed, chart = false, dense = false, printed } = {}) {
   const total = barTicks(drill.meter);
   const beat = beatTicks(drill.meter);
-  const events = drill.bars.map(({ notes }) => pieces(notes, drill.meter));
+  const events = drill.bars.map(({ notes }) => pieces(notes, drill.meter, { printed: Boolean(printed) }));
   const staffWidth = width - 2 * STAFF;
-  const per = fixed ?? barsPerLine(drill, events, staffWidth);
-  const rowCount = Math.ceil(drill.bars.length / per);
+  const per = fixed ?? (printed ? Math.max(...printed) : barsPerLine(drill, events, staffWidth));
+  const rowCount = printed?.length ?? Math.ceil(drill.bars.length / per);
   const rows = [];
   const notes = [];
   const rests = [];
   const groups = [];
   const firstTop = compact ? 12 : 20;
-  const spacing = dense ? 14.5 : 19.5;
+  const spacing = printed ? 17 : dense ? 14.5 : 19.5;
   const contentHeight = (firstTop + spacing * (rowCount - 1) + (dense ? 7.5 : 11.5)) * S;
   const height = dense ? Math.max(contentHeight, width * 4 / 3) : contentHeight;
+  let first = 0;
   for (let row = 0; row < rowCount; row++) {
     const top = (firstTop + spacing * row) * S;
-    const count = Math.min(per, drill.bars.length - row * per);
-    const barW = (staffWidth - starts(row)) / per;
+    const count = printed?.[row] ?? Math.min(per, drill.bars.length - first);
+    const barW = (staffWidth - starts(row)) / (printed ? count : per);
     const from = STAFF + starts(row);
     const bars = Array.from({ length: count }, (_, i) => ({ left: from + barW * i, right: from + barW * (i + 1) }));
     const edges = [STAFF, ...bars.map(({ right }) => right)];
-    const y = top - (dense ? (row ? 9.2 : 13) : (row || compact ? 10 : 14)) * S;
-    const h = top + (dense ? 5.25 : 9.5) * S - y;
+    const y = top - (dense ? (row ? (printed ? 9.7 : 9.2) : 13) : (row || compact ? 10 : 14)) * S;
+    const h = top + (dense ? (printed ? 6.5 : 5.25) : 9.5) * S - y;
     const box = (x, w) => ({ x: x / width, y: y / height, w: w / width, h: h / height });
-    rows.push({ ...box(STAFF, edges.at(-1) - STAFF), count, cells: bars.map((_, i) => box(edges[i], edges[i + 1] - edges[i])), top, bars });
+    rows.push({ ...box(STAFF, edges.at(-1) - STAFF), count, cells: bars.map((_, i) => box(edges[i], edges[i + 1] - edges[i])), top, bars,
+      ...printed && { first } });
 
     bars.forEach(({ left, right }, i) => {
-      const bar = row * per + i;
+      const bar = first + i;
       const list = events[bar];
       const at = (tick) => left + LEADIN + tick * (barW - LEADIN - TAIL) / total;
       // 반 마디가 8분음표 넷이면 한 보로 묶는다.
@@ -88,10 +95,12 @@ export function layoutDrill(drill, { width = WIDTH, compact = false, per: fixed,
       const four = (start) => beat === 24 && half === 48 &&
         [0, 12, 24, 36].every((tick) => list.some((event) => event.tick === start + tick && event.note && event.len === 12));
       if (chart && !drill.bars[bar].notes.length) {
-        rests.push({ bar, row, tick: 0, x: (left + right) / 2, y: top + S, whole: true });
+        const { span, symbol } = drill.bars[bar];
+        rests.push({ bar, row, tick: 0, x: (left + right) / 2, y: top + S, whole: true,
+          ...printed && { span, symbol } });
         return;
       }
-      const showHands = !chart || list.some(({ note, len }) => note &&
+      const showHands = printed || !chart || list.some(({ note, len }) => note &&
         (len <= 6 || note.on.some((name) => name === 'tom1' || name === 'tom2' || name === 'floor')));
       const mine = notes.length;
       const keys = new Map();
@@ -148,8 +157,9 @@ export function layoutDrill(drill, { width = WIDTH, compact = false, per: fixed,
         item.high -= up;
       }
     });
+    first += count;
   }
-  return { per, width, height, rows, notes, rests, groups, chart, dense };
+  return { per, width, height, rows, notes, rests, groups, chart, dense, ...printed && { printed: true } };
 }
 
 const INK = '#000';
@@ -170,10 +180,11 @@ export function drawDrill(context, drill, layout, { selected, marks = false, com
     g.lineTo(x2, y2);
     g.stroke();
   };
-  const oval = (x, y, rx, ry) => {
+  const oval = (x, y, rx, ry, hollow = false) => {
     g.beginPath();
     g.ellipse(x, y, rx, ry, -Math.PI / 9, 0, 2 * Math.PI);
-    g.fill();
+    if (hollow) { g.lineWidth = 0.15 * S; g.stroke(); }
+    else g.fill();
   };
   const circle = (x, y, r, fill) => {
     g.beginPath();
@@ -200,18 +211,67 @@ export function drawDrill(context, drill, layout, { selected, marks = false, com
   if (!compact) write(drill.title, width / 2, 3.4 * S, 2.6, {
     face: 'sans-serif', weight: 'bold', maxWidth: chart ? width - 2 * STAFF : undefined,
   });
-  rows.forEach(({ top, bars }, row) => {
+  rows.forEach(({ top, bars, first }, row) => {
     const end = bars.at(-1).right;
     for (let i = 0; i < 5; i++) line(STAFF, top + i * S, end, top + i * S, 0.13 * S);
     g.fillRect(STAFF + S, top + S, 0.5 * S, 2 * S);
     g.fillRect(STAFF + 1.75 * S, top + S, 0.5 * S, 2 * S);
     for (const { right } of bars) line(right, top, right, top + 4 * S, 0.2 * S);
-    if (row === rows.length - 1) line(end - 0.75 * S, top, end - 0.75 * S, top + 4 * S, 0.2 * S);
+    if (row === rows.length - 1 && (!layout.printed || drill.final)) line(end - 0.75 * S, top, end - 0.75 * S, top + 4 * S, 0.2 * S);
     if (!row) drill.meter.split('/').forEach((digit, i) => write(digit, STAFF + 3.8 * S, top + (2 + 2 * i) * S, 2.9, { weight: 'bold' }));
+    if (!layout.printed) return;
+    const rowBars = drill.bars.slice(first, first + bars.length);
+    const barline = (x, direction) => {
+      const offset = (n) => x + n * direction * S;
+      line(x, top, x, top + 4 * S, 0.47 * S);
+      line(offset(0.5), top, offset(0.5), top + 4 * S, 0.15 * S);
+      for (const gap of [1.5, 2.5]) circle(offset(0.95), top + gap * S, 0.18 * S, true);
+    };
+    rowBars.forEach(({ signs, volta, issue }, i) => {
+      const { left, right } = bars[i];
+      const mark = (kind) => signs.find((item) => item.kind === kind);
+      if (mark('start')) barline(left, 1);
+      if (mark('repeat')) {
+        barline(right, -1);
+        if (mark('repeat').times > 2) write(`×${mark('repeat').times}`, right - S, top - 0.6 * S, 1.1);
+      }
+      if (mark('segno')) {
+        const x = left + 1.05 * S, y = top - 1.4 * S;
+        write('S', x, y + 0.65 * S, 2, { style: 'italic' });
+        line(x - 0.75 * S, y + 0.65 * S, x + 0.75 * S, y - 0.75 * S, 0.13 * S);
+        for (const side of [-1, 1]) circle(x + side * 0.63 * S, y + side * 0.45 * S, 0.14 * S, true);
+      }
+      if (mark('coda')) {
+        const x = left + 2.85 * S, y = top - 1.4 * S;
+        g.lineWidth = 0.14 * S;
+        circle(x, y, 0.48 * S);
+        line(x - 0.82 * S, y, x + 0.82 * S, y, 0.14 * S);
+        line(x, y - 0.82 * S, x, y + 0.82 * S, 0.14 * S);
+      }
+      const text = [['ds', 'D.S.'], ['dc', 'D.C.'], ['tocoda', 'To Coda'], ['fine', 'Fine']]
+        .filter(([kind]) => mark(kind)).map(([, label]) => label).join(' ');
+      if (text) write(text, right - 0.55 * S, top + 5.8 * S, 1.2, { align: 'right', weight: 'bold', maxWidth: right - left });
+      if (volta) {
+        const y = top - 9.15 * S;
+        const start = rowBars[i - 1]?.volta !== volta;
+        const end = rowBars[i + 1]?.volta !== volta;
+        line(start ? left : bars[i - 1].right, y, right, y, 0.13 * S);
+        if (start && mark(`end${volta}`)) {
+          line(left, y, left, y + S, 0.13 * S);
+          write(`${volta}.`, left + 0.45 * S, y + 1.3 * S, 1.35, { align: 'left' });
+        }
+        if (end && (mark('repeat') || rowBars[i + 1])) line(right, y, right, y + S, 0.13 * S);
+      }
+      if (marks && (issue || rowBars[i].notes.some(({ seen }) => !seen))) {
+        paint(GUESS);
+        write('?', (left + right) / 2, top + 5.8 * S, 1.4, { weight: 'bold' });
+        paint(ink);
+      }
+    });
   });
 
   // 첫 줄 위의 [제목]과 빠르기는 음표 표시보다 위에 둔다.
-  if (!compact) {
+  if (!compact && drill.bpm) {
     const first = notes.filter((item) => !item.row);
     const label = Math.min(rows[0].top - 6 * S, ...first.map((item) => item.high - 0.3 * S));
     const at = STAFF + starts(0) + LEADIN - 0.6 * S;
@@ -224,9 +284,21 @@ export function drawDrill(context, drill, layout, { selected, marks = false, com
     write(`=${drill.bpm}`, at + (dotted ? 2.2 : 1.6) * S, low, 1.9, { align: 'left' });
   }
 
-  for (const { x, y, len, whole } of rests) {
+  for (const { x, y, len, whole, span, symbol } of rests) {
     if (whole) {
-      g.fillRect(x - 0.8 * S, y, 1.6 * S, 0.5 * S);
+      if (symbol === 'rest') {
+        const middle = y + S;
+        line(x - 1.75 * S, middle, x + 1.75 * S, middle, 0.55 * S);
+        for (const side of [-1, 1]) line(x + side * 1.75 * S, middle - 0.65 * S, x + side * 1.75 * S, middle + 0.65 * S, 0.18 * S);
+        write(String(span), x, y - 1.55 * S, 1.5, { weight: 'bold' });
+      } else if (symbol === 'same') {
+        for (let i = 0; i < Math.min(2, span); i++) {
+          const at = x + (i - (Math.min(2, span) - 1) / 2) * 0.65 * S;
+          line(at - 0.6 * S, y + 2 * S, at + 0.6 * S, y, 0.33 * S);
+        }
+        circle(x - S, y + 0.37 * S, 0.2 * S, true);
+        circle(x + S, y + 1.63 * S, 0.2 * S, true);
+      } else g.fillRect(x - 0.8 * S, y, 1.6 * S, 0.5 * S);
       continue;
     }
     if (len >= 16) {
@@ -264,13 +336,13 @@ export function drawDrill(context, drill, layout, { selected, marks = false, com
         g.lineWidth = 0.18 * S;
         if (name === 'crash') circle(x, y, 0.7 * S);
         if (name === 'ride') line(x - 0.85 * S, y, x + 0.85 * S, y, 0.13 * S);
-      } else oval(x, y, 0.64 * S, 0.42 * S);
+      } else oval(x, y, 0.64 * S, 0.42 * S, len >= 48);
       // 오선 밖 아래의 음표에는 덧줄
       if (y > top + 4.6 * S) line(x - S, top + 5 * S, x + S, top + 5 * S, 0.13 * S);
       if (DOTTED.has(len)) circle(x + 1.1 * S, y - 0.3 * S, 0.2 * S, true);
     }
     const stem = x + 0.55 * S;
-    line(stem, Math.max(...heads.map((head) => head.y)) - 0.1 * S, stem, beam, 0.15 * S);
+    if (len < 96) line(stem, Math.max(...heads.map((head) => head.y)) - 0.1 * S, stem, beam, 0.15 * S);
     for (const { text, y } of item.stack) {
       if (text === '>') {
         g.lineWidth = 0.15 * S;
@@ -331,7 +403,7 @@ export function drawDrill(context, drill, layout, { selected, marks = false, com
 export function scoreBarAt(layout, x, y) {
   const row = layout.rows.findIndex((box) => y >= box.y * layout.height && y < (box.y + box.h) * layout.height);
   const col = layout.rows[row]?.cells.findIndex((box) => x >= box.x * layout.width && x < (box.x + box.w) * layout.width);
-  return col >= 0 ? row * layout.per + col : null;
+  return col >= 0 ? (layout.rows[row].first ?? row * layout.per) + col : null;
 }
 
 // 누른 자리(악보 좌표)에서 가장 가까운 음표
@@ -343,7 +415,8 @@ export function noteAt(layout, x, y, { rests = false, meter } = {}) {
     choices = choices.filter((item) => item.bar === bar);
     const whole = choices[0];
     if (whole?.whole) {
-      const { left, right } = layout.rows[whole.row].bars[bar % layout.per];
+      const row = layout.rows[whole.row];
+      const { left, right } = row.bars[bar - (row.first ?? whole.row * layout.per)];
       const total = barTicks(meter);
       const tick = Math.round((x - left - LEADIN) / (right - left - LEADIN - TAIL) * total / 6) * 6;
       return { ...whole, tick: Math.min(total - 6, Math.max(0, tick)) };
