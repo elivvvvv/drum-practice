@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { expand, groupsOf, orderText, playedGroups, problemOf } from '../repeats.js';
+import { barRuns, expand, groupsOf, orderText, playedGroups, printedBars, problemOf } from '../repeats.js';
+import { linesOf } from '../timing.js';
 
 // '1:start 4:repeat' → 한 줄 4마디인 악보의 마디 번호에 기호를 붙인다.
 function score(bars, marks = '', perLine = 4) {
@@ -58,6 +59,41 @@ test('연주하는 줄은 악보의 칸과 번호를 지킨다', () => {
   const plain = score(12);
   assert.equal(orderText(expand(plain), plain), '1–3줄');
   assert.ok(expand(score(4, '1:start 4:repeat:8 4:dc'), true).length < 2000);
+});
+
+test('저장된 도돌이표·코다 곡은 악보 마디마다 맞는 차례를 모두 찾고 건너뛴 마디도 남긴다', () => {
+  const lines = score(20, '1:segno 1:start 4:end1 4:repeat 5:end2 6:tocoda 8:ds 13:coda 13:start 13:repeat 16:fine');
+  const expected = [1, 2, 3, 4, 1, 2, 3, 5, 6, 7, 8, 1, 2, 3, 5, 6, 13, 13, 14, 15, 16];
+  const bars = expected.map((num, i) => ({
+    id: `b${i}`, songId: 's', pageId: 'p', x: ((num - 1) % 4) / 4, y: Math.floor((num - 1) / 4) / 10,
+    w: 0.25, h: 0.05, start: i + 1, end: i === expected.length - 1 ? i + 2 : null,
+  }));
+  const before = structuredClone({ lines, bars });
+  const nums = expand(lines).flatMap(({ nums }) => nums);
+  assert.deepEqual(nums, expected);
+  const printed = printedBars(lines, nums, bars);
+  assert.equal(printed.length, 20);
+  for (const [i, { box, positions }] of printed.entries()) {
+    assert.equal(box.x, (i % 4) / 4);
+    assert.equal(box.y, Math.floor(i / 4) / 10);
+    assert.deepEqual(positions, expected.flatMap((num, index) => num === i + 1 ? [index] : []));
+  }
+  assert.deepEqual(barRuns(nums.slice(10)), [
+    { first: 8, last: 8 }, { first: 1, last: 3 }, { first: 5, last: 6 }, { first: 13, last: 13 }, { first: 13, last: 16 },
+  ]);
+  assert.deepEqual({ lines, bars }, before);
+});
+
+test('악보 기호를 따로 저장하지 않은 옛 곡도 마디 좌표와 재생 위치를 지킨다', () => {
+  const old = [
+    { id: 'a', songId: 's', pageId: 'p', x: 0.1, y: 0.2, w: 0.3, h: 0.1, start: 2, end: null },
+    { id: 'b', songId: 's', pageId: 'p', x: 0.4, y: 0.2, w: 0.4, h: 0.1, start: 3, end: null },
+  ];
+  const written = linesOf(old, 5).map((line, id) => ({ ...line, id, cells: line.bars }));
+  const nums = expand(written).flatMap(({ nums }) => nums);
+  assert.deepEqual(printedBars(written, nums, old), [
+    { line: 0, box: old[0], positions: [0] }, { line: 0, box: old[1], positions: [1] },
+  ]);
 });
 
 test('마디 수가 다른 큰 칸과 일부만 연주한 칸', () => {

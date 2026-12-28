@@ -141,6 +141,29 @@ export function expand(lines, again = false) {
   });
 }
 
+// 악보의 마디마다 재생 위치를 모은다. 건너뛰는 마디에도 악보 위의 자리는 있다.
+export function printedBars(written, nums, bars) {
+  const printed = written.flatMap((line) => cellsOf(line).map((cell) => ({
+    line: line.id, box: { ...cell, pageId: line.pageId }, positions: [],
+  })));
+  for (const [index, num] of nums.entries()) {
+    const bar = printed[num - 1];
+    if (!bar.positions.length) bar.box = bars[index];
+    bar.positions.push(index);
+  }
+  return printed;
+}
+
+export function barRuns(nums) {
+  const runs = [];
+  for (const num of nums) {
+    const run = runs.at(-1);
+    if (run && num === run.last + 1) run.last = num;
+    else runs.push({ first: num, last: num });
+  }
+  return runs;
+}
+
 const partial = (row, lines) => row.count < lines[row.line].count;
 
 export function orderText(rows, lines) {

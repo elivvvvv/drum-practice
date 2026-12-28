@@ -14,7 +14,7 @@ import { audio, awake as soundAwake, wake } from './sound.js';
 import { createPlayer, mixVolumes } from './player.js';
 import { seekable } from './mp3.js';
 import { editScan } from './scan-ui.js';
-import { cellsOf, expand, groupsOf, hasMarks, orderText, playedGroups, problemOf } from './repeats.js';
+import { barRuns, cellsOf, expand, groupsOf, hasMarks, orderText, playedGroups, printedBars, problemOf } from './repeats.js';
 import { boxFrom, defaultLineCount, insertLine, lineAt, MIN_LINE_HEIGHT, MIN_LINE_WIDTH, moveBox, moveLines, overlaps, paperLayout, splitFits, splitLines, paperScroll, pointAt, resizeBox, resizeLines } from './score.js';
 import { syncSongs, SyncError } from './sync.js';
 import { barsForRange, buildBars, countIn, endSec, fillBefore, fillStarts, firstFromTap, firstOf, lateBy, linesOf, lowestFirst, measuredBpm, medianBpm, nextUntimedLine, originalBpm, pageForTime, rateForSpeed, shiftLines, splitBox, stepTen, timeLines, validFirst, weakBars, weakSections } from './timing.js';
@@ -3172,7 +3172,7 @@ function startEdit(fix) {
   player.pause();
   if (fix === 'sync') {
     const time = video.currentTime;
-    let index = picking?.first;
+    let index = picking && loopRange()?.first;
     if (index == null) {
       index = barAt(time);
       if (time >= endSec(cur.bars, index, video.duration)) index = -1;
@@ -3229,7 +3229,7 @@ on('#fix-marks', 'click', () => startEdit('marks'));
 on('#fix-sync', 'click', () => startEdit('sync'));
 
 /* ---------- 연습 ---------- */
-let picking = null; // 반복할 마디를 고르는 중이면 {first, last}
+let picking = null; // 반복할 마디를 고르는 중이면 {anchor, edge}
 let choosing = false;
 let weakAt = 0;
 let weakRound = 0;
@@ -3239,6 +3239,8 @@ let sheetPage = 0; // 재생하지 않을 때 보이는 쪽
 let shown = null;
 let sheetPortrait;
 let currentBar = -1;
+let barNumbers = [];
+let printed = [];
 let paperView;
 let paperParts;
 let paperSeek = false;
@@ -3247,6 +3249,8 @@ const practice = $('#practice');
 const practiceHeader = $('#practice > .bar');
 const sheet = $('#sheet');
 const scrub = $('#scrub');
+const scorePass = $('#score-pass');
+const loopPasses = $('#loop-passes');
 const sheetPager = $('#sheet-pager');
 const playToggle = $('#play-toggle');
 const speed = $('#speed');
@@ -3366,10 +3370,11 @@ const hasLoop = () => {
   const { a, b } = cur.loop;
   return viewOf() !== 'weak' && a !== null && b !== null && a < b;
 };
-const loopRange = () => picking ? (picking.first === null ? null : picking)
+const betweenBars = (a, b = a) => ({ first: Math.min(a, b), last: Math.max(a, b) });
+const loopRange = () => picking ? (picking.anchor === null ? null : betweenBars(picking.anchor, picking.edge ?? picking.anchor))
   : hasLoop() ? barsForRange(cur.bars, cur.loop.a, cur.loop.b, video.duration) : null;
 const pickedRange = ({ first, last }) => neighbors
-  ? { first: Math.max(0, first - 1), last: Math.min(cur.bars.length - 1, last + 1) }
+  ? { first: hasBarTime(first - 1) ? first - 1 : first, last: hasBarTime(last + 1) ? last + 1 : last }
   : { first, last };
 
 function playerLoop() {
@@ -3487,6 +3492,8 @@ function showPractice(time) {
 
 function layoutPractice() {
   layoutLines(cur);
+  barNumbers = cur.lines.flatMap(({ nums }) => nums);
+  printed = printedBars(cur.written, barNumbers, cur.bars);
   paperParts = null;
   shown = null;
 }
@@ -3515,13 +3522,9 @@ function hitBar(bar, box, num, index) {
   return hit;
 }
 
-const barNumbers = () => cur.lines.flatMap(({ nums }) => nums);
-
 function rangeName({ first, last }) {
-  const nums = barNumbers().slice(first, last + 1);
-  if (nums.length === 1) return `${nums[0]}번 마디`;
-  const joined = nums.every((num, i) => !i || num === nums[i - 1] + 1);
-  return joined ? `${nums[0]}–${nums.at(-1)}번 마디` : `${nums[0]}번에서 ${nums.at(-1)}번 마디까지`;
+  const runs = barRuns(barNumbers.slice(first, last + 1));
+  return `${runs.map(({ first, last }) => first === last ? first : `${first}–${last}`).join(' → ')}번 마디`;
 }
 
 function drawWeak() {
@@ -3600,24 +3603,19 @@ function paperGeometry(portrait) {
 }
 
 function drawPaper(split) {
-  const { pages, bars } = cur;
+  const { pages } = cur;
   const { bounds, full, halves, halved } = paperParts;
   const pagesWithLines = split ? halved : full;
   const strips = split ? halves : bounds;
   const stack = element('div', { className: 'paper-stack' });
   const { crops } = paperLayout(pagesWithLines, 1, 1);
-  const seen = new Set();
   const hits = new Map(crops.map((box) => [box.id, []]));
-  const stripOf = (i) => {
-    const { id } = cur.lines[lineOfBar(i)];
-    const middle = bars[i].x + bars[i].w / 2;
-    return strips.filter((strip) => strip.line === id).find((strip) => middle < strip.x + strip.w) ?? strips.findLast((strip) => strip.line === id);
+  const stripOf = ({ line, box }) => {
+    const middle = box.x + box.w / 2;
+    return strips.find((strip) => strip.line === line && middle < strip.x + strip.w) ?? strips.findLast((strip) => strip.line === line);
   };
-  for (const [i, num] of barNumbers().entries()) {
-    if (seen.has(num)) continue;
-    seen.add(num);
-    const bar = bars[i];
-    hits.get(split ? stripOf(i).id : bar.pageId).push({ bar, num, i });
+  for (const [index, bar] of printed.entries()) {
+    hits.get(split ? stripOf(bar).id : bar.box.pageId).push({ bar: bar.box, num: index + 1, i: bar.positions[0] ?? -1 });
   }
   for (const box of crops) {
     const pageId = split ? strips.find(({ id }) => id === box.id).pageId : box.id;
@@ -3634,7 +3632,11 @@ function drawPaper(split) {
   }
   sheet.replaceChildren(element('div', { className: 'paper-clip' }, stack));
   sheet.scrollTop = 0;
-  paperView = { stack, pages: pagesWithLines, split, rowOf: (i) => (split ? stripOf(i).id : cur.lines[lineOfBar(i)].id), scrollTop: 0, row: -1 };
+  const rowOf = (i) => {
+    const bar = printed[barNumbers[i] - 1];
+    return split ? stripOf(bar).id : bar.line;
+  };
+  paperView = { stack, pages: pagesWithLines, split, rowOf, scrollTop: 0, row: -1 };
   currentBar = undefined;
   markLoop();
 }
@@ -3748,7 +3750,7 @@ function drawSheet(first, split, portrait) {
   sheet.classList.toggle('whole', onPaper());
   sheet.classList.toggle('continuous', first === 'paper');
   sheet.classList.toggle('weak', weakView());
-  const { bars, pages } = cur;
+  const { pages } = cur;
   sheetPager.hidden = !pages[first] || pages.length < 2;
   $('#sheet-number').textContent = `${sheetPage + 1} / ${pages.length}쪽`;
   $('#sheet-prev').disabled = sheetPage === 0;
@@ -3777,9 +3779,8 @@ function drawSheet(first, split, portrait) {
   box.style.width = `${Math.min(width, height * ratio)}px`;
   box.style.aspectRatio = ratio;
   // 여러 번 치는 마디도 악보에는 한 번만 있다.
-  const nums = barNumbers();
-  for (const [i, bar] of bars.entries()) {
-    if (bar.pageId === page.id && nums.indexOf(nums[i]) === i) box.append(hitBar(bar, crop, nums[i], i));
+  for (const [index, bar] of printed.entries()) {
+    if (bar.box.pageId === page.id) box.append(hitBar(bar.box, crop, index + 1, bar.positions[0] ?? -1));
   }
   box.append(inkLayer(page.id, crop));
   sheet.replaceChildren(box);
@@ -3788,7 +3789,7 @@ function drawSheet(first, split, portrait) {
 
 function markLoop() {
   const range = loopRange();
-  const inside = new Set(range ? barNumbers().slice(range.first, range.last + 1) : []);
+  const inside = new Set(range ? barNumbers.slice(range.first, range.last + 1) : []);
   sheet.classList.toggle('pick', choosing || Boolean(picking));
   for (const hit of sheet.querySelectorAll('.hit-bar')) {
     const index = Number(hit.dataset.bar);
@@ -3815,9 +3816,15 @@ function updateTime() {
   const active = x === null ? -1 : index;
   if (!redraw && active === currentBar) return;
   currentBar = active;
+  const positions = printed[barNumbers[active] - 1]?.positions;
+  const row = active < 0 ? null : cur.lines[lineOfBar(active)];
+  const jump = row?.first === active && row.via === 'coda';
+  const pass = positions?.length > 1 ? `${barNumbers[active]}번 마디 · ${positions.indexOf(active) + 1}/${positions.length}회째` : '';
+  scorePass.textContent = jump ? ['코다', pass].filter(Boolean).join(' · ') : pass;
+  scorePass.hidden = !scorePass.textContent;
   const before = sheet.querySelector('.hit-bar.now');
   const hit = active < 0 ? null : sheet.querySelector(onPaper()
-    ? `.hit-bar[data-num="${barNumbers()[active]}"]` : `.hit-bar[data-bar="${active}"]`);
+    ? `.hit-bar[data-num="${barNumbers[active]}"]` : `.hit-bar[data-bar="${active}"]`);
   if (hit === before) return;
   sheet.querySelector('.group-progress')?.remove();
   if (before) {
@@ -3827,7 +3834,6 @@ function updateTime() {
   if (hit) {
     hit.classList.add('now');
     hit.setAttribute('aria-current', 'true');
-    const row = cur.lines[lineOfBar(active)];
     const line = cur.written[row.line];
     if (!line.groups) return;
     const bar = row.played[active - row.first];
@@ -3855,12 +3861,13 @@ function updateControls() {
   playToggle.textContent = player.playing || medleyResume ? '멈추기' : '재생';
   const full = player.playing && !picking && !choosing;
   $('#loop-options').hidden = !picking || viewOf() === 'weak' || player.playing;
+  renderLoopPasses();
   $('#ramp-numbers').hidden = !ramp.on;
   for (const key of Object.keys(rampLimits)) {
     if (document.activeElement !== $(`#ramp-${key}`)) setNum($(`#ramp-${key}`), ramp[key]);
   }
   const focused = document.activeElement;
-  if (full && (practiceHeader.contains(focused) || focused === scrub || sheetPager.contains(focused))) playToggle.focus();
+  if (full && (practiceHeader.contains(focused) || focused === scrub || sheetPager.contains(focused) || loopPasses.contains(focused))) playToggle.focus();
   practice.classList.toggle('playing-full', full);
   renderRate('', rate, originalBpm(cur.tempo, cur.lines));
   const loop = $('#loop-toggle');
@@ -3872,6 +3879,7 @@ function updateControls() {
   $('#click-toggle').disabled = !ready;
   loop.classList.toggle('sel', choosing || Boolean(picking) || hasLoop());
   for (const [id, view] of views) $(id).ariaPressed = viewOf() === view;
+  tip.classList.remove('order');
   if (choosing) {
     tip.textContent = '틀리는 마디를 모두 누르세요.';
     return;
@@ -3891,10 +3899,12 @@ function updateControls() {
     return;
   }
   const range = ready ? loopRange() : null;
-  const name = range && rangeName(range);
+  const name = range ? rangeName(range) : '';
+  const preview = range && picking && neighbors ? rangeName(pickedRange(range)) : '';
+  tip.classList.toggle('order', name.includes('→') || preview.includes('→'));
   tip.textContent = picking
-    ? name ? `${name}를 골랐습니다. ${neighbors ? `${rangeName(pickedRange(range))}를 반복합니다.` : '더 누르면 넓어집니다.'}`
-      : '반복할 마디를 누르거나 쭉 끄세요.'
+    ? name ? `${name}를 골랐습니다. ${preview ? `${preview}를 반복합니다.` : '더 누르면 넓어집니다.'}`
+      : `반복할 마디를 누르거나 ${paperView ? '옆으로' : '쭉'} 끄세요.`
     : name ? `${name} 반복 중${ramp.on ? ` · ${ramp.every}번마다 ${ramp.step}% 빠르게` : ''}` : hasLoop() ? `${cur.loop.a.toFixed(1)}–${cur.loop.b.toFixed(1)}초 반복 중` : '';
 }
 
@@ -3951,9 +3961,9 @@ function seek(time) {
 }
 
 function finishPicking() {
-  const range = picking;
+  const range = loopRange();
   picking = null;
-  if (range.first === null) {
+  if (!range) {
     updateControls();
     markLoop();
     return;
@@ -3962,7 +3972,7 @@ function finishPicking() {
   const a = cur.bars[first].start;
   sheetPage = pageAtTime(a);
   rampRate = null;
-  void setLoop({ a, b: endSec(cur.bars, last, video.duration) });
+  void setLoop({ a, b: Math.min(video.duration, endSec(cur.bars, last, video.duration)) });
   player.seek(a);
 }
 
@@ -4100,7 +4110,7 @@ on('#loop-toggle', 'click', () => {
   if (picking) return finishPicking();
   if (hasLoop()) return setLoop({ a: null, b: null });
   player.pause();
-  picking = { first: null, last: null };
+  picking = { anchor: null, edge: null };
   void player.loadMusic(); // 고르는 동안 미리 풀어 둔다.
   updateControls();
   updateTime();
@@ -4121,10 +4131,54 @@ on('#loop-ramp', 'change', ({ target }) => changeRamp({ on: target.checked }));
 for (const [key, [min, max]] of Object.entries(rampLimits)) {
   bindNumber(`#ramp-${key}`, { get: () => ramp[key], set: (value) => changeRamp({ [key]: value }), min, max, step: key === 'start' ? 5 : 1, first: rampFirst[key] });
 }
-// 도돌이표로 여러 번 치는 마디는 지금(또는 먼저 고른 마디)에서 가장 가까운 차례를 고른다.
-function nearestBar(num, from = picking?.first ?? Math.max(0, barAt(player.time))) {
-  return barNumbers().reduce((best, other, i) => (other === num && (best < 0 || Math.abs(i - from) < Math.abs(best - from)) ? i : best), -1);
+const insideLoop = (time) => time >= cur.loop.a && time < cur.loop.b;
+function hasBarTime(index) {
+  const start = cur.bars[index]?.start;
+  return start < video.duration && !(cur.bars[index + 1]?.start <= start);
 }
+const playablePositions = (num) => (printed[num - 1]?.positions ?? []).filter(hasBarTime);
+
+// 반복 중에는 구간 안의 차례부터 찾는다. 그 밖에는 지금(또는 먼저 고른 마디)에 가까운 차례다.
+function nearestBar(num, from = picking?.anchor ?? (currentBar >= 0 ? currentBar : Math.max(0, barAt(player.time)))) {
+  const positions = playablePositions(num);
+  const within = hasLoop() ? positions.filter((index) => insideLoop(cur.bars[index].start)) : [];
+  return (within.length ? within : positions).reduce((best, index) =>
+    best < 0 || Math.abs(index - from) < Math.abs(best - from) ? index : best, -1);
+}
+
+function renderLoopPasses() {
+  const same = picking?.edge != null && barNumbers[picking.anchor] === barNumbers[picking.edge];
+  for (const group of loopPasses.children) {
+    const end = group.dataset.end;
+    const index = picking?.[end];
+    const num = barNumbers[index];
+    const positions = playablePositions(num);
+    group.hidden = positions.length < 2;
+    if (group.hidden) continue;
+    const label = `${same ? (end === 'anchor' ? '처음 ' : '다음 ') : ''}${num}번`;
+    group.ariaLabel = `${label} 마디 차례`;
+    const all = printed[num - 1].positions;
+    const key = `${num}:${positions.join()}/${all.join()}`;
+    if (group.dataset.passes !== key) {
+      group.replaceChildren(element('span'), ...positions.map((position) => {
+        const button = element('button', { type: 'button', textContent: `${all.indexOf(position) + 1}회째` });
+        button.dataset.position = position;
+        return button;
+      }));
+      group.dataset.passes = key;
+    }
+    group.firstElementChild.textContent = label;
+    for (const button of group.querySelectorAll('button')) button.ariaPressed = Number(button.dataset.position) === index;
+  }
+  loopPasses.hidden = Boolean(pull?.moved) || [...loopPasses.children].every(({ hidden }) => hidden);
+}
+on('#loop-passes', 'click', ({ target }) => {
+  const button = target.closest('[data-position]');
+  if (!picking || !button) return;
+  picking = { ...picking, [button.parentElement.dataset.end]: Number(button.dataset.position) };
+  updateControls();
+  markLoop();
+});
 /* 필기: 펜을 대면 바로 써지고, 손가락은 악보를 움직이거나 마디를 누르는 데만 쓴다. */
 const penTools = $('#pen-tools');
 let ink = '#d3261c'; // 고른 색. 지우개는 ''
@@ -4281,37 +4335,51 @@ let press = null; // 한 쪽 보기에서 누르기 시작한 자리
 let dragged = false;
 let pull = null; // 반복할 마디를 끌어서 고르는 중. before는 끌기 전에 골라 둔 것
 
-function movePull({ clientX, clientY }) {
+function movePull({ clientX, clientY, type, pointerId }) {
   if (!picking) return void (pull = null);
-  if (!pull.moved && Math.hypot(clientX - pull.x, clientY - pull.y) <= 10) return;
+  if (!pull.moved) {
+    if (Math.hypot(clientX - pull.x, clientY - pull.y) <= 10) return;
+    if (type === 'pointermove') sheet.setPointerCapture(pointerId);
+  }
   pull.moved = true;
   // 줄 사이 빈 곳에서는 마지막으로 지난 마디를 그대로 둔다.
   const hit = document.elementFromPoint(clientX, clientY)?.closest('#sheet .hit-bar');
-  const index = hit ? nearestBar(Number(hit.dataset.num), pull.from) : pull.last;
-  if (index === pull.last && picking !== pull.before) return;
+  const num = Number(hit?.dataset.num);
+  const target = hit ? nearestBar(num, pull.from) : -1;
+  const index = target < 0 ? pull.last : target;
+  if (index === pull.last && picking !== pull.before) return target < 0 ? num : undefined;
   pull.last = index;
-  picking = { first: Math.min(pull.from, index), last: Math.max(pull.from, index) };
+  picking = { anchor: pull.from, edge: index === pull.from ? null : index };
   updateControls();
   markLoop();
+  return target < 0 ? num : undefined;
 }
 
 sheet.addEventListener('pointermove', (event) => { if (pull?.id === event.pointerId) movePull(event); });
-sheet.addEventListener('pointercancel', (event) => {
-  if (pull?.id !== event.pointerId) return;
-  if (picking && pull.moved) {
-    picking = pull.before;
-    updateControls();
-    markLoop();
-  }
-  pull = null;
-});
+for (const type of ['pointercancel', 'lostpointercapture']) {
+  sheet.addEventListener(type, (event) => {
+    if (pull?.id !== event.pointerId || (type === 'lostpointercapture' && event.target !== sheet)) return;
+    const { before, moved } = pull;
+    pull = null;
+    if (picking && moved) {
+      dragged = true;
+      picking = before;
+      updateControls();
+      markLoop();
+    }
+  });
+}
 sheet.addEventListener('pointerdown', (event) => {
   if (!event.isPrimary) return;
   dragged = false;
-  const bar = picking && !event.button && !penBusy() && event.target.closest('.hit-bar');
+  const bar = picking && !event.button && !pen && event.target.closest('.hit-bar');
   if (bar) {
     const from = nearestBar(Number(bar.dataset.num));
-    pull = { id: event.pointerId, x: event.clientX, y: event.clientY, from, last: from, before: picking, moved: false };
+    if (from >= 0) {
+      pull = { id: event.pointerId, x: event.clientX, y: event.clientY, from, last: from, before: picking, moved: false };
+      // 짧게 누르면 이 단추의 클릭을 살리고, 밖으로 끌어도 이 마디에서 누른 손을 따라간다.
+      bar.setPointerCapture(event.pointerId);
+    }
     press = null;
     return;
   }
@@ -4319,9 +4387,13 @@ sheet.addEventListener('pointerdown', (event) => {
 });
 sheet.addEventListener('pointerup', (event) => {
   if (pull?.id === event.pointerId) {
-    movePull(event);
+    const skipped = movePull(event);
     dragged = Boolean(pull?.moved);
     pull = null;
+    if (dragged) {
+      renderLoopPasses();
+      if (skipped) noBarTime(skipped);
+    }
     return;
   }
   if (!press || penBusy()) return;
@@ -4331,21 +4403,40 @@ sheet.addEventListener('pointerup', (event) => {
   dragged = Math.hypot(x, y) > 10;
   if (Math.abs(x) >= 50 && Math.abs(x) > Math.abs(y)) turnSheet(x < 0 ? 1 : -1);
 });
+const noBarTime = (num) => toast(`${num}번 마디는 재생 구간이 없습니다.`);
 sheet.addEventListener('click', (event) => {
   // 키보드로 누른 것(detail 0)은 앞서 민 것과 상관없다.
-  if ((dragged || penBusy()) && event.detail) return;
+  if ((dragged || (picking ? pen : penBusy())) && event.detail) return;
   const hit = event.target.closest('.hit-bar');
-  if (!hit) return;
-  if (choosing) return toggleWeak(Number(hit.dataset.bar));
+  if (!hit) {
+    if (event.target.matches('.page img')) toast('재생 위치가 표시된 마디를 누르세요.');
+    return;
+  }
+  const num = Number(hit.dataset.num);
+  if (!durationKnown()) return toast('음악을 불러온 뒤 마디를 누르세요.');
+  if (choosing) {
+    const index = Number(hit.dataset.bar);
+    return index < 0 ? noBarTime(num) : toggleWeak(index);
+  }
   if (weakView()) {
     const index = Number(hit.dataset.bar);
     return moveWeak(weakParts.findIndex(({ first, last }) => index >= first && index <= last));
   }
-  const index = nearestBar(Number(hit.dataset.num));
-  if (!picking) return seek(cur.bars[index].start);
-  const { first, last } = picking;
-  picking = first === null || (index >= first && index <= last) ? { first: index, last: index }
-    : { first: Math.min(first, index), last: Math.max(last, index) };
+  const index = nearestBar(num);
+  if (index < 0) return noBarTime(num);
+  if (!picking) {
+    const time = cur.bars[index].start;
+    const leaving = hasLoop() && !insideLoop(time);
+    seek(time);
+    if (leaving) toast(`반복을 끄고 ${num}번 마디로 이동했습니다.`);
+    return;
+  }
+  const range = loopRange();
+  if (!range) picking = { anchor: index, edge: null };
+  else if (picking.edge === null && (index !== picking.anchor || playablePositions(num).length > 1)) picking = { ...picking, edge: index };
+  else if (index < range.first) picking = { anchor: index, edge: range.last };
+  else if (index > range.last) picking = { anchor: range.first, edge: index };
+  else picking = { anchor: index, edge: null };
   updateControls();
   markLoop();
 });

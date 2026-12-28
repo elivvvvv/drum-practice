@@ -241,7 +241,12 @@
       <section class="sheet" id="sheet" aria-label="악보"></section>
       <p class="lead" id="lead" aria-hidden="true" hidden></p>
       <div class="ctl">
+        <output id="score-pass" aria-label="현재 차례" aria-live="off" hidden></output>
         <input type="range" id="scrub" aria-label="재생 위치" min="0" max="0" step="any" value="0" disabled>
+        <div id="loop-passes" hidden>
+          <div role="group" data-end="anchor" hidden></div>
+          <div role="group" data-end="edge" hidden></div>
+        </div>
         <div class="tip-row">
           <p class="tip" id="tip" role="status"></p>
           <div class="count" role="group" aria-label="쪽 넘기기" id="sheet-pager" hidden>
