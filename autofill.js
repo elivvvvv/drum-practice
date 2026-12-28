@@ -78,9 +78,10 @@ export function linesFromScore(score, pages, { printed = false } = {}) {
       pageId, ...box, count, cells, unsure,
       ...measures.length > 1 && measures.some(({ bars }) => bars > 1) && { groups: measures.map(({ bars }) => bars) },
       ...marks.length && { marks },
-      ...printed && { measures: measures.map(({ bars, symbol, volta }) => ({
+      ...printed && { measures: measures.map(({ bars, symbol, volta, times, marks: kinds }) => ({
         span: bars, symbol: symbol === 'same' ? 'same' : bars > 1 ? 'rest' : '',
         ...['1', '2', '3'].includes(volta) && { volta },
+        ...times > 2 && (times > 8 || !kinds?.includes('repeat')) && { badTimes: true },
       })) },
     };
     if (!overlaps(lines, next)) lines = insertLine(lines, next, order);

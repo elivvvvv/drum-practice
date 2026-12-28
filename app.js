@@ -3906,7 +3906,7 @@ function updateTime() {
   const { index, x } = headAt(cur.bars, time);
   const portrait = window.innerHeight > window.innerWidth;
   const page = viewOf() === 'page';
-  const useFullRows = portrait && !(cur.song.chart && window.innerWidth <= 480);
+  const useFullRows = portrait && !((cur.song.chart || cur.song.printed) && window.innerWidth <= 480);
   if (page && (player.playing || !useFullRows) && paperParts?.portrait !== useFullRows) paperParts = paperGeometry(useFullRows);
   const split = page && !useFullRows && splitPaper();
   const paper = page && (player.playing || split);
@@ -5653,7 +5653,7 @@ function openSheetReview(original, sources, { newSheet = true, at = 0, time = 0,
     backLabel: newSheet ? '‹ 음악으로' : sync ? '‹ 첫 박으로' : '‹ 연습으로',
     returnTo: newSheet ? () => showStep('music') : sync ? () => showStep('sync') : () => showPractice(time),
   };
-  $('#sheet-warnings').open = false;
+  $('#sheet-warnings').open = true;
   drillScreen.classList.add('chart-edit', 'sheet-edit');
   showScreen('drills');
   $('#bottom-nav').hidden = true;

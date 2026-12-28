@@ -26,6 +26,7 @@ export function printedSheet(raw, pages) {
   const { lines, dropped, emptyPages, bpm, beats } = linesFromScore(raw, pages, { printed: true });
   if (raw?.meterChanged || lines.some(({ unsure }) => /(?:박자표?|박자 기호).{0,12}(?:바뀌|변경|변화|달라)/.test(unsure))) throw new Error(METER_CHANGE);
   if (dropped || emptyPages) throw new Error(UNREADABLE);
+  let volta; // 앞 마디의 괄호 번호. 괄호는 줄을 넘어 이어진다.
   const rows = lines.map(({ pageId, x, y, w, h, measures, marks, unsure }) => {
     let at = 0;
     const bars = measures.map((measure, src) => {
@@ -34,7 +35,14 @@ export function printedSheet(raw, pages) {
         ({ kind, ...times && { times } }));
       const ending = signs.find(({ kind }) => /^end[123]$/.test(kind))?.kind.at(-1);
       at += span;
-      return { ...measure, ...ending && { volta: ending }, src, signs, notes: [] };
+      const { badTimes, volta: seen, ...printed } = measure;
+      // 재생 순서는 end 표시만 따르므로 그린 괄호와 어긋나면 지울 수 없는 확인 표시를 남긴다.
+      const check = [
+        seen && (ending ? seen !== ending : seen !== volta) && '1·2번 괄호를 원본과 맞춰 보세요',
+        badTimes && '반복 횟수를 원본과 맞춰 보세요',
+      ].filter(Boolean).join(' · ');
+      volta = seen;
+      return { ...printed, ...(ending ?? seen) && { volta: ending ?? seen }, src, signs, notes: [], ...check && { check } };
     });
     return { pageId, crop: { x, y, w, h }, bars, unsure };
   });
@@ -114,19 +122,19 @@ export function finishPrintedSheet({ bpm, beats }, meter, rows, sourceIds) {
     return page.map(({ crop, bars }) => ({ crop, bars }));
   });
   const sheet = { sourceIds, pages, meter, bpm, beats: beats ?? beatsOf(meter) };
-  const problem = problemOf(sheetScore(sheet, '', sourceIds).lines);
-  if (problem) for (const { bars } of pages.flat(1)) for (const bar of bars) {
-    if (bar.signs.length) bar.issue = [bar.issue, problem].filter(Boolean).join(' · ');
-  }
   return sheet;
 }
 
-export const sheetIssues = ({ pages }) => {
+export const sheetIssues = (sheet) => {
+  const { pages } = sheet;
+  // 반복 순서 문제는 저장할 때마다 다시 따져, 음표를 확인해도 지워지지 않는다.
+  const problem = problemOf(pages.flat(1).map(({ bars }) => lineRepeats(bars)));
   let number = 1;
-  return pages.flat(1).flatMap(({ bars }, line) => bars.flatMap(({ span, issue, notes }, bar) => {
+  return pages.flat(1).flatMap(({ bars }, line) => bars.flatMap(({ span, issue, check, signs, notes }, bar) => {
     const start = number;
     number += span;
-    const reason = issue || (notes.some(({ seen }) => !seen) && '확실하지 않은 음표가 있어요');
+    const reason = [check, signs?.length && problem,
+      issue || (notes.some(({ seen }) => !seen) && '확실하지 않은 음표가 있어요')].filter(Boolean).join(' · ');
     return reason ? [{ number: start, span, reason, line, bar }] : [];
   }));
 };
@@ -142,21 +150,26 @@ export async function renderSheetPages(sheet, title, newId) {
   return renderPages(sheet.pages.length, (index) => sheetPage(sheet, title, index), newId);
 }
 
+// 한 줄의 마디 수와 반복 기호. 반복 순서를 따질 때는 이것만 있으면 된다.
+function lineRepeats(bars) {
+  let offset = 0;
+  const marks = bars.flatMap(({ span, signs = [] }) => {
+    const result = signs.map((mark) => ({ ...mark, bar: offset + (AT_END.has(mark.kind) ? span - 1 : 0) }));
+    offset += span;
+    return result;
+  });
+  return { count: offset, ...marks.length && { marks } };
+}
+
 export function sheetScore(sheet, title, pageIds) {
   return { lines: pageIds.flatMap((pageId, index) => {
     const { layout } = sheetPage(sheet, title, index);
     return layout.rows.map(({ x, y, w, h, cells }, row) => {
       const { bars } = sheet.pages[index][row];
       const groups = bars.map(({ span }) => span);
-      const count = groups.reduce((a, b) => a + b, 0);
-      let offset = 0;
-      const marks = bars.flatMap(({ span, signs }) => {
-        const result = signs.map((mark) => ({ ...mark, bar: offset + (AT_END.has(mark.kind) ? span - 1 : 0) }));
-        offset += span;
-        return result;
-      });
+      const { count, marks } = lineRepeats(bars);
       return { pageId, x, y, w, h, count, cells: cells.flatMap((cell, i) => splitBox(cell, groups[i])),
-        ...groups.some((span) => span > 1) && { groups }, ...marks.length && { marks } };
+        ...groups.some((span) => span > 1) && { groups }, ...marks && { marks } };
     });
   }) };
 }

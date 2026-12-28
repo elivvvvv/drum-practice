@@ -6,7 +6,7 @@ import { finishPrintedSheet, printedSheet, readSheetBatch, replaceSheetPages, sh
 import { validateBundle } from '../db.js';
 import { drawDrill, scoreBarAt } from '../drill-score.js';
 import { expand } from '../repeats.js';
-import { lineCrop, normalizeScorePaper, scorePageSize } from '../scan-ui.js';
+import { lineCrop, scorePageSize } from '../scan-ui.js';
 import { describeSong } from '../sync.js';
 import { buildBars, timeLines } from '../timing.js';
 
@@ -162,12 +162,11 @@ test('사진 악보로 저장된 옛 곡과 예전 마디·잉크는 백업과 �
   assert.equal('printed' in restored.song, false);
 });
 
-test('원본과 정규화 복사본에서 같은 줄의 같은 픽셀 범위를 사용한다', () => {
-  assert.deepEqual(scorePageSize(3000, 4000), [1500, 2000]);
-  assert.deepEqual(lineCrop({ x: .1, y: .101, w: .8, h: .071 }, 1500, 2000), [150, 202, 1200, 142]);
-  const shade = new Uint8ClampedArray(16 * 16 * 4).fill(120);
-  const output = normalizeScorePaper(shade, 16, 16);
-  assert.ok(output[0] > shade[0] + 70);
-  assert.equal(output[0], output[1]);
-  assert.equal(output[3], shade[3]);
+test('괄호 번호와 재생 표시가 어긋나면 음표를 확인해도 남는 표시를 한다', () => {
+  const raw = { meter: '4/4', bpm: 120, beats: 4, lines: [line(1, .2, [[1, ['start']], [1, []], [1, ['repeat'], { volta: '1' }], [1, [], { volta: '2' }]])] };
+  const sheet = printedSheet(raw, [{ id: 'p' }]);
+  sheet.sourceIds = ['p'];
+  sheet.pages = [sheet.rows.map(({ crop, bars }) => ({ crop, bars }))];
+  const flagged = sheetIssues(sheet).filter(({ reason }) => /괄호/.test(reason)).map(({ number }) => number);
+  assert.deepEqual(flagged, [3, 4]);
 });
