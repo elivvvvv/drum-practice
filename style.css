@@ -1008,7 +1008,7 @@ body:has(#click-dialog[open]:not(.practice)) .bottom-nav {
 #sheet-select[aria-pressed="true"], #sheet-warning-list [aria-pressed="true"] { outline: 2px solid currentColor; outline-offset: -3px; }
 .sheet-selecting #drill-score canvas { touch-action: pan-y; cursor: crosshair; user-select: none; }
 #sheet-warning-list {
-  position: absolute; z-index: 2; inset-inline: 0; bottom: 100%;
+  position: absolute; z-index: 2; inset-inline: 0; top: 100%; /* 악보를 가리지 않게 아래(악기 도구) 쪽으로 편다 */
   display: grid; gap: 4px; max-height: min(152px, 24dvh); overflow: auto; overscroll-behavior: contain;
   margin: 0; padding: 4px; list-style: none;
   border: 1px solid var(--line); border-radius: 8px; background: var(--raised);
@@ -1077,7 +1077,6 @@ body:has(#click-dialog[open]:not(.practice)) .bottom-nav {
   grid-area: 5 / 1; display: flex; justify-content: center; flex-wrap: wrap; background: var(--bg);
 }
 #drills.sheet-compare #drill-save { background: var(--red); border-color: var(--red); color: var(--on-accent); }
-#drills.sheet-compare #drill-save:disabled { background: transparent; color: var(--red); }
 .sheet-compare #sheet-confirm-bar { min-height: 44px; padding-inline: 10px; font-size: 15px; }
 .sheet-compare #drill-save { flex: 1; }
 @media (max-width: 600px) {

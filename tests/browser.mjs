@@ -6834,6 +6834,9 @@ async function B2() {
   const layout = await positions(...stable);
   await tap('#sheet-warning-count');
   assert.deepEqual(await positions(...stable), layout);
+  const [shown, list] = await positions('#drill-score', '#sheet-warning-list');
+  assert.ok(list.top >= shown.bottom - 1, '확인할 곳 목록은 악보를 가리지 않는다');
+  await tap('#sheet-warning-count');
   await tap('#sheet-select');
   assert.equal(await text('#sheet-select'), '선택 끝내기');
   const [kit, save] = await positions('#drill-drums', '#drill-save');
@@ -6876,6 +6879,7 @@ async function B2() {
     await put(true, 'Released', point);
     await wait(60);
   };
+  await tap('#sheet-warning-count');
   await touchRow(1);
   await tap(row(3));
   assert.deepEqual(await pressed(), ['true', 'false', 'true']);

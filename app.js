@@ -6671,6 +6671,7 @@ function editedSheet() {
 }
 
 function showSheetWarning({ line, bar }) {
+  $('#sheet-warnings').open = false; // 고른 마디가 목록에 가리지 않게 닫는다
   const { notes } = drillWork.list[line].bars[bar];
   showChartPage(line, { bar, tick: notes.find(({ seen }) => !seen)?.tick ?? notes[0]?.tick ?? 0 });
 }
