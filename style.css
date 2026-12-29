@@ -151,6 +151,7 @@ fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 #chain-play { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
 #chain-pick-body { display: block; padding: 4px; overflow-x: hidden; }
 #chain-pick-body > * + * { margin-top: 8px; }
+#chain-items h3 { margin: 0; font-size: 17px; }
 #chain-speed-mode button { flex: 1; min-width: 44px; padding: 4px 8px; white-space: normal; }
 #chain-speed { grid-template-columns: 48px auto 48px; }
 #chain-speed .num-unit { gap: 4px; }
@@ -159,8 +160,9 @@ fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 #chain-info span { flex: none; }
 #chain-info .chain-name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #chain-listening { font-size: 13px; }
-#chain-paper { min-height: 0; overflow: auto; border-radius: 8px; background: #fff; }
+#chain-paper { min-height: 0; overflow: auto; border-radius: 8px; background: #fff; container-type: size; }
 #chain-paper > * { display: block; width: 100%; height: auto; }
+#chain-paper > .crop { width: min(100%, 100cqh * var(--ratio)); }
 #log-list h2 { padding: 8px 12px; font-size: 17px; }
 #log-list ul { margin: 0; padding: 0; list-style: none; }
 #log-list li { display: grid; padding: 8px 12px; border-top: 1px solid var(--line); font-size: 14px; overflow-wrap: anywhere; }

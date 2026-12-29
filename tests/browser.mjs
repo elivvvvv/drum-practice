@@ -6520,17 +6520,27 @@ async function practiceList() {
   await check('기록');
   await tap('#open-drill');
   await check('연습 탭 패드');
+  assert.equal(await text('#chain-open'), '연습 시작');
   await tap('#chain-open');
+  assert.equal(await text('#chain-heading'), '연습 시작');
+  assert.equal(await text('#chain-start'), '전체 시작');
   await run(`document.querySelectorAll('#chain-items button')[1].click()`);
   await run(`document.querySelectorAll('#chain-items button')[0].click()`);
   assert.deepEqual(await run(`[...document.querySelectorAll('#chain-items .order')].slice(0, 2).map((node) => node.textContent)`), ['2', '1']);
-  await check('골라서 이어 치기');
+  assert.equal(await text('#chain-start'), '2개 시작');
+  await check('연습 시작');
   await tap('#chain-start');
   await until(`document.querySelector('#chain-now').textContent === '4'`, '한 마디 세기 시작');
   assert.equal(await run(`document.querySelector('#chain-paper').childElementCount`), 1);
   await until(`/^1\\/2 · /.test(document.querySelector('#chain-now').textContent)`);
   await check('이어 치는 중');
   await tap('#chain-stop');
+  await tap('#close-chain');
+  await tap('#side [data-side="kit"]');
+  await tap('#chain-open');
+  await tap('#chain-start');
+  assert.match(await text('#chain-status'), /지정한 연습이나 약한 부분이 없습니다/);
+  assert.equal(await run(`document.querySelector('#chain-play').hidden`), true);
   await tap('#close-chain');
   // 약한 부분: 곡과 마디가 보이고, 눌러 그 부분을 치고, 지우면 그 구간만 빠진다.
   await run(`(async () => {
@@ -6560,6 +6570,43 @@ async function practiceList() {
   await until(`!document.querySelector('#practice').hidden && /3번 마디/.test(document.querySelector('#tip').textContent)`);
   await tap('#back-to-songs');
   await until(`!document.querySelector('#drills').hidden`);
+
+  const before = await stored('약한 곡');
+  const previousLog = await run(`JSON.parse(localStorage['drum-practice.log'])`);
+  await run(`document.querySelector('#drill-kit-items .star').click()`);
+  const [designated] = await names('#mine-items');
+  await tap('#chain-open');
+  await until(`!document.querySelector('#chain-start').disabled`);
+  assert.deepEqual(await names('#chain-weak'), ['약한 곡'], '떨어진 약한 구간이 한 곡으로 묶인다');
+  assert.deepEqual(await run(`[...document.querySelectorAll('#chain-items h3')].map((heading) => heading.textContent)`),
+    ['지정한 연습', '약한 부분 연습', '기본 연습']);
+  await run(`document.querySelector('#chain-weak button').click(); document.querySelector('#chain-mine button').click()`);
+  assert.equal(await text('#chain-weak .order'), '1');
+  assert.equal(await text('#chain-mine .order'), '2');
+  await run(`document.querySelector('#chain-weak button').click(); document.querySelector('#chain-mine button').click()`);
+  assert.equal(await text('#chain-start'), '전체 시작');
+  await run(`document.querySelector('#chain-speed-mode [data-bpm=fixed]').click();
+    const bpm = document.querySelector('#chain-bpm');
+    bpm.value = '240'; bpm.dispatchEvent(new Event('change', { bubbles: true }));`);
+  await tap('#chain-sound');
+  await tap('#click-mode [data-mode=click]');
+  await run(`document.querySelector('#close-click').click()`);
+  await until(`!document.querySelector('#click-dialog').open`);
+  await tap('#chain-start');
+  await until(`document.querySelector('#chain-count-info').textContent === ${JSON.stringify(`1/2 · ${designated} · 240 BPM`)}`);
+  for (const bar of [1, 3]) {
+    await until(`document.querySelector('#chain-paper > .crop img')?.alt === '${bar}번 마디 악보'`);
+    assert.equal(await text('#chain-now'), `2/2 · 약한 곡 · ${bar}번 마디 · 240 BPM`);
+    const [crop, image] = await positions('#chain-paper > .crop', '#chain-paper > .crop img');
+    assert.ok(crop.width < image.width && crop.height < image.height, '해당 마디만 잘라 보여 준다');
+  }
+  await until(`document.querySelector('#chain-status').textContent === '연습을 마쳤습니다.'`);
+  const recorded = await run(`JSON.parse(localStorage['drum-practice.log'])`);
+  assert.deepEqual(recorded.slice(0, previousLog.length), previousLog);
+  assert.deepEqual(recorded.slice(previousLog.length).filter(({ count }) => count).map(({ name, bars, bpm, weak }) => [name, bars, bpm, weak]),
+    [[designated, undefined, 240, undefined], ['약한 곡', '1번 마디', 240, true], ['약한 곡', '3번 마디', 240, true]]);
+  assert.deepEqual(await stored('약한 곡'), before);
+  await tap('#close-chain');
 }
 
 async function chainSettings() {
@@ -6621,9 +6668,9 @@ async function chainSettings() {
     await picker();
     await checkLayout(false);
     assert.equal(await run(`document.querySelector('#chain-speed-mode [data-bpm=saved]').ariaPressed`), 'true');
-    await pickSaved();
+    assert.equal(await text('#chain-start'), '전체 시작');
     await tap('#chain-start');
-    await until(`document.querySelector('#chain-count-info').textContent.includes('120 BPM')`, '기본값으로 저장한 BPM');
+    await until(`document.querySelector('#chain-count-info').textContent === ${JSON.stringify(`1/1 · ${title} · 120 BPM`)}`, '선택 없이 시작하면 지정한 연습만 저장한 BPM으로 친다');
     await tap('#chain-stop');
     await press('#chain-speed-mode [data-bpm=fixed]');
     await set('#chain-bpm', 5);

@@ -2864,8 +2864,7 @@ function enterSync(rate = 1) {
   });
 }
 
-function crop(line, room) {
-  const page = cur.pages.find(({ id }) => id === line.pageId);
+function crop(line, room, page = cur.pages.find(({ id }) => id === line.pageId)) {
   const node = element('div', { className: 'crop' });
   node.style.setProperty('--ratio', (line.w * page.ratio) / line.h);
   if (room) node.style.setProperty('--room', room);
@@ -4726,12 +4725,12 @@ function inkNode(stroke) {
 const inkOf = (song, pageId) => song.song.notes?.[pageId] ?? [];
 
 // box는 그 쪽에서 보이는 부분(0~1)
-function inkLayer(pageId, box) {
-  const { ratio } = cur.pages.find(({ id }) => id === pageId);
+function inkLayer(pageId, box, song = cur) {
+  const { ratio } = song.pages.find(({ id }) => id === pageId);
   const layer = svg('svg', { class: 'ink', 'aria-hidden': 'true', preserveAspectRatio: 'none',
     viewBox: [box.x, box.y / ratio, box.w, box.h / ratio].map((value) => value * INK_WIDTH).join(' ') });
   layer.dataset.page = pageId;
-  layer.append(...inkOf(cur, pageId).map(inkNode));
+  layer.append(...inkOf(song, pageId).map(inkNode));
   return layer;
 }
 
@@ -5570,22 +5569,29 @@ function renderPracticeLists() {
   $('#drill-restore').textContent = '지운 기본 연습 다시 꺼내기';
   $('#drill-library').open = exercises.basic;
   $('#weak-section').hidden = side !== 'kit' || !weakSongs().length;
-  void renderWeakItems();
+  weakItemSongs = renderWeakItems();
 }
 
 let weakRender = 0;
+let weakItemSongs;
+
+const weakRanges = (song, bars, points) => weakSections(weakBars(bars, song.pageIds, points));
+function weakNumbers(song, bars) {
+  const laid = { song, bars };
+  layoutLines(laid);
+  return laid.lines.flatMap(({ nums }) => nums);
+}
+
 async function renderWeakItems() {
   const render = ++weakRender;
   const groups = await Promise.all(weakSongs().map(async (item) => {
     try {
       const { song, bars } = await repo.load(item.song.id);
-      const laid = { song, bars };
-      layoutLines(laid);
-      const numbers = laid.lines.flatMap(({ nums }) => nums);
+      const numbers = weakNumbers(song, bars);
       const pageIds = song.pageIds;
       // 저장 중일 수 있어 목록의 표시를 쓴다.
       const points = item.song.loop.weak ?? [];
-      return weakSections(weakBars(bars, pageIds, points)).map((range, at) => {
+      const rows = weakRanges(song, bars, points).map((range, at) => {
         const name = rangeName(range, numbers);
         const button = element('button', { type: 'button' },
           element('b', { textContent: song.title }), element('small', { textContent: name }));
@@ -5596,12 +5602,14 @@ async function renderWeakItems() {
           toast(`‘${song.title}’ ${name}를 약한 부분에서 뺐습니다.`, () => void saveWeak(item, bars, points));
         });
       });
+      return { item, rows };
     } catch (error) {
       console.error('약한 부분을 읽지 못했습니다.', error);
-      return [];
+      return { item, rows: [] };
     }
   }));
-  if (render === weakRender) $('#weak-items').replaceChildren(...groups.flat());
+  if (render === weakRender) $('#weak-items').replaceChildren(...groups.flatMap(({ rows }) => rows));
+  return groups.filter(({ rows }) => rows.length).map(({ item }) => item);
 }
 
 async function saveWeak(item, bars, weak) {
@@ -5646,7 +5654,7 @@ on('#drill-restore', 'click', () => {
   renderPracticeLists();
 });
 
-/* ---------- 골라서 이어 치기 ---------- */
+/* ---------- 연습 시작 ---------- */
 const chainDialog = $('#chain-dialog');
 const chainKey = 'drum-practice.chain-settings';
 const chainFirstBpm = 100;
@@ -5660,6 +5668,7 @@ const chainSettings = {
     ? savedChain.bpm : chainFirstBpm,
 };
 let chainPicked = [];
+let chainChoices = [];
 let chain = null;
 
 const chainModeName = (mode) => chainModes.find(({ dataset }) => dataset.mode === mode).textContent;
@@ -5694,33 +5703,39 @@ on('#chain-bpm', 'change', ({ target }) => {
 });
 on('#chain-bpm', 'keydown', (event) => { if (event.key === 'Enter' && !event.isComposing) event.target.blur(); });
 
-function chainChoices() {
-  const side = exercises.side === 'kit' ? 'kit' : 'pad';
-  return [
-    ...savedExercises(side).map((item) => ({ key: item.song.id, name: item.song.title, bpm: item.song.tempo?.bpm, item })),
-    ...shownPresets(side).map((index) => ({ key: presetKey(side, index), name: drillName(presetWorks[side], index), bpm: presetWorks[side].list[index].bpm, drill: presetWorks[side].list[index] })),
-  ];
+const chainSong = (item) => ({ key: item.song.id, name: item.song.title, bpm: item.song.tempo?.bpm, item });
+const chainOrder = (key) => chainPicked.indexOf(key) + 1;
+
+function renderChainGroup(group, choices) {
+  const list = $(`#chain-${group}`);
+  list.parentElement.hidden = !choices.length;
+  list.replaceChildren(...choices.map(({ key, name, bpm }) => {
+    const button = element('button', { type: 'button', ariaPressed: 'false' },
+      element('b', { textContent: name }), element('small', { textContent: bpm ? `${Math.round(bpm)} BPM` : '− BPM' }));
+    button.addEventListener('click', () => {
+      chainPicked = chainOrder(key) ? chainPicked.filter((picked) => picked !== key) : [...chainPicked, key];
+      showStatus($('#chain-status'));
+      renderChainOrder();
+    });
+    const row = element('li', {}, button, element('span', { className: 'order' }));
+    row.dataset.choice = key;
+    return row;
+  }));
 }
 
-function renderChain() {
-  $('#chain-items').replaceChildren(...chainChoices().map((choice) => {
-    const order = chainPicked.indexOf(choice.key);
-    const button = element('button', { type: 'button', ariaPressed: String(order >= 0) },
-      element('b', { textContent: choice.name }), element('small', { textContent: choice.bpm ? `${Math.round(choice.bpm)} BPM` : '− BPM' }));
-    button.addEventListener('click', () => {
-      chainPicked = order < 0 ? [...chainPicked, choice.key] : chainPicked.filter((key) => key !== choice.key);
-      renderChain();
-    });
-    return element('li', {}, button, element('span', { className: 'order', textContent: order < 0 ? '' : order + 1 }));
-  }));
-  $('#chain-start').disabled = !chainPicked.length;
-  $('#chain-start').textContent = chainPicked.length ? `${chainPicked.length}개 이어 치기` : '이어 치기';
+function renderChainOrder() {
+  for (const row of $('#chain-items').querySelectorAll('li')) {
+    const order = chainOrder(row.dataset.choice);
+    row.firstElementChild.ariaPressed = Boolean(order);
+    row.lastElementChild.textContent = order || '';
+  }
+  $('#chain-start').textContent = chainPicked.length ? `${chainPicked.length}개 시작` : '전체 시작';
 }
 
 // 메트로놈만 칠 때는 고른 빠르기로 마디와 악보를 같은 박에 맞춘다.
 const chainGrid = (bars, from, span) => bars.map(({ pageId }, i) => ({ pageId, start: from + i * span }));
 
-async function chainPart(choice, run, context) {
+async function chainParts(choice, run, context) {
   const { mode, fixed } = run.settings;
   const target = fixed ? run.settings.bpm : null;
   if (choice.drill) {
@@ -5738,43 +5753,83 @@ async function chainPart(choice, run, context) {
     const beats = beatsOf(drill.meter);
     const span = beats * 60 / bpm;
     const bars = chainGrid(drill.bars, LEAD, span);
-    return { ...choice, bpm, beats, bars, buffer, from: LEAD, end: LEAD + bars.length * span, rate: 1,
-      papers: new Map([[undefined, paper]]) };
+    return [{ ...choice, bpm, beats, bars, buffer, from: LEAD, end: LEAD + bars.length * span, rate: 1,
+      papers: new Map([[undefined, paper]]) }];
   }
   const { song, assets, bars: savedBars } = await repo.load(choice.item.song.id);
   if (chain !== run) return;
   const byId = new Map(assets.map((asset) => [asset.id, asset]));
   const beats = song.tempo?.beats ?? 4;
-  let { tempo } = song;
-  let bars = savedBars;
-  let from = 0, end, rate = 1, looper;
-  let bpm = target ?? tempo?.bpm;
-  if (mode === 'click') {
-    bpm ??= clickBpm({ tempo, lines: linesOf(bars, Infinity), bars }, beats, bars.at(-1).end);
-    if (!(Number.isFinite(bpm) && bpm > 0)) bpm = click.bpm;
-    const span = beats * 60 / bpm;
-    bars = chainGrid(bars, from, span);
-    end = bars.length * span;
-    tempo = null;
+  const ranges = choice.weak ? weakRanges(song, savedBars, choice.item.song.loop.weak ?? [])
+    : [{ first: 0, last: savedBars.length - 1 }];
+  if (!ranges.length) return [];
+  const papers = new Map();
+  const pages = [];
+  const numbers = choice.weak ? weakNumbers(song, savedBars) : [];
+  if (choice.weak) {
+    const ids = new Set(ranges.flatMap(({ first, last }) => savedBars.slice(first, last + 1).map(({ pageId }) => pageId)));
+    const pageAssets = await sheetPageImages(song, byId);
+    if (chain !== run) return;
+    for (const asset of pageAssets.filter(({ id }) => ids.has(id))) {
+      const page = await readPage(asset);
+      if (chain !== run) {
+        URL.revokeObjectURL(page.image.src);
+        return;
+      }
+      run.urls.push(page.image.src);
+      pages.push(page);
+    }
   } else {
-    looper = createLooper({ onStop: () => chainFailed(run) });
-    run.loopers.push(looper);
-    if (!await looper.load(byId.get(song.mediaId).blob)) throw new Error();
-    if (chain !== run) return;
-    const original = clickBpm({ tempo, lines: linesOf(bars, looper.duration), bars }, beats, looper.duration);
-    bpm = target ?? original;
-    rate = bpm / original;
-    from = bars[0].start;
-    end = endSec(bars, bars.length - 1, looper.duration);
-    if (!await looper.prepare({ a: from, b: end, rate, loop: false })) throw new Error();
-    if (chain !== run) return;
+    for (const id of song.pageIds) {
+      const src = URL.createObjectURL(byId.get(id).blob);
+      run.urls.push(src);
+      papers.set(id, element('img', { alt: '연습 악보', src }));
+    }
   }
-  const papers = new Map(song.pageIds.map((id) => {
-    const src = URL.createObjectURL(byId.get(id).blob);
-    run.urls.push(src);
-    return [id, element('img', { alt: '연습 악보', src })];
-  }));
-  return { ...choice, bpm, beats, bars, from, end, rate, tempo, looper, papers };
+  const decoded = new WeakMap();
+  const parts = [];
+  let original;
+  for (const range of ranges) {
+    const { first, last } = range;
+    let bars = savedBars.slice(first, last + 1);
+    const weakPapers = choice.weak ? bars.map((bar, i) => {
+      const paper = crop(bar, undefined, pages.find(({ id }) => id === bar.pageId));
+      paper.firstElementChild.alt = `${numbers[first + i]}번 마디 악보`;
+      paper.append(inkLayer(bar.pageId, bar, { song, pages }));
+      return paper;
+    }) : null;
+    let from = 0, end, rate = 1, looper;
+    let bpm = target ?? song.tempo?.bpm;
+    if (mode === 'click') {
+      if (bpm == null) {
+        original ??= clickBpm({ lines: linesOf(savedBars, Infinity), bars: savedBars }, beats, savedBars.at(-1).end);
+        bpm = original;
+      }
+      if (!(Number.isFinite(bpm) && bpm > 0)) bpm = click.bpm;
+      const span = beats * 60 / bpm;
+      bars = chainGrid(bars, from, span);
+      end = bars.length * span;
+    } else {
+      looper = createLooper({ onStop: () => chainFailed(run) });
+      run.loopers.push(looper);
+      if (!await looper.load(byId.get(song.mediaId).blob, decoded)) throw new Error();
+      if (chain !== run) return;
+      const { duration } = looper;
+      original ??= clickBpm({ tempo: song.tempo, lines: linesOf(savedBars, duration), bars: savedBars }, beats, duration);
+      bpm = target ?? original;
+      rate = bpm / original;
+      from = bars[0].start;
+      end = endSec(savedBars, last, duration);
+      if (choice.weak) bars[bars.length - 1] = { ...bars.at(-1), end };
+      if (!await looper.prepare({ a: from, b: end, rate, loop: false })) throw new Error();
+      if (chain !== run) return;
+    }
+    const tempo = mode !== 'click' && first === 0 ? song.tempo : null;
+    const weakName = choice.weak ? rangeName(range, numbers) : '';
+    const pass = choice.weak ? passName(numbers, first) : '';
+    parts.push({ ...choice, bpm, beats, bars, from, end, rate, tempo, looper, papers, weakPapers, weakName, pass });
+  }
+  return parts;
 }
 
 function stopChain() {
@@ -5799,15 +5854,17 @@ function chainFailed(run) {
   showStatus($('#chain-status'), '소리를 준비하지 못했습니다. 다시 시도해 주세요.', 'error');
 }
 
+const chainEmpty = () => showStatus($('#chain-status'), '전체로 시작할 지정한 연습이나 약한 부분이 없습니다.');
+
 async function startChain() {
-  if (chain) return;
+  if (chain || $('#chain-start').disabled) return;
+  const choices = chainPicked.length ? chainPicked.map((key) => chainChoices.find((choice) => choice.key === key))
+    : chainChoices.filter((choice) => !choice.basic);
+  if (!choices.length) return chainEmpty();
   if (document.activeElement === $('#chain-bpm')) $('#chain-bpm').blur();
   stopPreview();
   stopClickSheet();
-  const available = chainChoices();
-  const choices = chainPicked.map((key) => available.find((choice) => choice.key === key)).filter(Boolean);
-  if (!choices.length) return;
-  const run = chain = { settings: { ...chainSettings }, sources: [], loopers: [], urls: [], parts: [], at: -1, start: Infinity };
+  const run = chain = { settings: { ...chainSettings }, sources: [], loopers: [], urls: [], parts: [], total: 0, at: -1, start: Infinity };
   const { mode } = run.settings;
   showStatus($('#chain-status'));
   $('#chain-pick').hidden = true;
@@ -5822,9 +5879,15 @@ async function startChain() {
     if (chain !== run) return;
     const context = audio();
     for (const choice of choices) {
-      const part = await chainPart(choice, run, context);
+      const parts = await chainParts(choice, run, context);
       if (chain !== run) return;
-      run.parts.push(part);
+      if (!parts.length) continue;
+      run.total++;
+      run.parts.push(...parts.map((part) => ({ ...part, order: run.total })));
+    }
+    if (!run.total) {
+      stopChain();
+      return chainEmpty();
     }
     const first = run.parts[0];
     const { length, times } = countIn(first.bars, first.beats, first.from, first.end, first.tempo);
@@ -5881,7 +5944,7 @@ async function startChain() {
     if (started.includes(false)) return chainFailed(run);
     chainLabel($('#chain-count-info'), run, 0);
     $('#chain-count-info').hidden = false;
-    $('#chain-paper').replaceChildren(first.papers.get(first.bars[0].pageId));
+    $('#chain-paper').replaceChildren(chainPaper(first, 0));
     run.start = start;
     showChain();
   } catch { chainFailed(run); }
@@ -5902,7 +5965,7 @@ function showChain() {
   for (const part of parts.slice(Math.max(0, chain.at), at < 0 ? parts.length : at)) note(chainEntry(part), 0, 1);
   if (at < 0) {
     stopChain();
-    return showStatus($('#chain-status'), '이어 치기를 마쳤습니다.');
+    return showStatus($('#chain-status'), '연습을 마쳤습니다.');
   }
   if (at !== chain.at) {
     chain.at = at;
@@ -5913,33 +5976,61 @@ function showChain() {
   const time = part.from + (now - part.start) * part.rate;
   const bar = Math.max(0, part.bars.findLastIndex(({ start }) => start <= time));
   const pageId = part.bars[bar].pageId;
-  const paper = part.papers.get(pageId);
+  const paper = chainPaper(part, bar);
   const sheet = $('#chain-paper');
   if (paper !== sheet.firstElementChild) {
     sheet.replaceChildren(paper);
     sheet.scrollTop = 0;
   }
-  const nextPage = part.bars.slice(bar + 1).find((next) => next.pageId !== pageId)?.start ?? part.end;
-  const next = Math.min(part.until, part.start + (nextPage - part.from) / part.rate);
+  const nextPaper = part.weakPapers ? part.bars[bar + 1] : part.bars.slice(bar + 1).find((next) => next.pageId !== pageId);
+  const next = Math.min(part.until, part.start + ((nextPaper?.start ?? part.end) - part.from) / part.rate);
   chain.timer = setTimeout(showChain, Math.max(4, (next - now) * 1000) + 10);
 }
 
+const chainPaper = (part, bar) => part.weakPapers?.[bar] ?? part.papers.get(part.bars[bar].pageId);
+
 function chainLabel(node, run, at) {
-  const { name, bpm } = run.parts[at];
-  node.replaceChildren(element('span', { textContent: `${at + 1}/${run.parts.length} · ` }),
-    element('span', { className: 'chain-name', textContent: name, title: name }),
+  const { name, bpm, order, weakName } = run.parts[at];
+  const label = weakName ? `${name} · ${weakName}` : name;
+  node.replaceChildren(element('span', { textContent: `${order}/${run.total} · ` }),
+    element('span', { className: 'chain-name', textContent: label, title: label }),
     element('span', { textContent: ` · ${Math.round(bpm)} BPM` }));
 }
 
-const chainEntry = ({ key, name, bpm }) => ({ id: key, name, bpm: Math.round(bpm) });
+const chainEntry = ({ key, item, name, bpm, weakName, pass }) => ({
+  id: weakName ? item.song.id : key, name, bpm: Math.round(bpm),
+  ...weakName && { bars: weakName, weak: true }, ...pass && { pass },
+});
 
-on('#chain-open', 'click', () => {
+on('#chain-open', 'click', async () => {
+  const side = exercises.side === 'kit' ? 'kit' : 'pad';
+  const presets = shownPresets(side).map((index) => {
+    const key = presetKey(side, index);
+    const drill = presetWorks[side].list[index];
+    return { key, name: drillName(presetWorks[side], index), bpm: drill.bpm, drill, basic: !exercises.starred.includes(key) };
+  });
+  const mine = [...savedExercises(side).map(chainSong), ...presets.filter((choice) => !choice.basic)];
+  const basic = presets.filter((choice) => choice.basic);
+  const choices = chainChoices = [...mine, ...basic];
+  const waiting = !$('#weak-section').hidden;
   chainPicked = [];
   showStatus($('#chain-status'));
   renderChainSettings();
-  renderChain();
+  renderChainGroup('mine', mine);
+  renderChainGroup('weak', []);
+  renderChainGroup('basic', basic);
+  renderChainOrder();
+  $('#chain-start').disabled = waiting;
   $('#chain-pick-body').scrollTop = 0;
   chainDialog.showModal();
+  if (!waiting) return;
+  const items = await weakItemSongs;
+  if (!chainDialog.open || chainChoices !== choices) return;
+  const weak = items.map((item) => ({ ...chainSong(item), key: `weak:${item.song.id}`, weak: true }));
+  chainChoices = [...mine, ...weak, ...basic];
+  renderChainGroup('weak', weak);
+  renderChainOrder();
+  $('#chain-start').disabled = false;
 });
 on('#chain-start', 'click', () => void startChain());
 on('#chain-stop', 'click', stopChain);

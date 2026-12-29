@@ -318,9 +318,11 @@ export function createLooper({ onWrap, onStop, onEnd, onStep }) {
   }
 
   return {
-    load(blob) {
+    load(blob, cache) {
       drop();
-      const mine = loading = decode(blob).then(buffer => {
+      const decoded = cache?.get(blob) ?? decode(blob);
+      cache?.set(blob, decoded);
+      const mine = loading = decoded.then(buffer => {
         if (loading !== mine) return false;
         song = buffer;
         return true;
