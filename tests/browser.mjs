@@ -6772,7 +6772,11 @@ async function compare() {
   if (width <= 600 && height > width) {
     assert.equal(photo.width, 2 * await run("document.querySelector('.drill-paper').clientWidth"));
   }
-  await tap('#compare-enlarge');
+  // 2배 원본은 가운데가 잘려 있으니 보이는 곳을 누른다.
+  const spot = await run(`(() => { const r = document.querySelector('#compare-enlarge').getBoundingClientRect(); return [r.x + 40, r.y + r.height / 2]; })()`);
+  assert.equal(await run(`document.elementFromPoint(${spot}).id`), 'compare-enlarge');
+  await mouse('mousePressed', spot);
+  await mouse('mouseReleased', spot);
   await until(compareVisible('#compare-full-page'));
   assert.match(await text('#compare-original-title'), /1쪽 · 1번째 줄/);
   assert.equal(await run(`document.querySelector('#compare-full-page span').style.top`), '22%');
