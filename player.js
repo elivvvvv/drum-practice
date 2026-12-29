@@ -9,14 +9,18 @@ const mixHelp = '이 음악은 메트로놈과 함께 들을 수 없습니다.';
 const volumeHelp = '소리를 내지 못했습니다. 전체 음량을 100%로 올리고 다시 재생해 주세요.';
 
 // 메트로놈의 박 번호와 곡 시각을 마디로 잇는다. 마디 사이 빈 시간은 없는 것으로 본다.
-export function beatMap(bars, beats, duration) {
+export function beatMap(bars, beats, duration, tempo = false) {
   const spans = bars.map(({ start }, i) => ({ start, length: endSec(bars, i, duration) - start }));
+  // BPM을 적은 곡의 0초에서 잘린 첫 마디는 앞이 지나간 온전한 마디로 센다.
+  if (tempo && spans[1] && spans[0].start === 0 && spans[0].length < spans[1].length - 1e-6) {
+    spans[0] = { start: spans[0].length - spans[1].length, length: spans[1].length };
+  }
   return {
     total: bars.length * beats,
     end: spans.at(-1).start + spans.at(-1).length,
     time(beat) {
       const i = Math.min(bars.length - 1, Math.max(0, Math.floor(beat / beats)));
-      return spans[i].start + spans[i].length * Math.min(1, Math.max(0, beat / beats - i));
+      return Math.max(0, spans[i].start + spans[i].length * Math.min(1, Math.max(0, beat / beats - i)));
     },
     beat(time) {
       const i = Math.max(0, spans.findLastIndex(({ start }) => start <= time + 1e-6));
@@ -190,7 +194,7 @@ export function createPlayer(video, { onTime, onCount, onLead, onRate, onStart, 
         clicks: clickTimes(plan.bars, plan.beats, video.duration, plan.split, plan.tempo), anchor: looper.anchor, from: sec, keepBars,
       });
     } else {
-      map = beatMap(plan.bars, plan.beats, video.duration);
+      map = beatMap(plan.bars, plan.beats, video.duration, plan.tempo);
       if (hasRange()) metronome.setLoop(map.beat(loop.a), map.beat(loop.b));
       else metronome.setLoop(null);
       clicks = metronome.start({ bpm: tempo(), beats: plan.beats, split: plan.split, from: map.beat(sec), at });

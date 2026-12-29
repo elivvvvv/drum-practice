@@ -3099,7 +3099,11 @@ function waveLimits({ index, start }, single) {
 // 그 줄만 옮긴다. 첫 줄은 첫 박이므로 첫 박을 옮기고 나머지는 제자리에 남긴다.
 function moveOneLine(index, by) {
   const followStart = atSyncStart();
-  if (!index) cur.first += by;
+  if (!index) {
+    cur.first += by;
+    // 첫 박을 되돌려도 나머지 줄은 밀리지 않게 원래 값도 옮긴다.
+    if (cur.origin.first != null) cur.origin = { ...cur.origin, first: cur.origin.first + by };
+  }
   cur.lines = cur.lines.map((line, i) => (index ? i === index : i > 0)
     ? { ...line, nudge: (line.nudge ?? 0) + (index ? by : -by) } : line);
   tune(followStart);
@@ -3444,7 +3448,7 @@ function resetStarts() {
   player.pause();
   cur.first = null;
   cur.changed = true;
-  cur.lines = cur.lines.map(({ bars, end, ...line }) => ({ ...line, start: null }));
+  cur.lines = cur.lines.map(({ bars, end, nudge, ...line }) => ({ ...line, start: null }));
   taps = [];
   fillFrom = defaultFillFrom();
   fillGroup = 0;
@@ -3970,11 +3974,12 @@ function headAt(bars, time) {
   const bar = bars[index];
   const end = durationKnown() ? endSec(bars, index, video.duration) : 0;
   const active = time >= bar.start - timeSlack() && time < end;
-  // 첫 박을 0초보다 조금 당겼으면 잘린 앞은 이미 지나간 것으로 친다. 한 박 넘게 짧으면 못갖춘마디라 그대로 둔다.
+  // 첫 박을 0초보다 당겼으면 잘린 앞은 이미 지나간 것으로 친다.
+  // 마디 하나짜리 첫 줄이나 좁게 인쇄된 첫 칸은 못갖춘마디라 칸 전체를 지나간다.
+  const pickup = (cur.written[0] ?? cur.song?.score?.lines[0])?.count === 1 || (bars[1] && bar.w < bars[1].w * 0.75);
   let from = bar.start;
-  if (!index && bar.start === 0 && cur.tempo && bars[1] && durationKnown()) {
-    const whole = endSec(bars, 1, video.duration) - bars[1].start;
-    if (whole > end && whole - end < whole / cur.tempo.beats * 0.9) from = end - whole;
+  if (!index && !pickup && bar.start === 0 && cur.tempo && bars[1] && durationKnown()) {
+    from = Math.min(0, end - (endSec(bars, 1, video.duration) - bars[1].start));
   }
   return { index, x: active ? bar.x + (bar.w * Math.max(0, time - from)) / (end - from) : null };
 }

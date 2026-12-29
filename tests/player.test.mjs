@@ -682,3 +682,10 @@ test('BPM을 적은 곡은 첫 박을 조금만 당겨도 잘린 첫 마디의 �
   const bars = [{ start: 0, end: null, joinsNext: true }, { start: 1.9, end: null, joinsNext: true }, { start: 3.9, end: 5.9, joinsNext: true }];
   assert.deepEqual(clickTimes(bars, 4, 10, 1, true).slice(0, 4).map(({ time }) => Math.round(time * 100) / 100), [0.4, 0.9, 1.4, 1.9]);
 });
+
+test('첫 박이 1초 앞이면 메트로놈만 들어도 첫 마디는 남은 두 박만 남은 간격으로 친다', () => {
+  const bars = [{ start: 0, end: null, joinsNext: true }, { start: 1, end: null, joinsNext: true }, { start: 3, end: 5, joinsNext: true }];
+  const map = beatMap(bars, 4, 10, true);
+  assert.deepEqual([map.beat(0), map.beat(1), map.time(3)], [2, 4, 0.5]);
+  assert.deepEqual(clickTimes(bars, 4, 10, 1, true).slice(0, 3).map(({ time, beat }) => [time, beat]), [[0, 2], [0.5, 3], [1, 0]]);
+});

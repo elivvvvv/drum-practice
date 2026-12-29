@@ -7307,6 +7307,9 @@ async function negativeFirst() {
   await run(`(() => { const input = document.querySelector('#first'); input.focus(); input.value = '-1'; input.blur(); })()`);
   assert.equal(await first(), '-1.00');
   near(await draft(), [0, 7, 15], 0.001);
+  // 0초 앞 반 마디는 이미 지나갔으므로 빨간 막대는 첫 마디(줄의 1/4) 한가운데에서 시작한다.
+  await at(0);
+  await until(`Math.abs(parseFloat(document.querySelector('#tuned-line .head').style.left) - 12.5) < 1`);
   await check('첫 박 마이너스');
   await tap('#step-next');
   await until(`!document.querySelector('#practice').hidden`);
@@ -7351,6 +7354,10 @@ async function holdBar() {
   await at(2.07);
   await hold(1, 0.5);
   near(await draft(), [one[0] + 0.55, one[1] + 0.05, one[2] + 0.05], 0.05);
+  // 첫 박 칸을 두 번 눌러 되돌려도 다른 줄은 밀리지 않는다.
+  const reset = await draft();
+  await tapTwice('#first');
+  near((await draft()).slice(1), reset.slice(1), 0.002);
   const held = await draft();
   await tap('#step-next');
   await until(`!document.querySelector('#practice').hidden`);
