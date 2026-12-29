@@ -7407,7 +7407,7 @@ async function photoRedraw() {
   await mouse('mouseMoved', ends[1]);
   await mouse('mouseReleased', ends[1]);
   assert.equal(await text('#sheet-selected-count'), '2마디');
-  await click('#sheet-warning-count');
+  await run(`document.querySelector('#sheet-warnings').open = true`);
   const from = await center('#sheet-warning-list li:first-child .selection-handle');
   const to = await center('#sheet-warning-list li:last-child .selection-handle');
   const finger = (type, point) => send('Input.dispatchTouchEvent', { type, touchPoints: point ? [{ x: point[0], y: point[1] }] : [] });
