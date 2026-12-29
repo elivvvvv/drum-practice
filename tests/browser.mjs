@@ -2609,13 +2609,16 @@ async function weakDrag() {
     const b = await center(bar(to));
     await put(touch, 'Pressed', a);
     await put(touch, 'Moved', [a[0] + 5, a[1]]);
+    await wait(150);
     await during('threshold');
     // 같은 마디 안에서 10px를 넘긴 뒤 줄 사이로 나가도 그 마디를 유지한다.
     const gap = [a[0], (a[1] + b[1]) / 2];
     await put(touch, 'Moved', [a[0] + 16, a[1]]);
     await put(touch, 'Moved', gap);
+    await wait(150);
     await during('gap');
     await put(touch, 'Moved', b);
+    await wait(150);
     await during('end');
     if (cancel && touch) await send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
     else {
@@ -4475,7 +4478,7 @@ async function jumpPreview() {
   })()`);
   const jumps = await run('scoreJumps');
   assert.deepEqual(jumps, { repeat: [6, 1, 13], ds: [12, 1, 37], coda: [7, 18, 51], dc: [20, 1, 57] });
-  await resize(820, 1180);
+  await resize(1180, 820);
   await open();
   await openSong(title);
   await practiceReady();
