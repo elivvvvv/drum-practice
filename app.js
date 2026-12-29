@@ -6897,7 +6897,7 @@ function compareWidth(drill, zoom = compareZoom(drill)) {
   const photo = $('#sheet-reference canvas');
   const width = drillPaper.clientWidth;
   const limit = drill.bars.length <= 2 && photo.height
-    ? innerHeight * .27 * photo.width / photo.height * zoom / defaultCompareZoom(drill) : Infinity;
+    ? innerHeight * .17 * photo.width / photo.height * zoom / defaultCompareZoom(drill) : Infinity;
   return Math.floor(Math.min(1320, width * zoom, limit));
 }
 const compareOriginal = $('#compare-original');

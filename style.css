@@ -1083,7 +1083,7 @@ body:has(#click-dialog[open]:not(.practice)) .bottom-nav {
 @media (max-width: 600px) {
   .sheet-compare :is(#chart-pages, #drill-note) { font-size: .875rem; }
   #drills.sheet-compare #drill-review { row-gap: 6px; }
-  #drills.sheet-compare .drill-paper { height: 27dvh; }
+  #drills.sheet-compare .drill-paper { height: 30dvh; }
 }
 @media (min-width: 700px) and (orientation: portrait) {
   .sheet-compare #drill-edit { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
