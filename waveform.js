@@ -40,6 +40,7 @@ export function createWaveform(root, controls) {
   const position = (sec, width, time = controls.time()) => width * (0.5 + (sec - time) / WINDOW_SEC);
   const seconds = (sec) => `${sec.toFixed(2)}초`;
   const changes = (marker) => gesture?.marker && (gesture.together || gesture.marker.index === marker.index);
+  const held = (marker) => Boolean(gesture?.held) && gesture.marker.index === marker.index;
   const offset = () => gesture?.marker ? gesture.start - gesture.marker.start : 0;
 
   function paint() {
@@ -96,6 +97,7 @@ export function createWaveform(root, controls) {
       const x = position(start, width, time);
       const label = nodes.get(marker.index);
       label.hidden = x < 0 || x > width;
+      label.classList.toggle('held', held(marker));
       if (label.hidden) continue;
       label.style.left = `${clamp(x, 22, width - 22)}px`;
       const now = seconds(start);
@@ -103,10 +105,22 @@ export function createWaveform(root, controls) {
         label.setAttribute('aria-valuetext', now);
         label.setAttribute('aria-valuenow', start.toFixed(2));
       }
+      if (held(marker)) continue;
       ctx.moveTo(x, 25);
       ctx.lineTo(x, height);
     }
     ctx.stroke();
+    const one = markers.find(held);
+    if (one) { // 꾹 누른 막대만 굵은 흰색으로 그린다.
+      const x = position(gesture.start, width, time);
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(x, 25);
+      ctx.lineTo(x, height);
+      ctx.stroke();
+      ctx.lineWidth = 2;
+    }
     ctx.strokeStyle = '#ff8185';
     ctx.beginPath();
     ctx.moveTo(width / 2, 0);
@@ -121,11 +135,13 @@ export function createWaveform(root, controls) {
     const current = gesture;
     gesture = undefined;
     value.hidden = true;
+    clearTimeout(current?.timer);
+    for (const node of nodes.values()) node.classList.remove('held');
     if (current && root.hasPointerCapture(current.id)) root.releasePointerCapture(current.id);
   }
 
-  function updateMarker(marker, start) {
-    const [min, max] = controls.limits(marker);
+  function updateMarker(marker, start, single) {
+    const [min, max] = controls.limits(marker, single);
     return clamp(start, min, max);
   }
 
@@ -164,6 +180,12 @@ export function createWaveform(root, controls) {
       controls.pause();
       value.textContent = seconds(marker.start);
       value.hidden = false;
+      // 움직이지 않고 0.4초 누르면 이 막대만 옮긴다.
+      gesture.timer = setTimeout(() => {
+        Object.assign(gesture, { held: true, together: false, start: marker.start });
+        value.textContent = seconds(marker.start);
+        paint();
+      }, 400);
     }
     paint();
   });
@@ -173,7 +195,8 @@ export function createWaveform(root, controls) {
     if (gesture?.id !== event.pointerId) return;
     const by = (event.clientX - gesture.x) * gesture.secPerPixel;
     if (gesture.marker) {
-      gesture.start = updateMarker(gesture.marker, gesture.marker.start + by);
+      if (!gesture.held && moved(event)) clearTimeout(gesture.timer);
+      gesture.start = updateMarker(gesture.marker, gesture.marker.start + by, gesture.held);
       value.textContent = seconds(gesture.start);
       paint();
     } else if (gesture.seeking || moved(event)) {
@@ -184,10 +207,10 @@ export function createWaveform(root, controls) {
 
   function end(event, commit) {
     if (gesture?.id !== event.pointerId) return;
-    const { marker, start, wasPlaying, seeking, at, time, x, secPerPixel } = gesture;
+    const { marker, start, wasPlaying, seeking, at, time, x, secPerPixel, held: single } = gesture;
     const dragged = moved(event);
     cancel();
-    if (marker && commit) controls.move(marker, start);
+    if (marker && commit) controls.move(marker, start, single);
     if (!marker && commit && !seeking) {
       if (dragged) controls.seek(time - (event.clientX - x) * secPerPixel);
       else controls.place(at);
@@ -195,6 +218,7 @@ export function createWaveform(root, controls) {
     if (wasPlaying) controls.resume(Math.max(0, (commit ? start : marker.start) - 1));
     paint();
   }
+  root.addEventListener('contextmenu', (event) => event.preventDefault()); // 길게 누르기 메뉴
   root.addEventListener('pointerup', (event) => end(event, true));
   root.addEventListener('pointercancel', (event) => end(event, false));
   root.addEventListener('lostpointercapture', (event) => end(event, false));

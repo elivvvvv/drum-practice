@@ -7257,6 +7257,102 @@ async function noAudio() {
     : localStorage.setItem('drum-practice.log', previousAudioLog)`);
 }
 
+async function seedGrid(title, starts) {
+  await run(`(async () => {
+    const repo = await (await import('./db.js')).openRepo();
+    const page = { id: crypto.randomUUID(), mime: 'image/png', blob: await makePage(1) };
+    const media = { id: crypto.randomUUID(), mime: 'audio/mpeg', blob: makeSound(40) };
+    const lines = ${JSON.stringify(starts)}.map((start, i) => ({ pageId: page.id, x: .05, y: .1 + i * .2, w: .9, h: .1, count: 4, start }));
+    const song = { id: crypto.randomUUID(), title: '${title}', pageIds: [page.id], mediaId: media.id,
+      loop: { a: null, b: null, rate: 1, prepSec: 0 }, tempo: { bpm: 120, beats: 4 }, draft: { lines } };
+    await repo.addAll([{ song, assets: [page, media], bars: [] }]);
+  })()`);
+  await open();
+  await openSong(title);
+  await ready();
+  await waveReady();
+}
+
+async function negativeFirst() {
+  const title = '첫 박이 0초보다 앞인 곡';
+  await seedGrid(title, [0, 8, 16]);
+  const draft = async () => (await stored(title)).song.draft.lines.map(({ start }) => start);
+  const first = () => run(`document.querySelector('#first').value`);
+  await at(0.02);
+  const from = await center(wavePoint(1));
+  const to = [from[0] - 0.5 * await run(`document.querySelector('#sync-wave').clientWidth`) / 12, from[1]];
+  await mouse('mousePressed', from);
+  await mouse('mouseMoved', to);
+  await mouse('mouseReleased', to);
+  await wait(60);
+  assert.equal(await startAt(1) < -0.4, true, '첫 막대를 0초 앞으로 끈다');
+  near(await draft(), [0, 7.5, 15.5], 0.05);
+  const dragged = Number(await first());
+  await tap('#first-less');
+  near([Number(await first())], [dragged - 0.05], 0.011);
+  assert.equal(await run(`document.querySelector('#first').getAttribute('inputmode') || ''`), '', '빼기 글쇠가 있는 글자판');
+  await run(`(() => { const input = document.querySelector('#first'); input.focus(); input.value = '-1'; input.blur(); })()`);
+  assert.equal(await first(), '-1.00');
+  near(await draft(), [0, 7, 15], 0.001);
+  await check('첫 박 마이너스');
+  await tap('#step-next');
+  await until(`!document.querySelector('#practice').hidden`);
+  near((await stored(title)).bars.map(({ start }) => start).sort((a, b) => a - b).slice(0, 3), [0, 1, 3], 0.002);
+  await tap('#open-fix');
+  await tap('#fix-sync');
+  await ready();
+  assert.equal(await first(), '-1.00');
+  await tap('#step-back');
+  await tap('#back-to-songs');
+}
+
+async function holdBar() {
+  const title = '막대 하나만 옮기는 곡';
+  await seedGrid(title, [2, 10, 18]);
+  const draft = async () => (await stored(title)).song.draft.lines.map(({ start }) => start);
+  const hold = async (no, seconds) => {
+    const from = await center(wavePoint(no));
+    const width = await run(`document.querySelector('#sync-wave').clientWidth`);
+    const to = [from[0] + seconds * width / 12, from[1]];
+    await mouse('mousePressed', from);
+    await wait(500);
+    assert.equal(await run(`document.querySelector('${wavePoint(no)}').classList.contains('held')`), true);
+    await mouse('mouseMoved', to);
+    await check('막대 꾹 누르기');
+    await mouse('mouseReleased', to);
+    await wait(60);
+    assert.equal(await run(`document.querySelector('#sync-wave .held') === null`), true);
+  };
+  await at(10.02);
+  await hold(2, 1);
+  near(await draft(), [2, 11, 18], 0.05);
+  assert.equal(await waveToast(), '2번째 줄만 옮겼습니다.');
+  const one = await draft();
+  await tap('#first-more');
+  near(await draft(), one.map((start) => start + 0.05), 0.002);
+  await tap('#step-exit');
+  await openSong(title);
+  await ready();
+  await waveReady();
+  near(await draft(), one.map((start) => start + 0.05), 0.002);
+  await at(2.07);
+  await hold(1, 0.5);
+  near(await draft(), [one[0] + 0.55, one[1] + 0.05, one[2] + 0.05], 0.05);
+  const held = await draft();
+  await tap('#step-next');
+  await until(`!document.querySelector('#practice').hidden`);
+  await tap('#open-fix');
+  await tap('#fix-sync');
+  await ready();
+  await waveReady();
+  await tap('#first-less');
+  await tap('#step-next');
+  await until(`!document.querySelector('#practice').hidden`);
+  const starts = (await stored(title)).bars.map(({ start }) => start).sort((a, b) => a - b);
+  near([starts[0], starts[4], starts[8]], held.map((start) => start - 0.05), 0.002);
+  await tap('#back-to-songs');
+}
+
 let failed;
 try {
   await send('Runtime.enable');
@@ -7265,7 +7361,7 @@ try {
   await resize(width, height);
   await open();
   await touchSettings();
-  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, searchAndReplace, printedSong, marks, noAudio, photoRedraw, autoFirst].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, negativeFirst, holdBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, searchAndReplace, printedSong, marks, noAudio, photoRedraw, autoFirst].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }

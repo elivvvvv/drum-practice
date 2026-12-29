@@ -322,3 +322,14 @@ test('들어가기 전 한 마디: 마디 가운데는 그 마디 처음부터, 
   assert.ok(Math.abs(near.length - 1.7) < 1e-9); // 다음 박은 0.5초
   assert.deepEqual(countIn(bars, 4, 0, 20), { from: 0, length: 2, times: [0, 0.5, 1, 1.5] });
 });
+
+test('따로 옮긴 줄의 nudge는 첫 박을 옮겨도 남고, 첫 박을 다시 읽어도 같다', () => {
+  const tempo = { bpm: 120, beats: 4 };
+  const lines = [{ count: 4 }, { count: 4, nudge: 0.5 }, { count: 4 }];
+  const timed = timeLines(lines, -0.5, tempo);
+  assert.deepEqual(timed.map(({ start }) => start), [0, 8, 15.5]);
+  assert.equal(timed[0].lead, -0.5);
+  assert.equal(firstOf(timed, tempo), -0.5);
+  assert.equal(firstOf([{ count: 4, start: null }], tempo), null);
+  assert.deepEqual(timeLines(timed, 0.5, tempo).map(({ start }) => start), [0.5, 9, 16.5]);
+});

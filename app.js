@@ -816,7 +816,7 @@ async function openSong(item, button, addAudio = false) {
       const starts = song.draft?.lines ?? [];
       cur.written = asWritten(song.score?.lines ?? starts);
       const rows = perform(cur);
-      cur.lines = rows.length === starts.length ? rows.map((row, i) => ({ ...row, start: starts[i].start })) : rows;
+      cur.lines = rows.length === starts.length ? rows.map((row, i) => ({ ...row, start: starts[i].start, ...starts[i].nudge && { nudge: starts[i].nudge } })) : rows;
       cur.first = firstOf(starts, cur.tempo);
       cur.manual = !cur.tempo && cur.lines.some(({ start }) => start !== null);
       retime(cur);
@@ -1598,8 +1598,8 @@ function moveStarts(song, written, { again = song.again, reorder = false, widths
   Object.assign(song, { written, again });
   const rows = perform(song);
   const same = (a, b) => a?.id === b?.id && a?.played.join() === b?.played.join();
-  const keep = (row, { start, end, first, lead, bars, cells }) => {
-    const next = { ...row, start, ...end !== undefined && { end }, ...widthsOnly && first !== undefined && { first }, ...widthsOnly && lead && { lead } };
+  const keep = (row, { start, end, first, lead, nudge, bars, cells }) => {
+    const next = { ...row, start, ...nudge && { nudge }, ...end !== undefined && { end }, ...widthsOnly && first !== undefined && { first }, ...widthsOnly && lead && { lead } };
     if (bars) next.bars = bars.map((bar, i) => {
       const { x, y, w, h } = row.cells[i];
       const old = cells[i];
@@ -1646,10 +1646,17 @@ function layoutLines(song) {
   const timed = read(rows.map(({ count }) => count));
   song.lines = rows.map((row, i) => ({ ...row, start: timed[i].start, end: known ? timed[i].end : null, first: timed[i].first, bars: timed[i].bars }));
   song.first = firstOf(song.bars, song.tempo);
+  if (!song.tempo || song.first === null) return;
+  // 따로 옮긴 줄은 BPM 자리와의 차이를 기억해 첫 박을 옮겨도 함께 간다.
+  const grid = timeLines(song.lines, song.first, song.tempo);
+  song.lines = song.lines.map((line, i) => {
+    const nudge = line.start - grid[i].start;
+    return line.start > 0 && Math.abs(nudge) > 0.005 ? { ...line, nudge } : line;
+  });
 }
 
 const draftOf = (lines) => ({
-  lines: lines.map(({ pageId, x, y, w, h, count, start }) => ({ pageId, x, y, w, h, count, start })),
+  lines: lines.map(({ pageId, x, y, w, h, count, start, nudge }) => ({ pageId, x, y, w, h, count, start, ...nudge && { nudge } })),
 });
 
 async function saveSong() {
@@ -3042,7 +3049,7 @@ function renderSyncWave() {
   const done = !$('#sync-first').hidden;
   const host = done ? $('#sync-first') : $('#sync-tap').hidden ? $('#sync-ready') : $('#sync-tap');
   const markers = cur.lines.flatMap(({ start, no }, index) =>
-    start !== null && (done || taps.includes(index)) ? [{ start, no, index }] : []);
+    start !== null && (done || taps.includes(index)) ? [{ start: cur.lines[index].lead ?? start, no, index }] : []);
   const ticks = [];
   if (done) {
     let bar = 0;
@@ -3070,12 +3077,17 @@ function placeWavePoint(time) {
   else toast('BPM을 먼저 적어 주세요.');
 }
 
-function waveLimits({ index, start }) {
+function waveLimits({ index, start }, single) {
   if (!durationKnown()) return [start, start];
-  if (cur.tempo) {
+  if (cur.tempo && !single) {
     const last = cur.lines.at(-1).start;
-    if (index === 0 && cur.first < 0) return [start, start]; // 짧은 첫 마디는 다음 막대로 맞춘다.
-    return [Math.max(0, start - cur.first + lowestFirst(cur.tempo)), Math.max(start, start + video.duration - last - 0.001)];
+    return [start - cur.first + lowestFirst(cur.tempo), Math.max(start, start + video.duration - last - 0.001)];
+  }
+  if (cur.tempo) {
+    const at = (line) => line.lead ?? line.start;
+    const min = index ? at(cur.lines[index - 1]) + 0.5 : lowestFirst(cur.tempo);
+    const max = index + 1 < cur.lines.length ? at(cur.lines[index + 1]) - 0.5 : video.duration - 0.001;
+    return min <= max ? [min, max] : [start, start];
   }
   const before = cur.lines.slice(0, index).findLast((line) => line.start !== null);
   const after = cur.lines.slice(index + 1).find((line) => line.start !== null);
@@ -3084,10 +3096,23 @@ function waveLimits({ index, start }) {
   return min <= max ? [min, max] : [start, start];
 }
 
-function moveWavePoint({ index, no, start }, time) {
+// 그 줄만 옮긴다. 첫 줄은 첫 박이므로 첫 박을 옮기고 나머지는 제자리에 남긴다.
+function moveOneLine(index, by) {
+  const followStart = atSyncStart();
+  if (!index) cur.first += by;
+  cur.lines = cur.lines.map((line, i) => (index ? i === index : i > 0)
+    ? { ...line, nudge: (line.nudge ?? 0) + (index ? by : -by) } : line);
+  tune(followStart);
+  void saveDraft();
+}
+
+function moveWavePoint({ index, no, start }, time, single) {
   if (start === time) return;
   const restore = syncUndo();
-  if (cur.tempo) {
+  if (cur.tempo && single) {
+    moveOneLine(index, time - start);
+    toast(`${no}번째 줄만 옮겼습니다.`, restore);
+  } else if (cur.tempo) {
     moveFirst(cur.first + (time - start));
     anchorBars = barsBefore(index);
     toast('모든 줄을 함께 옮겼습니다.', restore);
@@ -3194,7 +3219,10 @@ function tune(followStart) {
 function changeTempo() {
   const followStart = atSyncStart();
   const bpm = $('#bpm').valueAsNumber;
-  cur.tempo = bpm >= 30 && bpm <= 300 ? { bpm, beats } : null;
+  const tempo = bpm >= 30 && bpm <= 300 ? { bpm, beats } : null;
+  // BPM을 바꾸면 모든 줄을 다시 맞추므로 따로 옮긴 값은 버린다.
+  if (tempo?.bpm !== cur.tempo?.bpm || tempo?.beats !== cur.tempo?.beats) cur.lines = cur.lines.map(({ nudge, ...line }) => line);
+  cur.tempo = tempo;
   if (cur.tempo) cur.manual = false;
   tune(followStart);
 }
@@ -3942,7 +3970,13 @@ function headAt(bars, time) {
   const bar = bars[index];
   const end = durationKnown() ? endSec(bars, index, video.duration) : 0;
   const active = time >= bar.start - timeSlack() && time < end;
-  return { index, x: active ? bar.x + (bar.w * Math.max(0, time - bar.start)) / (end - bar.start) : null };
+  // 첫 박을 0초보다 조금 당겼으면 잘린 앞은 이미 지나간 것으로 친다. 한 박 넘게 짧으면 못갖춘마디라 그대로 둔다.
+  let from = bar.start;
+  if (!index && bar.start === 0 && cur.tempo && bars[1] && durationKnown()) {
+    const whole = endSec(bars, 1, video.duration) - bars[1].start;
+    if (whole > end && whole - end < whole / cur.tempo.beats * 0.9) from = end - whole;
+  }
+  return { index, x: active ? bar.x + (bar.w * Math.max(0, time - from)) / (end - from) : null };
 }
 
 function hitBar(bar, box, num, index) {
@@ -6454,6 +6488,7 @@ function redrawnBundle(edit, printed, pages) {
   const ready = matched && bars.length;
   const lines = (matched ? rows : expand(score.lines, again)).map((row, i) => ({
     ...row, start: matched ? draft?.lines[i]?.start ?? null : null,
+    ...matched && draft?.lines[i]?.nudge && { nudge: draft.lines[i].nudge },
   }));
   const tempo = matched ? oldTempo : printed.bpm && { bpm: printed.bpm, beats: printed.beats };
   const loop = matched ? { ...song.loop, ...weak && { weak } } : { ...NO_LOOP };

@@ -40,7 +40,8 @@ export function clickTimes(bars, beats, duration, split = 1, tempo = false) {
     const end = bars[i + 1]?.start ?? endSec(bars, i, duration);
     const next = i === 0 && start === 0 && bars[1] ? endSec(bars, 1, duration) - end : 0;
     // 0초에서 잘린 짧은 첫 마디는 다음 마디의 박 간격으로 뒤에서부터 센다.
-    const length = end - start < next * 0.9 ? next : end - start;
+    // BPM을 적은 곡은 첫 박을 조금만 당겨도 잘린 것이다.
+    const length = end - start < (tempo ? next - 1e-6 : next * 0.9) ? next : end - start;
     return Array.from({ length: count }, (_, n) => ({
       time: end - length * (count - n) / count, beat: Math.floor(n / split), part: n % split, split, bar: i,
     })).filter(({ time }) => time >= start - 1e-6);

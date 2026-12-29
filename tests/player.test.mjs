@@ -677,3 +677,8 @@ for (const [name, ramp, wanted] of [['켜면 되돌아가며 배속을 바꾼다
     assert.deepEqual(seen, wanted);
   });
 }
+
+test('BPM을 적은 곡은 첫 박을 조금만 당겨도 잘린 첫 마디의 박 간격을 지킨다', () => {
+  const bars = [{ start: 0, end: null, joinsNext: true }, { start: 1.9, end: null, joinsNext: true }, { start: 3.9, end: 5.9, joinsNext: true }];
+  assert.deepEqual(clickTimes(bars, 4, 10, 1, true).slice(0, 4).map(({ time }) => Math.round(time * 100) / 100), [0.4, 0.9, 1.4, 1.9]);
+});

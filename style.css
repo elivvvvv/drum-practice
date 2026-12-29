@@ -390,7 +390,7 @@ input.num[type='number'] {
 #sync-restart-controls small { display: block; color: var(--sub); font-size: 14px; font-weight: 500; }
 .wave {
   position: relative; height: 72px; width: 100%; min-width: 0; overflow: hidden;
-  border-radius: 8px; background: var(--inset); touch-action: none; cursor: ew-resize;
+  border-radius: 8px; background: var(--inset); touch-action: none; cursor: ew-resize; -webkit-touch-callout: none;
 }
 .next > .wave { height: 96px; width: auto; margin-inline: -16px; }
 .wave canvas, .wave-labels, .wave p { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -404,6 +404,7 @@ input.num[type='number'] {
   background: var(--blue); color: var(--on-accent); text-align: center; font-size: 14px; font-weight: 650;
 }
 .wave-labels > div:focus-visible { outline-offset: -3px; }
+.wave-labels > .held span { background: #fff; color: #000; }
 #wave-place-hint {
   position: absolute; inset: auto 0 0; padding-inline: 4px;
   background: color-mix(in srgb, var(--inset) 92%, transparent); color: var(--sub); text-align: center;

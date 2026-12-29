@@ -232,9 +232,10 @@ export const lowestFirst = ({ bpm, beats }) => -((beats - 1) * 60) / bpm;
 
 // 저장된 시각에는 잘린 앞이 없으므로 다음 자리에서 거꾸로 구한다. 자리는 마디나 줄이다.
 export function firstOf([at, next], tempo) {
-  if (!at) return null;
-  if (!tempo || at.start !== 0 || next?.start == null) return at.start;
-  const first = next.start - (at.count ?? 1) * ((tempo.beats * 60) / tempo.bpm);
+  if (at?.start == null) return null;
+  const own = at.start - (at.nudge ?? 0);
+  if (!tempo || at.start !== 0 || next?.start == null) return own;
+  const first = next.start - (next.nudge ?? 0) - (at.count ?? 1) * ((tempo.beats * 60) / tempo.bpm);
   return first < -1e-6 && first >= lowestFirst(tempo) - 1e-6 ? first : 0;
 }
 
@@ -246,14 +247,15 @@ export function firstFromTap(lines, from, tap, { bpm, beats }, offset = 0) {
   return first < lowest - 0.3 ? null : Math.max(lowest, first);
 }
 
-// 첫 박과 빠르기로 모든 줄의 시작을 계산한다.
+// 첫 박과 빠르기로 모든 줄의 시작을 계산한다. nudge는 그 줄만 따로 옮긴 초다.
 export function timeLines(lines, first, { bpm, beats }) {
   const step = (beats * 60) / bpm;
   let count = 0;
   return lines.map(({ bars, end, lead, ...line }, index) => {
-    const start = first + count * step;
+    const by = line.nudge ?? 0;
+    const start = first + count * step + by;
     count += line.count;
-    return { ...line, start: Math.max(0, start), ...start < 0 && { lead: start }, ...index === lines.length - 1 && { end: first + count * step } };
+    return { ...line, start: Math.max(0, start), ...start < 0 && { lead: start }, ...index === lines.length - 1 && { end: first + count * step + by } };
   });
 }
 
