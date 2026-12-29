@@ -410,7 +410,8 @@ window.makeSound = (sec, clicks = true, bpm = 120) => {
   for (let i = 0; i < sec * rate; i++) {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     const noise = (seed / 2 ** 32 - .5) * 4;
-    const click = clicks && i % beat < 300 ? 60 * Math.sin(i * .5) : 0;
+    // 박을 추정하는 시험용 신호. 짧은 펄스는 첫 소리로 확정하지 않는다.
+    const click = clicks && i % beat < 64 ? 60 * Math.sin(i * .5) : 0;
     data.setUint8(44 + i, 128 + noise + click);
   }
   return new Blob([data.buffer], { type: 'audio/mpeg' });
@@ -1374,10 +1375,10 @@ async function aiFill() {
   await tap('#step-next');
   await until(`document.querySelector('#step').dataset.step === 'sync'`);
   assert.equal(await run(`document.querySelector('#bpm').value`), '100');
-  // 120 BPM 음원에서 100 BPM 조율의 첫 박을 채우거나 빠르기를 바꾸지 않는다.
+  // 짧은 클릭 신호에서는 첫 소리를 확정하지 않고 악보 BPM을 유지한다.
   await waveReady();
   assert.equal(await run(`document.querySelector('#step-next').hidden`), true);
-  assert.equal(await run(`document.querySelector('#ai-first').hidden`), true);
+  await until(`document.querySelector('#ai-first span').textContent.includes('첫 소리를 찾지 못했습니다')`);
   assert.equal(await run(`document.querySelector('#bpm').value`), '100');
   await check('AI 첫 박 화면');
   await tap('#step-back');
@@ -5573,10 +5574,10 @@ async function repeatBarTaps() {
     assert.deepEqual(await size(), before, '같은 마디에서 차례만 바뀌어도 표시하고 악보 크기는 유지한다');
     await at(first(18) + .1);
     await current(14);
-    assert.equal(await text('#score-pass'), '', '코다 다음 마디는 회차를 표시하지 않는다');
+    assert.equal(await text('#score-pass'), '13번 마디(시작 마디) · 2/2회째', '코다 다음 마디에도 시작 마디와 회차를 유지한다');
     await at(first(12) + .1);
     await current(2);
-    assert.equal(await text('#score-pass'), '', '여러 번 연주되는 구간 중간 마디도 회차를 표시하지 않는다');
+    assert.equal(await text('#score-pass'), '1번 마디(시작 마디) · 3/3회째', '앞 회차 중간으로 이동해도 시작 마디와 회차를 복원한다');
     await tap('#play-toggle');
 
     await scrubTo(first(0));
@@ -7295,87 +7296,122 @@ async function photoRedraw() {
   await resize(width, height);
 }
 
-async function autoFirst() {
-  const title = '긴 전주와 후주 첫 박';
+async function v71cFirstBeat() {
+  const title = '첫 소리에서 시작하는 새 곡';
   const click = (selector) => run(`document.querySelector(${JSON.stringify(selector)}).click()`);
   const visible = (selector) => `document.querySelector(${JSON.stringify(selector)}).checkVisibility()`;
-  const pausedDecode = () => run(`(() => {
-    const context = OfflineAudioContext.prototype;
-    window.realDecode ??= context.decodeAudioData;
-    window.resumeDecode = null;
-    context.decodeAudioData = function (buffer) {
-      return new Promise((resume) => { window.resumeDecode = resume; }).then(() => realDecode.call(this, buffer));
-    };
-  })()`);
-  const create = async (name) => {
-    await click('#new-song');
-    await run(`makePage(2).then((blob) => pick('#pages', [new File([blob], '사진.png', { type: 'image/png' })]))`);
-    await until(`document.querySelectorAll('#page-list li').length === 1`);
-    await click('#step-next');
-    await run(`(async () => {
+  const soundHelper = `
+    window.firstSoundFile = async (start, name) => {
       const data = new Uint8Array(await makeSound(36, false).arrayBuffer());
       for (let i = 0; i < data.length - 44; i++) {
         const sec = i / 8000;
-        const level = sec < 10 || sec >= 24 ? .015 : sec < 14 || sec >= 18 ? .12 : .54;
-        data[i + 44] = 128 + 126 * (level + (sec % .5 < .028 ? .15 : 0)) * Math.sin(i * .62);
+        const level = start === null || sec < start ? .004 : sec < start + 3 ? .09 : .4;
+        data[i + 44] = 128 + 126 * level * Math.sin(i * .62);
       }
-      pick('#media', [new File([data], ${JSON.stringify(name + '.wav')}, { type: 'audio/mpeg' })]);
-    })()`);
-    await until(visible('#title-field'));
-    await click('#step-next');
-    await until(visible('#sheet-reference'));
-    await run(`window.confirm = () => true;`);
-    await click('#drill-save');
-  };
+      return new File([data], name + '.mp3', { type: 'audio/mpeg' });
+    };`;
+  const first = async (name) => (await stored(name)).bars[0].start;
   await open();
+  await run(soundHelper);
   await mockPrinted();
-  await pausedDecode();
-  await create(title);
-  await ready();
-  assert.equal(await run(visible('#ai-first')), false);
-  await until('Boolean(window.resumeDecode)');
-  await run('resumeDecode()');
-  await until(visible('#ai-first'));
-  near([await run(`document.querySelector('#first').valueAsNumber`)], [10], .08);
-  await until(`(async () => {
-    const repo = await (await import('./db.js')).openRepo();
-    return (await repo.list()).find(({ title }) => title === ${JSON.stringify(title)}).draft.lines[0].start !== null;
-  })()`);
-  await click('#ai-first button');
-  await ready();
-  assert.equal(await run(visible('#ai-first')), false);
-  await click('#step-back');
+  await click('#new-song');
+  await run(`makePage(2).then((blob) => pick('#pages', [new File([blob], '사진.png', { type: 'image/png' })]))`);
+  await until(`document.querySelectorAll('#page-list li').length === 1`);
+  await click('#step-next');
+  await run(`firstSoundFile(10, ${JSON.stringify(title)}).then((file) => pick('#media', [file]))`);
+  await until(visible('#title-field'));
+  await click('#step-next');
   await until(visible('#sheet-reference'));
-  await click('#drill-list-back');
+  await run(`window.confirm = () => true;`);
+  await click('#drill-save');
+  await practiceReady();
+  near([await first(title)], [10], .03);
+  assert.match(await text('#toast span'), /첫 박 10\.0[01]초/);
+  assert.equal(await text('#toast button'), '고치기');
+  await click('#toast button');
   await ready();
-  assert.equal(await run(visible('#ai-first')), false, '되돌린 첫 박을 다시 넣지 않는다');
-  await click('#step-exit');
-
-  await open();
-  await mockPrinted();
+  near([await firstValue()], [10], .03);
+  await setFirst(9);
+  await run(`document.querySelector('#first').blur()`);
+  await click('#step-next');
+  await practiceReady();
+  await click('#back-to-songs');
   await openSong(title);
+  await practiceReady();
+  near([await first(title)], [9]);
+  const bars = (await stored(title)).bars;
+  for (const [i, pass] of [[0, '1/2'], [1, '1/2'], [3, '2/2'], [2, '2/2'], [1, '1/2']]) {
+    await scrubTo(bars[i].start + .1);
+    await until(`document.querySelector('#score-pass').textContent === '1번 마디(시작 마디) · ${pass}회째'`);
+  }
+  await click('#back-to-songs');
+
+  const fixtures = ['나중에 음원 넣는 곡', '첫 박이 비어 있는 곡', '기존 첫 박이 0초인 곡', 'BPM 없는 곡', '첫 소리가 없는 곡'];
+  const previousLog = await run(`localStorage.getItem('drum-practice.log')`);
+  await run(`(async () => {
+    const repo = await (await import('./db.js')).openRepo();
+    for (const [i, title] of ${JSON.stringify(fixtures)}.entries()) {
+      const page = { id: crypto.randomUUID(), mime: 'image/png', blob: await makePage(2) };
+      const media = { id: crypto.randomUUID(), mime: 'audio/mpeg', blob: await firstSoundFile(i === 4 ? null : 2, title) };
+      const lines = [.2, .5].map((y, row) => ({ pageId: page.id, x: .1, y, w: .8, h: .1, count: 2,
+        start: i === 2 ? row * 4 : null }));
+      const song = { id: crypto.randomUUID(), title, pageIds: [page.id], mediaId: i === 0 ? null : media.id,
+        ...(i === 3 ? {} : { tempo: { bpm: 120, beats: 4 } }),
+        draft: { lines }, notes: { [page.id]: [{ color: '#d3261c', points: [[20, 30, 2], [22, 31, 2]] }] },
+        loop: { a: null, b: null, rate: .75, prepSec: 0 } };
+      await repo.addAll([{ song, bars: [], assets: i === 0 ? [page] : [page, media] }]);
+      if (i === 0) localStorage.setItem('drum-practice.log', JSON.stringify([
+        { id: song.id, day: '2026-01-01', name: title, sec: 30, count: 1, rate: 75 },
+      ]));
+    }
+  })()`);
+  await open();
+  await run(soundHelper);
+  const [attach, blank, already, noBpm, silent] = fixtures;
+  const before = await stored(attach);
+  const log = await run(`localStorage.getItem('drum-practice.log')`);
+  await openSong(attach);
+  await click('#add-audio');
+  await run(`firstSoundFile(2, '나중에 넣은 음원').then((file) => pick('#audio-file', [file]))`);
+  await until(`!document.querySelector('#add-audio').checkVisibility() && ${visible('#practice')}`);
+  await practiceReady();
+  near([await first(attach)], [2], .03);
+  const attached = await stored(attach);
+  assert.deepEqual(attached.song.notes, before.song.notes);
+  assert.deepEqual(attached.song.loop, before.song.loop);
+  assert.equal(await run(`localStorage.getItem('drum-practice.log')`), log);
+  await click('#back-to-songs');
+
+  await openSong(blank);
+  await practiceReady();
+  near([await first(blank)], [2], .03);
+  await click('#back-to-songs');
+  const fixed = await stored(already);
+  await openSong(already);
   await ready();
   await waveReady();
-  assert.equal(await run(visible('#ai-first')), false, '저장된 곡을 다시 열 때에는 넣지 않는다');
+  assert.equal(await firstValue(), 0);
+  assert.deepEqual(await stored(already), fixed);
   await click('#step-exit');
 
-  await pausedDecode();
-  await create(title + ' 손으로 맞춘 버전');
-  await ready();
-  await click('#sync-play');
-  await until(`!document.querySelector('#video').paused`);
-  await at(8);
-  await click('#pad');
+  await openSong(noBpm);
   await until(visible('#first'));
-  const first = await run(`document.querySelector('#first').valueAsNumber`);
-  await until('Boolean(window.resumeDecode)');
-  await run('resumeDecode()');
-  await waveReady();
-  assert.equal(await run(visible('#ai-first')), false);
-  assert.equal(await run(`document.querySelector('#first').valueAsNumber`), first);
+  near([await firstValue()], [2], .03);
+  const withFirst = await stored(noBpm);
+  near([withFirst.song.draft.lines[0].start], [2], .03);
+  assert.equal(withFirst.song.draft.lines[1].start, null);
+  assert.equal(withFirst.song.tempo, undefined);
   await click('#step-exit');
-  await run(`OfflineAudioContext.prototype.decodeAudioData = realDecode;
-    localStorage.removeItem('${sheetConnection}'); window.fetch = sheetFetch;`);
+
+  const untouched = await stored(silent);
+  await openSong(silent);
+  await until(`document.querySelector('#ai-first span').textContent.includes('첫 소리를 찾지 못했습니다')`);
+  assert.deepEqual(await stored(silent), untouched);
+  await click('#step-exit');
+  await run(`localStorage.removeItem('${sheetConnection}');
+    const previous = ${JSON.stringify(previousLog)};
+    if (previous === null) localStorage.removeItem('drum-practice.log');
+    else localStorage.setItem('drum-practice.log', previous);`);
 }
 
 async function beginPhotoOnly(title) {
@@ -7631,7 +7667,7 @@ try {
   await resize(width, height);
   await open();
   await touchSettings();
-  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, negativeFirst, holdBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, searchAndReplace, printedSong, compare, compareRead, marks, noAudio, photoRedraw, autoFirst].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, negativeFirst, holdBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, searchAndReplace, printedSong, compare, compareRead, marks, noAudio, photoRedraw, v71cFirstBeat].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }

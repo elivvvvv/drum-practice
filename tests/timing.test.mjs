@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { countIn, barsForRange, buildBars, endOf, endSec, fillStarts, firstFromTap, firstOf, lateBy, linesOf, measuredBpm, medianBpm, originalBpm, rateForSpeed, shiftLines, stepTen, timeLines, validFirst, weakBars, weakSections } from '../timing.js';
+import { countIn, barsForRange, buildBars, draftOf, endOf, endSec, fillStarts, firstFromTap, firstOf, lateBy, linesOf, measuredBpm, medianBpm, originalBpm, passLabels, rateForSpeed, saveDetectedFirst, shiftLines, stepTen, timeLines, validFirst, weakBars, weakSections } from '../timing.js';
+import { validateBundle } from '../db.js';
 import { clickTimes } from '../player.js';
 
 test('입력한 BPM은 반올림 전 원본을 기준으로 빠르기를 계산한다', () => {
@@ -369,4 +370,96 @@ test('마디 수를 줄이거나 첫 박이 0초 앞이어도 줄 순서와 마�
     const starts = at(buildBars(lines, 60, 's', newId));
     assert.ok(starts.every((start, i) => !i || start > starts[i - 1]), `${starts}`);
   }
+});
+
+function firstSoundFixture(tempo = null, secondStart = null) {
+  const media = { id: 'audio', mime: 'audio/mpeg', blob: new Blob(['test']) };
+  const page = { id: 'page', mime: 'image/png', blob: new Blob(['test']) };
+  const lines = [0.2, 0.5].map((y, i) => ({
+    pageId: page.id, x: 0.1, y, w: 0.8, h: 0.2, count: 2, start: i === 0 ? null : secondStart,
+  }));
+  const song = {
+    id: 'song', title: '연습곡', pageIds: [page.id], mediaId: media.id,
+    draft: draftOf(lines), ...(tempo && { tempo }),
+    notes: { [page.id]: [{ color: '#d3261c', points: [[20, 30, 2], [22, 31, 2]] }] },
+    loop: { a: null, b: null, rate: 0.75, prepSec: 1, weak: [{ page: 0, x: 0.3, y: 0.3 }] },
+    score: { lines: draftOf(lines).lines.map(({ start, ...line }) => line) },
+  };
+  const old = { song, bars: [], assets: [page, media] };
+  const snapshot = structuredClone(old);
+  let saved;
+  const repo = {
+    async load(id) {
+      assert.equal(id, song.id);
+      return old;
+    },
+    async saveSong(bundle, expected, expectedBars) {
+      assert.equal(expected, old.song);
+      assert.equal(expectedBars, old.bars);
+      validateBundle(bundle);
+      assert.deepEqual(old, snapshot, '읽은 곡과 마디를 직접 바꾸지 않는다');
+      saved = bundle;
+    },
+  };
+  let id = 0;
+  return { old, input: { song: snapshot.song, media, lines, tempo }, repo, saved: () => saved, newId: () => `bar-${++id}` };
+}
+
+test('BPM이 있는 빈 초안은 첫 소리로 마디를 만들어 저장하고 필기와 반복 설정을 보존한다', async () => {
+  const { old, input, repo, saved, newId } = firstSoundFixture({ bpm: 120, beats: 4 });
+  const result = await saveDetectedFirst(repo, input, 1.2, 12, newId);
+  assert.deepEqual(result.bars.map(({ start }) => Number(start.toFixed(2))), [1.2, 3.2, 5.2, 7.2]);
+  const { draft, ...before } = old.song;
+  assert.deepEqual(saved().song, before);
+  assert.deepEqual(saved().assets, old.assets);
+  assert.deepEqual(saved().bars, result.bars);
+  assert.equal(firstOf(result.bars, old.song.tempo), 1.2);
+});
+
+test('BPM이 없거나 악보가 음원보다 길면 초안에는 첫 박만 저장한다', async () => {
+  for (const tempo of [null, { bpm: 60, beats: 4 }]) {
+    const { old, input, repo, saved, newId } = firstSoundFixture(tempo);
+    await saveDetectedFirst(repo, input, 0, 8, newId);
+    assert.deepEqual(saved().bars, []);
+    assert.deepEqual(saved().song, { ...old.song, draft: draftOf([{ ...input.lines[0], start: 0 }, input.lines[1]]) });
+    assert.equal(firstOf(saved().song.draft.lines, tempo), 0);
+  }
+});
+
+test('빈 첫 박을 넣을 때 이미 맞춘 뒷줄은 제자리에 둔다', async () => {
+  for (const tempo of [null, { bpm: 120, beats: 4 }]) {
+    const { input, repo, saved, newId } = firstSoundFixture(tempo, 6);
+    assert.equal(await saveDetectedFirst(repo, input, 7, 12, newId), null);
+    assert.equal(saved(), undefined);
+    const result = await saveDetectedFirst(repo, input, 1, 12, newId);
+    assert.deepEqual(result.lines.map(({ start }) => start), [1, 6]);
+    if (tempo) assert.deepEqual(saved().bars.map(({ start }) => start), [1, 3.5, 6, 8]);
+    else assert.deepEqual(saved().song.draft.lines.map(({ start }) => start), [1, 6]);
+  }
+});
+
+test('기존 첫 박, 일부 맞춘 줄, 바뀐 악보·빠르기·음원은 자동 저장하지 않는다', async () => {
+  const edits = [
+    ({ song }) => { song.draft.lines[0].start = 0; },
+    ({ song }) => { song.draft.lines[1].start = 4; },
+    ({ bars }) => { bars.push({ start: 0 }); },
+    ({ song }) => { song.draft.lines[0].count = 3; },
+    ({ song }) => { song.pageIds = ['other-page']; },
+    ({ song }) => { song.tempo = { bpm: 123, beats: 4 }; },
+    ({ song }) => { song.mediaId = 'other-audio'; },
+  ];
+  for (const edit of edits) {
+    const { old, input, repo, saved, newId } = firstSoundFixture();
+    edit(old);
+    assert.equal(await saveDetectedFirst(repo, input, 2, 16, newId), null);
+    assert.equal(saved(), undefined);
+  }
+});
+
+test('회차 문구는 시작 마디에서만 바뀌고 마디 사이를 이동해도 같은 회차를 보인다', () => {
+  const starts = new Map([[1, '2번 마디 · 1/2회째'], [4, '2번 마디 · 2/2회째'], [7, '8번 마디 · 1/1회째']]);
+  assert.deepEqual(passLabels(starts, 9), [
+    '', ...Array(3).fill(starts.get(1)), ...Array(3).fill(starts.get(4)), ...Array(2).fill(starts.get(7)),
+  ]);
+  assert.deepEqual(passLabels(new Map(), 2), ['', '']);
 });

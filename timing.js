@@ -280,6 +280,47 @@ export function validFirst(first, duration, lowest = 0) {
   return Number.isFinite(first) && first >= lowest && first < duration;
 }
 
+export const draftOf = (lines) => ({
+  lines: lines.map(({ pageId, x, y, w, h, count, start, nudge }) => ({ pageId, x, y, w, h, count, start, ...nudge && { nudge } })),
+});
+
+// 분석하는 사이 다른 화면에서 첫 박이나 악보를 고쳤으면 그 저장을 우선한다.
+export async function saveDetectedFirst(repo, { song: original, media, lines, tempo }, first, duration, newId) {
+  if (!lines.length || lines[0].start !== null || !validFirst(first, duration) ||
+      lines.some(({ start }) => start !== null && start <= first)) return null;
+  const { song, assets, bars } = await repo.load(original.id);
+  const draft = song.draft?.lines;
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  if (bars.length || song.mediaId !== media.id || !same(song.pageIds, original.pageIds) ||
+      !same(song.tempo ?? null, tempo ?? null) ||
+      (draft ? !same(draftOf(draft), draftOf(lines)) : !same(song.score, original.score))) return null;
+
+  const withFirst = lines.map((line, index) => index === 0 ? { ...line, start: first } : line);
+  const grid = tempo && timeLines(lines, first, tempo);
+  // 뒤에 먼저 맞춘 줄은 그 자리에 두고 빈 줄만 BPM으로 채운다.
+  const fit = grid && timeLines(lines.map((line, i) => line.start === null ? line : {
+    ...line, nudge: line.start - grid[i].start + (grid[i].nudge ?? 0),
+  }), first, tempo);
+  const keepsStarts = fit && lines.every(({ start }, i) => start === null || Math.abs(fit[i].start - start) < 1e-6);
+  const timed = keepsStarts ? fit : withFirst;
+  const ready = keepsStarts && lateBy(timed, duration) < 0;
+  const updated = { ...song };
+  const nextBars = ready ? buildBars(timed, duration, song.id, newId) : [];
+  if (ready) delete updated.draft;
+  else updated.draft = draftOf(withFirst);
+  await repo.saveSong({ song: updated, assets: assets.filter(Boolean), bars: nextBars }, song, bars);
+  return { song: updated, bars: nextBars, lines: timed };
+}
+
+// 회차가 바뀌는 시작 마디에서만 문구를 정하고, 이어지는 마디에도 같은 문구를 쓴다.
+export function passLabels(starts, count) {
+  let label = '';
+  return Array.from({ length: count }, (_, i) => {
+    label = starts.get(i) ?? label;
+    return label;
+  });
+}
+
 // 마지막 마디가 음악이 끝난 뒤에 시작하면 몇 초 늦는지
 export function lateBy(lines, duration) {
   const { start, end, count } = lines.at(-1);
