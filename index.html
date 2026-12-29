@@ -293,7 +293,7 @@
           <button type="button" data-side="pad">패드</button>
           <button type="button" data-side="kit">드럼 세트</button>
         </div>
-        <button type="button" id="chain-open" aria-haspopup="dialog">골라서 이어 치기</button>
+        <button type="button" class="go" id="chain-open" aria-haspopup="dialog">연습 시작</button>
         <section class="stack" aria-labelledby="mine-heading">
           <h2 id="mine-heading">지정한 연습</h2>
           <p id="mine-empty">저장했거나 별을 누른 연습이 여기에 모여요.</p>
@@ -674,16 +674,45 @@
   <dialog class="ask" id="chain-dialog" aria-labelledby="chain-heading">
     <header class="ask-head">
       <button type="button" class="ask-close" id="close-chain" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
-      <h2 id="chain-heading" tabindex="-1" autofocus>골라서 이어 치기</h2>
+      <h2 id="chain-heading" tabindex="-1" autofocus>연습 시작</h2>
     </header>
     <p id="chain-status" role="status"></p>
-    <div class="stack" id="chain-pick">
-      <p>칠 순서대로 누르세요.</p>
-      <ul class="drill-list" id="chain-items"></ul>
-      <button type="button" class="go" id="chain-start" disabled>이어 치기</button>
+    <div id="chain-pick">
+      <div class="body" id="chain-pick-body">
+        <button type="button" id="chain-sound" aria-haspopup="dialog">소리 설정 · 음악</button>
+        <div class="seg" id="chain-speed-mode" role="group" aria-label="빠르기">
+          <button type="button" data-bpm="saved">연습마다 저장된 BPM 그대로</button>
+          <button type="button" data-bpm="fixed">모두 같은 BPM</button>
+        </div>
+        <div class="speed" id="chain-speed" role="group" aria-label="BPM" hidden>
+          <button type="button" id="chain-slower" aria-label="10 느리게">−10</button>
+          <label class="num-unit"><input class="num" id="chain-bpm" type="number" inputmode="numeric" min="30" max="300" step="1" autocomplete="off" aria-label="BPM"><span aria-hidden="true">BPM</span></label>
+          <button type="button" id="chain-faster" aria-label="10 빠르게">+10</button>
+        </div>
+        <p>칠 순서대로 누르세요. 고르지 않으면 지정한 연습부터 약한 부분까지 칩니다.</p>
+        <div class="stack" id="chain-items">
+          <section class="stack" aria-labelledby="chain-mine-heading">
+            <h3 id="chain-mine-heading">지정한 연습</h3>
+            <ul class="drill-list" id="chain-mine"></ul>
+          </section>
+          <section class="stack" aria-labelledby="chain-weak-heading">
+            <h3 id="chain-weak-heading">약한 부분 연습</h3>
+            <ul class="drill-list" id="chain-weak"></ul>
+          </section>
+          <section class="stack" aria-labelledby="chain-basic-heading">
+            <h3 id="chain-basic-heading">기본 연습</h3>
+            <ul class="drill-list" id="chain-basic"></ul>
+          </section>
+        </div>
+      </div>
+      <button type="button" class="go" id="chain-start">전체 시작</button>
     </div>
-    <div class="stack" id="chain-play" hidden>
-      <p id="chain-now" role="status"></p>
+    <div id="chain-play" hidden>
+      <div id="chain-info">
+        <p id="chain-count-info" hidden></p>
+        <p id="chain-now" role="status"></p>
+        <p id="chain-listening"></p>
+      </div>
       <div id="chain-paper"></div>
       <button type="button" class="go" id="chain-stop">멈추기</button>
     </div>
