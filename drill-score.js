@@ -262,12 +262,12 @@ export function drawDrill(context, drill, layout, { selected, selectedBars, mark
   if (selectedBars?.length) {
     paint(ink);
     g.save();
-    g.lineWidth = 0.25 * S;
     g.setLineDash([S, 0.5 * S]);
     for (const row of rows) {
       for (const [i, cell] of row.cells.entries()) {
         if (selectedBars.includes(row.first + i)) {
-          g.strokeRect(cell.x * width + S / 2, cell.y * height + S / 2, cell.w * width - S, cell.h * height - S);
+          const y = Math.min((cell.y + cell.h) * height, height) - 0.2 * S;
+          line(cell.x * width + S / 2, y, (cell.x + cell.w) * width - S / 2, y, 0.25 * S);
         }
       }
     }

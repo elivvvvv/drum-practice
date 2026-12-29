@@ -6368,6 +6368,7 @@ function showChartPage(at, selected = null) {
   drillStrip.scrollTop = drillStrip.scrollLeft = 0;
   if (chartEdit?.sheet) {
     const cell = selected && drillLayout?.rows[0].cells[selected.bar];
+    drillPaper.scrollTop = 0;
     drillPaper.scrollLeft = cell ? Math.max(0, cell.x * drillCanvas.clientWidth - 20) : 0;
   }
 }
@@ -6670,6 +6671,8 @@ function showSheetWarning({ line, bar }) {
   showChartPage(line, { bar, tick: notes.find(({ seen }) => !seen)?.tick ?? notes[0]?.tick ?? 0 });
 }
 
+const sameSheetBar = (a, b) => a.line === b.line && a.bar === b.bar;
+
 function renderSheetWarnings() {
   const edit = chartEdit;
   const issues = reviewBars(drillWork.list);
@@ -6686,8 +6689,10 @@ function renderSheetWarnings() {
     list.replaceChildren(...issues.map(({ number, span, reason, line, bar }, index) => {
       const label = span === 1 ? `${number}마디` : `${number}–${number + span - 1}마디`;
       const button = element('button', { type: 'button', textContent: label + ' · ' + reason, disabled: drillWork.saving });
-      if (edit.selecting) button.onclick = (event) => {
-        if (event.detail === 0) setSheetSelection([issues[index]]);
+      if (edit.selecting) button.onclick = () => {
+        const at = issues[index];
+        const remaining = edit.selection.filter((item) => !sameSheetBar(item, at));
+        setSheetSelection(remaining.length === edit.selection.length ? [...remaining, at] : remaining);
       };
       else button.onclick = () => showSheetWarning({ line, bar });
       const handle = element('span', { className: 'selection-handle', textContent: '↕' });
@@ -6697,30 +6702,31 @@ function renderSheetWarnings() {
       return item;
     }));
   }
-  renderSheetSelection();
+  renderSheetSelection(issues);
 }
 
-function renderSheetSelection() {
+function renderSheetSelection(issues = reviewBars(drillWork.list)) {
   const { selecting, selection, confirmUndo } = chartEdit;
   const count = selection.reduce((sum, { line, bar }) => sum + drillWork.list[line].bars[bar].span, 0);
   const { saving } = drillWork;
-  $('#sheet-select').disabled = saving;
-  $('#sheet-select').ariaPressed = String(selecting);
-  $('#sheet-select-help').hidden = !selecting;
+  const select = $('#sheet-select');
+  select.disabled = saving;
+  select.ariaPressed = String(selecting);
+  select.textContent = selecting ? '선택 끝내기' : '여러 마디 선택';
+  const canConfirm = issues.some((issue) => selection.some((item) => sameSheetBar(item, issue)));
+  const help = $('#sheet-select-help');
+  help.hidden = !selecting;
+  help.textContent = count && !canConfirm ? '선택한 마디에는 확인할 곳이 없어요.'
+    : '악보·손잡이를 끌거나 목록의 줄을 누르세요.';
   $('#sheet-selected-count').hidden = !selecting;
   $('#sheet-selected-count').textContent = `${count}마디`;
   $('#sheet-confirm-selection').hidden = !selecting;
-  $('#sheet-confirm-selection').disabled = saving || !selection.some(({ line, bar }) => {
-    const { issue, notes } = drillWork.list[line].bars[bar];
-    return issue || notes.some(({ seen }) => !seen);
-  });
+  $('#sheet-confirm-selection').disabled = saving || !canConfirm;
   $('#sheet-undo-confirmation').hidden = !confirmUndo;
   $('#sheet-undo-confirmation').disabled = saving;
-  const issues = reviewBars(drillWork.list);
   for (const [i, button] of [...$('#sheet-warning-list').querySelectorAll('button')].entries()) {
     if (!selecting) break;
-    const { line, bar } = issues[i];
-    button.ariaPressed = String(selection.some((at) => at.line === line && at.bar === bar));
+    button.ariaPressed = String(selection.some((at) => sameSheetBar(at, issues[i])));
   }
 }
 
@@ -6749,10 +6755,11 @@ for (const target of [drillCanvas, $('#sheet-warning-list')]) {
   }
   function select(event) {
     const end = hit(event);
-    if (end < 0 || end === drag.end) return;
+    if (end < 0 || end === drag.end || (!score && drag.end === undefined && end === drag.first)) return;
     drag.end = end;
-    const { items, first } = drag;
-    setSheetSelection(items.slice(Math.min(first, end), Math.max(first, end) + 1));
+    const { items, first, previous } = drag;
+    const range = items.slice(Math.min(first, end), Math.max(first, end) + 1);
+    setSheetSelection([...previous, ...range.filter((item) => !previous.some((at) => sameSheetBar(at, item)))]);
   }
   function scrollSelection() {
     if (!drag || chartEdit !== drag.edit) return;
@@ -6778,7 +6785,7 @@ for (const target of [drillCanvas, $('#sheet-warning-list')]) {
   }
   target.addEventListener('pointerdown', (event) => {
     if (!chartEdit?.selecting || drillWork.saving || !event.isPrimary || event.button !== 0) return;
-    if (!score && event.pointerType === 'touch' && !event.target.closest('.selection-handle')) return;
+    if (!score && !event.target.closest('.selection-handle')) return;
     const first = hit(event);
     if (first < 0) return;
     const items = score ? currentDrill().bars.map((_, bar) => ({ line: drillWork.at, bar })) : reviewBars(drillWork.list);
@@ -6878,14 +6885,16 @@ function renderSheetReference() {
   });
 }
 
-const compareZoom = (drill) => chartEdit.zoom ??
+const defaultCompareZoom = (drill) =>
   (drill.bars.length >= 2 && matchMedia('(max-width: 600px) and (orientation: portrait)').matches ? 2 : 1);
+const compareZoom = (drill) => chartEdit.zoom ?? defaultCompareZoom(drill);
 
 function compareWidth(drill, zoom = compareZoom(drill)) {
   const photo = $('#sheet-reference canvas');
+  const width = drillPaper.clientWidth;
   const limit = drill.bars.length <= 2 && photo.height
-    ? Math.min(144, innerHeight * .16) * photo.width / photo.height : Infinity;
-  return Math.floor(Math.min(1320, drillPaper.clientWidth * zoom, limit));
+    ? innerHeight * .27 * photo.width / photo.height * zoom / defaultCompareZoom(drill) : Infinity;
+  return Math.floor(Math.min(1320, width * zoom, limit));
 }
 const compareOriginal = $('#compare-original');
 const compareReadDialog = $('#compare-read-dialog');
@@ -6893,15 +6902,12 @@ const compareReadDialog = $('#compare-read-dialog');
 function setSheetCompare(active) {
   drillScreen.classList.toggle('sheet-compare', active);
   const tools = $('#compare-read-tools');
-  const feedback = $('#chart-edit-feedback');
   if (active) {
-    drillCorrection.before(feedback);
     drillMore.scrollTop = 0;
-    drillPaper.scrollLeft = 0;
+    drillPaper.scrollTop = drillPaper.scrollLeft = 0;
     $('#compare-less').disabled = true;
     $('#compare-read-stored').disabled = !chartEdit.sources.some(Boolean);
   } else {
-    $('#drill-review').prepend(feedback);
     drillPaper.style.removeProperty('--compare-width');
     if (compareOriginal.open) compareOriginal.close();
     if (compareReadDialog.open) compareReadDialog.close();

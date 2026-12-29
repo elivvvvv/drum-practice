@@ -336,16 +336,16 @@
           <button type="button" id="chart-photo-cancel" hidden>취소</button>
           <div id="sheet-selection" hidden>
             <button type="button" id="sheet-select" aria-pressed="false">여러 마디 선택</button>
+            <details id="sheet-warnings" hidden>
+              <summary id="sheet-warning-count"></summary>
+              <ul id="sheet-warning-list"></ul>
+            </details>
             <output id="sheet-selected-count" hidden></output>
-            <button type="button" id="sheet-confirm-selection" hidden>선택한 마디 확인</button>
+            <button type="button" id="sheet-confirm-selection" aria-describedby="sheet-select-help" hidden>선택 확인</button>
             <button type="button" id="sheet-undo-confirmation" hidden>확인 되돌리기</button>
-            <small id="sheet-select-help" hidden>악보에서 가로로 끌거나 목록의 손잡이를 끌어 선택하세요.</small>
+            <small id="sheet-select-help" hidden></small>
           </div>
           <p id="sheet-repeat-warnings" class="warning" hidden></p>
-          <details id="sheet-warnings" hidden>
-            <summary id="sheet-warning-count"></summary>
-            <ul id="sheet-warning-list"></ul>
-          </details>
         </div>
         <div class="drill-paper">
           <div id="drill-score" tabindex="0" aria-label="악보 보기"><canvas role="img" aria-label="연습 악보"></canvas></div>
@@ -394,40 +394,85 @@
                 <button type="button" id="drill-previous-note" aria-label="앞 음표">‹</button>
                 <output id="drill-note"></output>
                 <button type="button" id="drill-next-note" aria-label="다음 음표">›</button>
+                <button type="button" id="drill-undo">되돌리기</button>
               </div>
               <div class="drill-wrap" id="drill-drums" role="group" aria-label="드럼 세트">
                 <button type="button" data-drum="crash" aria-pressed="false">
-                  <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13"/><circle cx="16" cy="16" r="3"/><path d="M6 11l5 2m10 6 5 2"/></svg><span>크래시</span>
+                  <svg viewBox="0 0 60 50" aria-hidden="true">
+                    <ellipse class="playing-surface" cx="30" cy="25" rx="25" ry="21" transform="rotate(-15 30 25)"/>
+                    <path d="M10 25a20 16 0 0 1 24-15m16 15a20 16 0 0 1-24 15"/>
+                    <ellipse class="dome" cx="30" cy="24" rx="7" ry="6"/><circle cx="30" cy="24" r="1"/>
+                  </svg><span>크래시</span>
                 </button>
                 <button type="button" data-drum="tom1" aria-pressed="false">
-                  <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="10"/><circle cx="16" cy="16" r="7"/></svg><span>하이탐</span>
+                  <svg viewBox="0 0 46 44" aria-hidden="true">
+                    <circle class="drum-hoop" cx="23" cy="22" r="17"/><circle class="playing-surface" cx="23" cy="22" r="13"/>
+                    <path d="M23 3v4m0 30v4M4 22h4m30 0h4"/>
+                  </svg><span>하이탐</span>
                 </button>
                 <button type="button" data-drum="tom2" aria-pressed="false">
-                  <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12"/><circle cx="16" cy="16" r="9"/></svg><span>미드탐</span>
+                  <svg viewBox="0 0 52 48" aria-hidden="true">
+                    <circle class="drum-hoop" cx="26" cy="24" r="19"/><circle class="playing-surface" cx="26" cy="24" r="15"/>
+                    <path d="M26 3v4m0 34v4M5 24h4m34 0h4"/>
+                  </svg><span>미드탐</span>
                 </button>
                 <button type="button" data-drum="ride" aria-pressed="false">
-                  <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13"/><circle cx="16" cy="16" r="3"/><circle cx="16" cy="16" r="8"/></svg><span>라이드</span>
+                  <svg viewBox="0 0 70 58" aria-hidden="true">
+                    <ellipse class="playing-surface" cx="35" cy="29" rx="32" ry="26" transform="rotate(12 35 29)"/>
+                    <path d="M13 29a22 18 0 0 1 17-17m27 17a22 18 0 0 1-17 17M8 30a27 22 0 0 0 15 19"/>
+                    <ellipse class="dome" cx="35" cy="28" rx="9" ry="7"/><circle cx="35" cy="28" r="1"/>
+                  </svg><span>라이드</span>
                 </button>
                 <button type="button" data-drum="hihat" aria-pressed="false">
-                  <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13"/><circle cx="16" cy="16" r="3"/><path d="M6 18h20"/></svg><span>닫힌 하이햇</span>
+                  <svg viewBox="0 0 48 24" aria-hidden="true">
+                    <ellipse class="playing-surface" cx="24" cy="14" rx="20" ry="6"/>
+                    <ellipse class="playing-surface" cx="24" cy="11" rx="20" ry="6"/>
+                    <ellipse class="dome" cx="24" cy="10" rx="5" ry="2.8"/><path d="M24 8V3m0 17v2"/>
+                  </svg><span>닫힌 하이햇</span>
                 </button>
                 <button type="button" data-drum="snare" aria-pressed="false">
-                  <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13"/><circle cx="16" cy="16" r="10"/><path d="M10 14h12m-12 4h12"/></svg><span>스네어</span>
+                  <svg viewBox="0 0 54 40" aria-hidden="true">
+                    <ellipse class="drum-hoop" cx="27" cy="20" rx="22" ry="17"/><ellipse class="playing-surface" cx="27" cy="20" rx="18" ry="13"/>
+                    <path d="M8 9l3 3m32 16 3 3M8 31l3-3m32-16 3-3m-23 6v10m4-10v10m4-10v10"/>
+                  </svg><span>스네어</span>
                 </button>
                 <button type="button" data-drum="kick" aria-pressed="false">
-                  <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="4" width="26" height="20" rx="4"/><path d="M3 20h26m-14 4h2v6h-2z"/></svg><span>킥</span>
+                  <svg viewBox="0 0 76 74" aria-hidden="true">
+                    <path class="playing-surface" d="M8 14c0-6 13-9 30-9s30 3 30 9v35c0 6-13 10-30 10S8 55 8 49Z"/>
+                    <ellipse class="drum-hoop" cx="38" cy="14" rx="30" ry="9"/>
+                    <ellipse class="drum-hoop" cx="38" cy="49" rx="30" ry="10"/>
+                    <ellipse class="playing-surface" cx="38" cy="49" rx="25" ry="6"/>
+                    <path d="M15 20v23m46-23v23M9 47l-5 14m63-14 5 14"/>
+                    <path class="drum-hoop" d="M34 55h8l5 16H29Z"/><path d="M34 66h8m-4-11V46l4-2"/>
+                  </svg><span>킥</span>
                 </button>
                 <button type="button" data-drum="floor" aria-pressed="false">
-                  <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13"/><circle cx="16" cy="16" r="10"/><path d="M16 2v3m14 11h-3M16 30v-3M2 16h3"/></svg><span>플로어</span>
+                  <svg viewBox="0 0 70 66" aria-hidden="true">
+                    <path d="M35 8V2M15 44 6 59m49-15 9 15"/>
+                    <circle class="drum-hoop" cx="35" cy="33" r="26"/><circle class="playing-surface" cx="35" cy="33" r="21"/>
+                    <path d="M35 7v5m0 42v5M9 33h5m42 0h5m-45-19 4 4m30 30 4 4m-38 0 4-4m30-30 4-4"/>
+                  </svg><span>플로어탐</span>
                 </button>
                 <button type="button" data-drum="hihat_open" aria-pressed="false">
-                  <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13"/><circle cx="16" cy="16" r="3"/><path d="M6 11h20m-20 10h20"/></svg><span>열린 하이햇</span>
+                  <svg viewBox="0 0 48 24" aria-hidden="true">
+                    <ellipse class="playing-surface" cx="24" cy="18" rx="20" ry="4"/>
+                    <ellipse class="playing-surface" cx="24" cy="7" rx="20" ry="4" transform="rotate(-6 24 7)"/>
+                    <ellipse class="dome" cx="24" cy="6" rx="5" ry="2.8"/><path d="M24 4V1m0 10v6"/>
+                  </svg><span>열린 하이햇</span>
                 </button>
                 <button type="button" data-drum="rim" aria-pressed="false">
-                  <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="10"/><path d="M3 16a13 13 0 0 1 26 0" stroke-width="3"/></svg><span>림</span>
+                  <svg viewBox="0 0 54 25" aria-hidden="true">
+                    <path class="playing-surface" d="M5 5a22 16 0 0 0 44 0h-4A18 12 0 0 1 9 5Z"/>
+                    <path d="M8 7l4 4m30 0 4-4M27 17v4"/>
+                  </svg><span>림</span>
                 </button>
                 <button type="button" data-drum="hihat_pedal" aria-pressed="false">
-                  <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="11" r="8"/><path d="M13 19h6l2 10H11z"/></svg><span>발 하이햇</span>
+                  <svg viewBox="0 0 48 24" aria-hidden="true">
+                    <ellipse class="playing-surface" cx="19" cy="10" rx="15" ry="4"/>
+                    <ellipse class="playing-surface" cx="19" cy="7" rx="15" ry="4"/>
+                    <ellipse class="dome" cx="19" cy="6" rx="4" ry="2"/>
+                    <path d="M19 4V1m0 13v7h12"/><path class="drum-hoop" d="M32 11h6l4 11H29Z"/><path d="M34 18h4"/>
+                  </svg><span>발 하이햇</span>
                 </button>
               </div>
               <div class="stack" id="drill-note-tools">
@@ -454,10 +499,7 @@
                   <button type="button" data-split="6" aria-label="이 박 6개로">6</button>
                   <button type="button" data-split="8" aria-label="이 박 8개로">8</button>
                 </div>
-                <div class="drill-wrap">
-                  <button type="button" id="drill-drop-bar">이 마디 빼기</button>
-                  <button type="button" id="drill-undo">되돌리기</button>
-                </div>
+                <button type="button" id="drill-drop-bar">이 마디 빼기</button>
               </div>
             </fieldset>
           </details>
