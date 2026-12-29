@@ -561,7 +561,7 @@ const pageShown = () => run(`(() => {
 })()`);
 // 악보 위에서 가로 dx, 세로 dy만큼 끈다. 손가락은 Chrome의 진짜 터치 입력으로 보낸다.
 async function dragSheet(selector, dx, dy, touch = false) {
-  const [x, y] = await center(selector);
+  const [x, y] = typeof selector === 'string' ? await center(selector) : selector;
   const points = [1, 2, 3, 4].map((i) => [x + dx * i / 4, y + dy * i / 4]);
   if (touch) {
     const dispatch = (type, ...touchPoints) => send('Input.dispatchTouchEvent', { type, touchPoints });
@@ -2432,7 +2432,12 @@ async function weakParts() {
       id: crypto.randomUUID(), songId: id, pageId: pages[i < 4 ? 0 : 1].id,
       x: 0.06 + (i % 4) * 0.22, y: 0.45, w: 0.22, h: 0.11, start: 1 + i / 2, end: null, joinsNext: i < 4,
     }));
-    const song = { id, title: '${title}', pageIds: pages.map((p) => p.id), mediaId: media.id,
+    // 쪽 넘김을 확인하는 곡이므로 가로 화면에서도 줄이 반으로 잘리지 않게 둔다.
+    const lines = [bars.slice(0, 4), bars.slice(4)].map((row) => {
+      const cells = row.map(({ x, y, w, h }) => ({ x, y, w, h }));
+      return { ...cells[0], pageId: row[0].pageId, w: .22 * row.length, count: row.length, cells, groups: [row.length] };
+    });
+    const song = { id, title: '${title}', pageIds: pages.map((p) => p.id), mediaId: media.id, score: { lines },
       loop: ${JSON.stringify(loop)}, tempo: { bpm: 240, beats: 2 } };
     await repo.addAll([{ song, assets: [...pages, media], bars }]);
   })()`);
@@ -2460,7 +2465,12 @@ async function weakParts() {
   await press(3);
   assert.equal(await run(`document.querySelectorAll('#sheet .in').length`), 2);
   const choosingPlayAt = await positions('#play-toggle');
-  await dragSheet('#sheet [data-bar="2"]', -90, 5);
+  const [blankX] = await center('#sheet [data-bar="2"]');
+  const blankY = await run(`(() => {
+    const hit = document.querySelector('#sheet [data-bar="2"]');
+    return (hit.getBoundingClientRect().top + hit.closest('.page').getBoundingClientRect().top) / 2;
+  })()`);
+  await dragSheet([blankX, blankY], -90, 0);
   assert.equal(await pageShown(), '2 / 2쪽');
   await tap('#sheet-prev');
   assert.equal(await pageShown(), '1 / 2쪽');
@@ -2549,6 +2559,106 @@ async function weakParts() {
   await check('첫 박 수정 후 약한 조각');
   await tap('#back-to-songs');
   assert.equal(await text('#weak-all small'), '곡 1개 · 2마디');
+}
+
+async function weakDrag() {
+  const title = '끌어서 약한 마디 고르기';
+  await run(`(async () => {
+    const { openRepo } = await import('./db.js');
+    const { expand } = await import('./repeats.js');
+    const { buildBars, splitBox, timeLines } = await import('./timing.js');
+    const repo = await openRepo();
+    const pages = await Promise.all([2, 1].map(async (n) => ({ id: crypto.randomUUID(), mime: 'image/png', blob: await makePage(n) })));
+    const media = { id: crypto.randomUUID(), mime: 'audio/mpeg', blob: makeSound(20) };
+    const id = crypto.randomUUID();
+    const lines = [0.2, 0.5, 0.2].map((y, i) => {
+      const line = { pageId: pages[i === 2 ? 1 : 0].id, x: .1, y, w: .8, h: .1, count: 3 };
+      return { ...line, cells: splitBox(line, 3), marks: i === 0 ? [{ bar: 0, kind: 'start' }, { bar: 2, kind: 'repeat' }] : [] };
+    });
+    const tempo = { bpm: 240, beats: 4 };
+    const bars = buildBars(timeLines(expand(lines), 1, tempo), 20, id, () => crypto.randomUUID());
+    await repo.addAll([{ song: { id, title: '${title}', pageIds: pages.map(({ id }) => id), mediaId: media.id,
+      score: { lines }, tempo, loop: { a: null, b: null, rate: 1, prepSec: 0 } }, assets: [...pages, media], bars }]);
+  })()`);
+  await open();
+  await openSong(title);
+  await practiceReady();
+  await tap('#view-weak');
+  const bar = (num) => `#sheet [data-num="${num}"]`;
+  const picked = () => run(`[...document.querySelectorAll('#sheet .hit-bar.in')].map((n) => +n.dataset.num)`);
+  const { song, bars } = await stored(title);
+  const values = (nums) => nums.map((num) => {
+    const { x, y, w, h } = bars[num <= 3 ? num - 1 : num + 2];
+    return { page: 0, x: x + w / 2, y: y + h / 2 };
+  });
+  const saved = async () => (await stored(title)).song.loop.weak;
+  await tap(bar(6));
+  assert.deepEqual(await saved(), values([6]));
+  await run(`(() => {
+    window.weakWrites = 0;
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, ...args) {
+      if (this.name === 'songs' && value.id === '${song.id}') weakWrites++;
+      return put.call(this, value, ...args);
+    };
+    document.querySelector('#sheet').addEventListener('pointerdown', (event) => { window.weakPointer = event.pointerId; });
+  })()`);
+
+  const drag = async (from, to, touch, during, cancel = false) => {
+    const a = await center(bar(from));
+    const b = await center(bar(to));
+    await put(touch, 'Pressed', a);
+    await put(touch, 'Moved', [a[0] + 5, a[1]]);
+    await during('threshold');
+    // 같은 마디 안에서 10px를 넘긴 뒤 줄 사이로 나가도 그 마디를 유지한다.
+    const gap = [a[0], (a[1] + b[1]) / 2];
+    await put(touch, 'Moved', [a[0] + 16, a[1]]);
+    await put(touch, 'Moved', gap);
+    await during('gap');
+    await put(touch, 'Moved', b);
+    await during('end');
+    if (cancel && touch) await send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+    else {
+      if (cancel) await run(`document.querySelector('#sheet').dispatchEvent(new PointerEvent('pointercancel', { pointerId: weakPointer, pointerType: 'mouse' }))`);
+      await put(touch, 'Released', b);
+    }
+    await wait(60);
+  };
+
+  for (const touch of [true, false]) {
+    const phases = ['threshold', 'gap', 'end'];
+    const preview = (before, gap, end, writes) => async (phase) => {
+      assert.deepEqual(await picked(), [before, gap, end][phases.indexOf(phase)]);
+      assert.equal(await run('weakWrites'), writes, '손을 떼기 전에는 저장하지 않는다');
+    };
+    const count = await run('weakWrites');
+    await drag(2, 5, touch, preview([6], [2, 6], [1, 2, 3, 4, 5, 6], count), true);
+    assert.deepEqual(await picked(), [6]);
+    assert.deepEqual(await saved(), values([6]));
+    assert.equal(await run('weakWrites'), count);
+    await drag(2, 5, touch, preview([6], [2, 6], [1, 2, 3, 4, 5, 6], count));
+    assert.deepEqual(await picked(), [1, 2, 3, 4, 5, 6]);
+    assert.deepEqual(await saved(), values([6, 2, 3, 1, 4, 5]), '도돌이로 다시 나오는 마디도 좌표는 한 번만 저장한다');
+    assert.equal(await run('weakWrites'), count + 1);
+    await drag(2, 5, touch, preview([1, 2, 3, 4, 5, 6], [1, 3, 4, 5, 6], [6], count + 1));
+    assert.deepEqual(await picked(), [6]);
+    assert.deepEqual(await saved(), values([6]));
+    assert.equal(await run('weakWrites'), count + 2);
+  }
+  assert.equal(await pageShown(), '1 / 2쪽');
+  await tap('#view-page');
+  await tap('#loop-toggle');
+  await drag(2, 5, false, async () => {});
+  assert.deepEqual(await picked(), [1, 2, 3, 4, 5]);
+  assert.equal((await stored(title)).song.loop.a, null);
+  await tap('#loop-toggle');
+  const { a, b, weak } = (await stored(title)).song.loop;
+  assert.deepEqual([a, b, weak], [2, 9, values([6])]);
+  await tap('#back-to-songs');
+  await run(`(async () => {
+    const repo = await (await import('./db.js')).openRepo();
+    await repo.deleteSong('${song.id}');
+  })()`);
 }
 
 // 소리 예약을 가로채 적는다. 짧은 것은 메트로놈, 긴 것은 음악이다.
@@ -8037,7 +8147,7 @@ try {
   await resize(width, height);
   await open();
   await touchSettings();
-  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, negativeFirst, holdBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, searchAndReplace, printedSong, compare, compareRead, marks, noAudio, photoRedraw, v71cFirstBeat, v71cTimingEdits, B, B2].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, negativeFirst, holdBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakDrag, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, searchAndReplace, printedSong, compare, compareRead, marks, noAudio, photoRedraw, v71cFirstBeat, v71cTimingEdits, B, B2].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }

@@ -4162,7 +4162,7 @@ function splitPaper() {
   // 스크롤바가 생겨도 같은 폭으로 판단한다.
   const { offsetWidth: width, clientHeight: height } = sheet;
   // 반복을 고르는 도구가 나타날 때는 보던 모양을 유지하고, 화면을 돌리면 다시 판단한다.
-  if (paperParts.width !== width || (!picking && paperParts.height !== height)) {
+  if (paperParts.width !== width || (!picking && !choosing && paperParts.height !== height)) {
     const { full, halved, bounds, halves } = paperParts;
     const split = halves.length > bounds.length && splitFits(full, halved, width, height);
     Object.assign(paperParts, { width, height, split });
@@ -4226,7 +4226,7 @@ function followPaper(now, time, portrait) {
   paperView.row = row;
   if (!changed && !resized && !paperSeek) return;
   // 반복을 고르는 동안 도구가 나타나 높이가 바뀌어도 보던 곳에 둔다.
-  if (!portrait && picking && !changed && !paperSeek) return;
+  if (!portrait && (picking || choosing) && !changed && !paperSeek) return;
   // 멈춰서 마디를 눌렀을 때 그 줄이 이미 다 보이면 움직이지 않는다.
   const shownRow = paperView.rows[row];
   if (!player.playing && !resized && shownRow.top >= sheet.scrollTop - 0.5 && shownRow.bottom <= sheet.scrollTop + paperView.height + 0.5) return;
@@ -4307,11 +4307,12 @@ function drawSheet(first, split, portrait) {
 function markLoop() {
   const range = loopRange();
   const inside = new Set(range ? barNumbers.slice(range.first, range.last + 1) : []);
+  const preview = pull && pull.song === cur ? pull.weak : null;
   sheet.classList.toggle('pick', choosing || Boolean(picking));
   for (const hit of sheet.querySelectorAll('.hit-bar')) {
     const index = Number(hit.dataset.bar);
     // 악보 보기에서는 반복 구간을 고르는 동안에만 파랗게 칠한다.
-    hit.classList.toggle('in', choosing ? weakPicked.includes(index) : Boolean(picking) && inside.has(Number(hit.dataset.num)));
+    hit.classList.toggle('in', choosing ? preview?.has(index) ?? weakPicked.includes(index) : Boolean(picking) && inside.has(Number(hit.dataset.num)));
   }
 }
 
@@ -4323,7 +4324,7 @@ function updateTime() {
   }
   const time = displayTime();
   const { index, x } = headAt(cur.bars, time);
-  const page = viewOf() === 'page';
+  const page = onPaper();
   const useFullRows = portrait && !((cur.song.chart || cur.song.printed) && window.innerWidth <= 480);
   if (page && (player.playing || !useFullRows) && paperParts?.portrait !== useFullRows) paperParts = paperGeometry(useFullRows);
   const split = page && !useFullRows && splitPaper();
@@ -4496,16 +4497,24 @@ function finishPicking() {
   player.seek(a);
 }
 
+function weakPoint(index, pageIds) {
+  const { pageId, x, y, w, h } = cur.bars[index];
+  // 줄이나 박자를 고친 뒤에도 찾을 수 있게 쪽 순번과 마디 가운데를 저장한다.
+  return { page: pageIds.indexOf(pageId), x: x + w / 2, y: y + h / 2 };
+}
+
 function toggleWeak(index) {
   const pageIds = cur.pages.map(({ id }) => id);
   const points = cur.loop.weak ?? [];
-  const { pageId, x, y, w, h } = cur.bars[index];
-  // 줄이나 박자를 고친 뒤에도 찾을 수 있게 쪽 순번과 마디 가운데를 저장한다.
-  const point = { page: pageIds.indexOf(pageId), x: x + w / 2, y: y + h / 2 };
+  const point = weakPoint(index, pageIds);
   const first = weakPicked.includes(index) ? index : weakBars(cur.bars, pageIds, [point])[0];
   const weak = weakPicked.includes(first)
     ? points.filter((saved) => weakBars(cur.bars, pageIds, [saved])[0] !== first)
     : [...points, point];
+  saveWeakSelection(weak);
+}
+
+function saveWeakSelection(weak) {
   layoutWeak(weak);
   void setLoop({ weak });
 }
@@ -4853,11 +4862,37 @@ on('#pen-undo', 'click', () => {
 
 let press = null; // 한 쪽 보기에서 누르기 시작한 자리
 let dragged = false;
-let pull = null; // 반복할 마디를 끌어서 고르는 중. before는 끌기 전에 골라 둔 것
+let pull = null; // 마디를 끌어서 고르는 중. before는 끌기 전에 골라 둔 반복 구간
+
+function weakPull(from, to) {
+  const { first, last } = betweenBars(from, to);
+  const selected = new Set(weakPicked);
+  const remove = selected.has(printed[barNumbers[from] - 1].positions[0]);
+  for (let i = first; i <= last; i++) {
+    if (!hasBarTime(i)) continue;
+    // 도돌이로 다시 연주하는 마디도 악보의 첫 위치로 모은다.
+    const index = printed[barNumbers[i] - 1].positions[0];
+    if (remove) selected.delete(index);
+    else selected.add(index);
+  }
+  return selected;
+}
+
+function finishWeakPull(selected) {
+  const pageIds = cur.pages.map(({ id }) => id);
+  const weak = (cur.loop.weak ?? []).filter((point) => {
+    const [index] = weakBars(cur.bars, pageIds, [point]);
+    return index === undefined || selected.has(index);
+  });
+  const before = new Set(weakPicked);
+  for (const index of selected) if (!before.has(index)) weak.push(weakPoint(index, pageIds));
+  saveWeakSelection(weak);
+}
 
 function movePull({ clientX, clientY, type, pointerId }) {
-  if (!picking) return void (pull = null);
-  if (!pull.moved) {
+  if (pull.song !== cur || (pull.choosing ? !choosing : !picking)) return void (pull = null);
+  const moved = pull.moved;
+  if (!moved) {
     if (Math.hypot(clientX - pull.x, clientY - pull.y) <= 10) return;
     if (type === 'pointermove') sheet.setPointerCapture(pointerId);
   }
@@ -4867,10 +4902,13 @@ function movePull({ clientX, clientY, type, pointerId }) {
   const num = Number(hit?.dataset.num);
   const target = hit ? nearestBar(num, pull.from) : -1;
   const index = target < 0 ? pull.last : target;
-  if (index === pull.last && picking !== pull.before) return target < 0 ? num : undefined;
+  if (index === pull.last && moved) return target < 0 ? num : undefined;
   pull.last = index;
-  picking = { anchor: pull.from, edge: index === pull.from ? null : index };
-  updateControls();
+  if (pull.choosing) pull.weak = weakPull(pull.from, index);
+  else {
+    picking = { anchor: pull.from, edge: index === pull.from ? null : index };
+    updateControls();
+  }
   markLoop();
   return target < 0 ? num : undefined;
 }
@@ -4879,24 +4917,25 @@ sheet.addEventListener('pointermove', (event) => { if (pull?.id === event.pointe
 for (const type of ['pointercancel', 'lostpointercapture']) {
   sheet.addEventListener(type, (event) => {
     if (pull?.id !== event.pointerId || (type === 'lostpointercapture' && event.target !== sheet)) return;
-    const { before, moved } = pull;
+    const { before, moved, choosing: weak, song } = pull;
     pull = null;
-    if (picking && moved) {
-      dragged = true;
+    if (!moved || song !== cur || (weak ? !choosing : !picking)) return;
+    dragged = true;
+    if (!weak) {
       picking = before;
       updateControls();
-      markLoop();
     }
+    markLoop();
   });
 }
 sheet.addEventListener('pointerdown', (event) => {
   if (!event.isPrimary) return;
   dragged = false;
-  const bar = picking && !event.button && !pen && event.target.closest('.hit-bar');
+  const bar = (picking || choosing) && !event.button && !pen && event.target.closest('.hit-bar');
   if (bar) {
     const from = nearestBar(Number(bar.dataset.num));
     if (from >= 0) {
-      pull = { id: event.pointerId, x: event.clientX, y: event.clientY, from, last: from, before: picking, moved: false };
+      pull = { id: event.pointerId, x: event.clientX, y: event.clientY, from, last: from, before: picking, choosing, song: cur, moved: false };
       // 짧게 누르면 이 단추의 클릭을 살리고, 밖으로 끌어도 이 마디에서 누른 손을 따라간다.
       bar.setPointerCapture(event.pointerId);
     }
@@ -4909,9 +4948,11 @@ sheet.addEventListener('pointerup', (event) => {
   if (pull?.id === event.pointerId) {
     const skipped = movePull(event);
     dragged = Boolean(pull?.moved);
+    const weak = pull?.weak;
     pull = null;
     if (dragged) {
-      renderLoopPasses();
+      if (weak) finishWeakPull(weak);
+      else renderLoopPasses();
       if (skipped) noBarTime(skipped);
     }
     return;
@@ -4927,7 +4968,7 @@ const noBarTime = (num) => toast(`${num}번 마디는 재생 구간이 없습니
 sheet.addEventListener('click', (event) => {
   if (!cur?.media) return;
   // 키보드로 누른 것(detail 0)은 앞서 민 것과 상관없다.
-  if ((dragged || (picking ? pen : penBusy())) && event.detail) return;
+  if ((dragged || (picking || choosing ? pen : penBusy())) && event.detail) return;
   const hit = event.target.closest('.hit-bar');
   if (!hit) {
     if (event.target.matches('.page img')) toast('재생 위치가 표시된 마디를 누르세요.');
