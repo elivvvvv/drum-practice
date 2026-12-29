@@ -7755,6 +7755,41 @@ async function holdBar() {
 async function scoreDrawingA() {
   const title = '저장 악보 다시 그리기 시험';
   await open();
+  const lettering = await run(`(async () => {
+    const { sheetPage } = await import('./chart.js');
+    const { drawDrill, S } = await import('./drill-score.js');
+    const section = '[절A] <HH half-open>';
+    const rest = { span: 8, symbol: 'rest', signs: [], notes: [],
+      marks: [{ kind: 'text', tick: 0, text: section, below: false }] };
+    const hit = { span: 1, signs: [], notes: [{ tick: 0, dur: 96, on: ['kick'], hand: 'R', seen: true }] };
+    const name = '시험 악보';
+    const { drill, layout } = sheetPage({ meter: '4/4', bpm: 120, pages: [[{ bars: [rest, hit] }]] }, name, 0);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(layout.width);
+    canvas.height = Math.ceil(layout.height);
+    const context = canvas.getContext('2d');
+    const metrics = {};
+    const original = context.fillText;
+    context.fillText = function (text, x, y, ...args) {
+      const { actualBoundingBoxAscent: ascent, actualBoundingBoxDescent: descent } = this.measureText(text);
+      metrics[text] = { ratio: (ascent + descent) / (4 * S), top: y - ascent };
+      return original.call(this, text, x, y, ...args);
+    };
+    drawDrill(context, drill, layout);
+    return {
+      section: metrics[section].ratio,
+      hand: metrics.R.ratio,
+      count: metrics[8].ratio,
+      titleTop: metrics[name].top,
+      bpmTop: metrics['=120'].top,
+      cropTop: Math.max(0, (layout.rows[0].y - .02) * layout.height),
+    };
+  })()`);
+  assert.ok(lettering.section >= .55);
+  assert.ok(lettering.hand >= .34);
+  assert.ok(lettering.count >= .45);
+  assert.ok(lettering.titleTop >= lettering.cropTop);
+  assert.ok(lettering.bpmTop >= lettering.cropTop);
   const size = await run(`(async () => {
     const repo = await (await import('./db.js')).openRepo();
     const { sheetPage, sheetScore } = await import('./chart.js');

@@ -15,16 +15,25 @@ function pen() {
   const curves = [];
   const symbols = [];
   const labels = [];
+  const lines = [];
+  const rectangles = [];
+  let point;
   const context = new Proxy({
     quadraticCurveTo: (...curve) => {
       if (context.lineWidth === 0.22 * S) curves.push(curve);
     },
     arc: (...symbol) => symbols.push(symbol),
+    moveTo: (x, y) => { point = [x, y]; },
+    lineTo: (x, y) => {
+      lines.push({ x1: point[0], y1: point[1], x2: x, y2: y, width: context.lineWidth });
+      point = [x, y];
+    },
+    fillRect: (...box) => rectangles.push(box),
     measureText: (text) => ({ width: Array.from(text).reduce((width, letter) =>
-      width + (letter.codePointAt(0) > 255 ? 2.8 : 1.8) * S, 0) }),
+      width + (letter.codePointAt(0) > 255 ? 2.8 : 1.8) * S, 0), actualBoundingBoxAscent: 2.5 * S, actualBoundingBoxDescent: 0.25 * S }),
     fillText: (text, x, y, limit) => labels.push({ text, x, y, limit, font: context.font, align: context.textAlign }),
   }, { get: (object, key) => object[key] ?? (() => {}) });
-  return { context, curves, symbols, labels };
+  return { context, curves, symbols, labels, lines, rectangles };
 }
 
 test('사본 22곡의 줄·칸과 50쪽 PNG 크기가 수정 전과 같다', { skip: !existsSync(directories) }, () => {
@@ -52,10 +61,11 @@ test('사본 22곡의 줄·칸과 50쪽 PNG 크기가 수정 전과 같다', { s
       const { context, labels } = pen();
       drawDrill(context, drill, layout, { marks: true });
       const lines = new Map();
-      const baselines = new Set(layout.annotations.filter(({ text }) => text).map(({ y }) => y));
+      const baselines = new Map(layout.annotations.filter(({ text }) => text).flatMap(({ y }) => [[y, y], [y + 2.25 * S, y]]));
       for (const label of labels.filter(({ y, limit, align }) => baselines.has(y) && limit && align === 'left')) {
-        if (!lines.has(label.y)) lines.set(label.y, []);
-        lines.get(label.y).push(label);
+        const y = baselines.get(label.y);
+        if (!lines.has(y)) lines.set(y, []);
+        lines.get(y).push(label);
       }
       for (const row of lines.values()) {
         let last = 0;
@@ -150,6 +160,48 @@ test('세뇨·코다는 첫 음표 기둥의 왼쪽 위에 있고 긴 글자는 
   for (const label of [a, b]) {
     assert.match(label.font, /bold/);
     assert.ok(parseFloat(label.font.split(' ')[1]) >= 2.79 * S);
+  }
+});
+
+test('인쇄 악보의 글자 확대, 쉼표 폭, 첫 줄 머리말과 도돌이 간격을 그리기에만 적용한다', () => {
+  const section = { kind: 'text', tick: 0, text: '[절A] <HH half-open>', below: false };
+  const silence = row([], { symbol: 'rest', span: 8, marks: [section] });
+  const playing = row([note({ hand: 'B' })], { signs: [{ kind: 'start' }, { kind: 'tocoda' }] });
+  const sheet = { meter: '4/4', bpm: 120, pages: [[silence, playing]] };
+  const { drill, layout } = sheetPage(sheet, '시험 악보', 0);
+  const { context, lines, labels, rectangles } = pen();
+  drawDrill(context, drill, layout);
+  const [first, second] = layout.rows;
+  const label = (text) => labels.find((item) => item.text === text);
+  const size = (text) => Number(label(text).font.match(/([\d.]+)px/)[1]) / S;
+  assert.ok(size(section.text) >= 3.6);
+  assert.ok(label(section.text).y > layout.annotations[0].y + 2 * S);
+  assert.ok(size('8') >= 2.8);
+  const rest = lines.find(({ width }) => width === 0.72 * S);
+  assert.ok(Math.abs((rest.x2 - rest.x1) / (first.bars[0].right - first.bars[0].left) - 0.75) < 1e-9);
+  for (const hand of ['R', 'L']) assert.ok(size(hand) >= 2.2);
+  assert.ok(label('L').y - label('R').y >= 2 * S);
+  assert.ok(label('To Coda').y - second.top >= 7 * S);
+  const clef = rectangles.filter(([, y, w, h]) => y === second.top + S && w === 0.5 * S && h === 2 * S);
+  assert.equal(clef.length, 2);
+  assert.ok(clef.at(-1)[0] + 0.5 * S < second.bars[0].left - 0.235 * S);
+  const cropTop = Math.max(0, (first.y - 0.02) * layout.height);
+  assert.ok(label(drill.title).y - 2.6 * S >= cropTop - 1e-9);
+  assert.ok(label('=120').y - 2.4 * S > cropTop);
+});
+
+test('셈여림표 선은 겹치는 글자를 피하고 먼 글자의 영향을 받지 않는다', () => {
+  const hairpin = { kind: 'crescendo', tick: 0, endBar: 0, endTick: 24, below: false };
+  for (const [tick, shift] of [[0, 1.5], [72, 0]]) {
+    const label = { kind: 'text', tick, text: '섹션(악센트)', below: false };
+    const line = row([note()], { marks: [label, hairpin] });
+    const { drill, layout } = sheetPage({ meter: '4/4', pages: [[line]] }, '', 0);
+    const { context, lines } = pen();
+    drawDrill(context, drill, layout);
+    const { x, y, end } = layout.annotations[1];
+    const strokes = lines.filter(({ x1, x2 }) => x1 === x && x2 === end);
+    assert.equal(strokes.length, 2);
+    for (const stroke of strokes) assert.equal(stroke.y1, y + shift * S);
   }
 });
 
