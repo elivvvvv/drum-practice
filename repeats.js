@@ -155,15 +155,30 @@ export function printedBars(written, nums, bars) {
 }
 
 export function repeatPasses(written, rows, printed) {
-  const starts = new Set(sectionsOf(flatten(written)).map(({ start }) => start + 1));
+  const sections = new Map(sectionsOf(flatten(written)).map(({ start, after, endings }) =>
+    [start + 1, Math.max(after, (endings.at(-1)?.at ?? -1) + 1)]));
+  const jumps = new Set();
   for (const { via, nums } of rows) {
-    if (via === 'ds' || via === 'dc' || via === 'coda') starts.add(nums[0]);
+    if (via === 'ds' || via === 'dc' || via === 'coda') jumps.add(nums[0]);
+  }
+  const atStart = new Map();
+  for (const num of new Set([...sections.keys(), ...jumps])) {
+    const positions = printed[num - 1].positions;
+    positions.forEach((index, pass) => atStart.set(index, {
+      num,
+      text: positions.length > 1 ? `${num}번 마디(시작 마디) · ${pass + 1}/${positions.length}회째` : '',
+    }));
   }
   const labels = new Map();
-  for (const num of starts) {
-    const positions = printed[num - 1].positions;
-    positions.forEach((index, pass) =>
-      labels.set(index, `${num}번 마디(시작 마디) · ${pass + 1}/${positions.length}회째`));
+  let active;
+  const nums = rows.flatMap(({ nums }) => nums);
+  for (const [index, num] of nums.entries()) {
+    active = atStart.get(index) ?? active;
+    // 괄호는 한 번만 쳐도 반복 구간에 속한다. 세뇨·다카포는 다시 치는 마디까지 표시한다.
+    if (!active?.text) continue;
+    const inside = num >= active.num && num <= (sections.get(active.num) ?? 0);
+    if (inside || (jumps.has(active.num) && printed[num - 1].positions.length > 1)) labels.set(index, active.text);
+    else active = undefined;
   }
   return labels;
 }

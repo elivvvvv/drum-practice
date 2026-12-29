@@ -312,15 +312,6 @@ export async function saveDetectedFirst(repo, { song: original, media, lines, te
   return { song: updated, bars: nextBars, lines: timed };
 }
 
-// 회차가 바뀌는 시작 마디에서만 문구를 정하고, 이어지는 마디에도 같은 문구를 쓴다.
-export function passLabels(starts, count) {
-  let label = '';
-  return Array.from({ length: count }, (_, i) => {
-    label = starts.get(i) ?? label;
-    return label;
-  });
-}
-
 // 마지막 마디가 음악이 끝난 뒤에 시작하면 몇 초 늦는지
 export function lateBy(lines, duration) {
   const { start, end, count } = lines.at(-1);

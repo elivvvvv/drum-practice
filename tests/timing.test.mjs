@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { countIn, barsForRange, buildBars, draftOf, endOf, endSec, fillStarts, firstFromTap, firstOf, lateBy, linesOf, measuredBpm, medianBpm, originalBpm, passLabels, rateForSpeed, saveDetectedFirst, shiftLines, stepTen, timeLines, validFirst, weakBars, weakSections } from '../timing.js';
+import { countIn, barsForRange, buildBars, draftOf, endOf, endSec, fillStarts, firstFromTap, firstOf, lateBy, linesOf, measuredBpm, medianBpm, originalBpm, rateForSpeed, saveDetectedFirst, shiftLines, stepTen, timeLines, validFirst, weakBars, weakSections } from '../timing.js';
 import { validateBundle } from '../db.js';
 import { clickTimes } from '../player.js';
 
@@ -470,12 +470,4 @@ test('늦게 끝난 첫 소리 감지는 손으로 고친 초안과 마디를 �
     assert.equal(saved(), undefined);
     assert.deepEqual(old, corrected);
   }
-});
-
-test('회차 문구는 시작 마디에서만 바뀌고 마디 사이를 이동해도 같은 회차를 보인다', () => {
-  const starts = new Map([[1, '2번 마디 · 1/2회째'], [4, '2번 마디 · 2/2회째'], [7, '8번 마디 · 1/1회째']]);
-  assert.deepEqual(passLabels(starts, 9), [
-    '', ...Array(3).fill(starts.get(1)), ...Array(3).fill(starts.get(4)), ...Array(2).fill(starts.get(7)),
-  ]);
-  assert.deepEqual(passLabels(new Map(), 2), ['', '']);
 });
