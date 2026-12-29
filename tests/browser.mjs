@@ -6562,6 +6562,142 @@ async function practiceList() {
   await until(`!document.querySelector('#drills').hidden`);
 }
 
+async function chainSettings() {
+  await run(`localStorage.clear()`);
+  await open();
+  const title = '이어 치기 시험용 연습';
+  const preset = '한 번씩, 두 번씩';
+  const id = await run(`(async () => {
+    const repo = await (await import('./db.js')).openRepo();
+    const id = crypto.randomUUID();
+    const pages = await Promise.all([1, 2].map(async (n) => ({ id: crypto.randomUUID(), mime: 'image/png', blob: await makePage(n) })));
+    const media = { id: crypto.randomUUID(), mime: 'audio/wav', blob: makeSound(5) };
+    const bars = pages.map(({ id: pageId }, i) => ({ id: crypto.randomUUID(), songId: id, pageId,
+      start: i * 2, end: (i + 1) * 2, joinsNext: true, x: .1, y: .2, w: .8, h: .2 }));
+    await repo.addAll([{ song: { id, title: ${JSON.stringify(title)}, exercise: 'pad', pageIds: pages.map(({ id }) => id),
+      mediaId: media.id, tempo: { bpm: 120, beats: 4 }, loop: { a: null, b: null, rate: 1, prepSec: 0 } }, assets: [...pages, media], bars }]);
+    return id;
+  })()`);
+  const press = (selector) => run(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const set = (selector, value) => run(`(() => {
+    const field = document.querySelector(${JSON.stringify(selector)});
+    field.value = ${JSON.stringify(value)};
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  const picker = async () => {
+    await tap('#open-drill');
+    await tap('#side [data-side="pad"]');
+    await tap('#chain-open');
+  };
+  const closeSound = async () => {
+    await press('#close-click');
+    await until(`!document.querySelector('#click-dialog').open`);
+  };
+  const pickSaved = () => run(`[...document.querySelectorAll('#chain-items button')].find((button) => button.querySelector('b').textContent === ${JSON.stringify(title)}).click()`);
+  const views = [[320, 568], [844, 390], [820, 1180], [1180, 820]];
+  const checkLayout = async (playing) => {
+    await settled();
+    for (const [w, h] of views) {
+      await resize(w, h);
+      const [dialog, close, action, paper] = await positions('#chain-dialog', '#close-chain', playing ? '#chain-stop' : '#chain-start', playing ? '#chain-paper' : '#chain-pick-body');
+      assert.ok(dialog.width >= w * .95 && dialog.height >= h * .95, `거의 전체 화면 ${w}×${h}`);
+      for (const box of [close, action]) {
+        assert.ok(box.width >= 44 && box.height >= 44);
+        assert.ok(box.left >= 0 && box.right <= w && box.top >= 0 && box.bottom <= h);
+      }
+      assert.ok(await run(`['#chain-dialog', '${playing ? '#chain-paper' : '#chain-pick-body'}'].every((id) => {
+        const node = document.querySelector(id); return node.scrollWidth <= node.clientWidth;
+      })`));
+      if (playing) {
+        assert.ok(paper.height > h * .46, '악보가 남는 높이를 쓴다');
+        const info = await positions('#chain-info');
+        assert.ok(info[0].height > 0 && info[0].bottom <= paper.top);
+      }
+    }
+  };
+  try {
+    await open();
+    await picker();
+    await checkLayout(false);
+    assert.equal(await run(`document.querySelector('#chain-speed-mode [data-bpm=saved]').ariaPressed`), 'true');
+    await pickSaved();
+    await tap('#chain-start');
+    await until(`document.querySelector('#chain-count-info').textContent.includes('120 BPM')`, '기본값으로 저장한 BPM');
+    await tap('#chain-stop');
+    await press('#chain-speed-mode [data-bpm=fixed]');
+    await set('#chain-bpm', 5);
+    assert.equal(await run(`document.querySelector('#chain-bpm').valueAsNumber`), 30);
+    await set('#chain-bpm', 350);
+    assert.equal(await run(`document.querySelector('#chain-bpm').valueAsNumber`), 300);
+    await set('#chain-bpm', 230);
+    await press('#chain-faster');
+    await press('#chain-sound');
+    await press('#click-mode [data-mode=mixed]');
+    await set('#mix-click', .65);
+    await press('#click-mode [data-mode=click]');
+    await press('#click-sounds [data-sound=cowbell]');
+    await press('#click-accent');
+    await closeSound();
+    await open();
+    await picker();
+    assert.equal(await text('#chain-sound'), '소리 설정 · 메트로놈');
+    assert.equal(await run(`document.querySelector('#chain-speed-mode [data-bpm=fixed]').ariaPressed`), 'true');
+    assert.equal(await run(`document.querySelector('#chain-bpm').valueAsNumber`), 240);
+    await press('#chain-sound');
+    assert.equal(await run(`document.querySelector('#click-mode [data-mode=click]').ariaPressed`), 'true');
+    assert.equal(await run(`document.querySelector('#click-sounds [data-sound=cowbell]').ariaPressed`), 'true');
+    assert.equal(await run(`document.querySelector('#click-accent').checked`), false);
+    assert.equal(await run(`document.querySelector('#mix-click').valueAsNumber`), .65);
+    await closeSound();
+    await run(`(() => {
+      const start = AudioBufferSourceNode.prototype.start;
+      window.chainStarts = [];
+      window.restoreChainAudio = () => { AudioBufferSourceNode.prototype.start = start; };
+      AudioBufferSourceNode.prototype.start = function (...args) {
+        chainStarts.push({ args, length: this.buffer.duration, rate: this.playbackRate.value });
+        start.apply(this, args);
+      };
+    })()`);
+    await pickSaved();
+    await run(`[...document.querySelectorAll('#chain-items button')].find((button) => button.querySelector('b').textContent === ${JSON.stringify(preset)}).click()`);
+    await tap('#chain-start');
+    await until(`document.querySelector('#chain-paper img')`);
+    const first = await run(`document.querySelector('#chain-paper img').src`);
+    await until(`document.querySelector('#chain-paper img') && document.querySelector('#chain-paper img').src !== ${JSON.stringify(first)}`);
+    await checkLayout(true);
+    await until(`document.querySelector('#chain-now').textContent === ${JSON.stringify(`2/2 · ${preset} · 240 BPM`)}`);
+    await until(`!document.querySelector('#chain-pick').hidden`);
+    const starts = await run(`chainStarts`);
+    assert.equal(starts.length, 28, '카운트인과 두 연습을 모두 메트로놈으로 친다');
+    assert.ok(starts.every(({ args }) => args.length === 1), '메트로놈만 고르면 저장한 음원과 드릴 음원을 시작하지 않는다');
+    assert.ok(Math.abs(starts[1].args[0] - starts[0].args[0] - .25) < .002);
+    const log = await run(`JSON.parse(localStorage['drum-practice.log']).filter(({ count }) => count)`);
+    assert.deepEqual(log.map(({ name, bpm }) => [name, bpm]), [[title, 240], [preset, 240]]);
+
+    await press('#chain-sound');
+    await press('#click-mode [data-mode=mixed]');
+    await closeSound();
+    await run(`chainStarts.length = 0`);
+    await tap('#chain-start');
+    await until(`chainStarts.filter(({ args }) => args.length === 3).length === 2`, '저장 음원과 다시 만든 드릴');
+    const backing = await run(`chainStarts.filter(({ args }) => args.length === 3).sort((a, b) => a.args[0] - b.args[0])`);
+    assert.ok(Math.abs(backing[0].length - 2) < .02 && backing[0].rate === 1, '저장한 음원은 음높이 유지 엔진으로 2배 빠르게 재생한다');
+    assert.ok(Math.abs(backing[1].length - 5.25) < .001 && backing[1].rate === 1, '4마디 드릴은 240 BPM으로 다시 만든다');
+    await tap('#chain-stop');
+    await tap('#close-chain');
+    assert.equal((await stored(title)).song.tempo.bpm, 120);
+  } finally {
+    await resize(width, height);
+    await run(`(async () => {
+      window.restoreChainAudio?.();
+      const repo = await (await import('./db.js')).openRepo();
+      await repo.deleteSong(${JSON.stringify(id)});
+      localStorage.removeItem('drum-practice.chain-settings');
+    })()`);
+  }
+}
+
 // 검색해서 새 곡 만들기, 음원 바꾸기(실패·취소는 그대로, 성공하면 악보·필기·약한 부분이 남는다)
 async function searchAndReplace() {
   await run(`localStorage.clear(); localStorage['drum-practice.click'] = '{"lead":false}';
@@ -8037,7 +8173,7 @@ try {
   await resize(width, height);
   await open();
   await touchSettings();
-  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, negativeFirst, holdBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, searchAndReplace, printedSong, compare, compareRead, marks, noAudio, photoRedraw, v71cFirstBeat, v71cTimingEdits, B, B2].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, negativeFirst, holdBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, chainSettings, searchAndReplace, printedSong, compare, compareRead, marks, noAudio, photoRedraw, v71cFirstBeat, v71cTimingEdits, B, B2].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }

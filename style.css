@@ -136,10 +136,31 @@ fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .search-results li > button:first-child { display: flex; align-items: center; gap: 10px; }
 .search-results img { flex: none; width: 80px; height: 60px; border-radius: 6px; object-fit: cover; }
 .search-results span { display: grid; min-width: 0; }
-#chain-paper { max-height: 46dvh; overflow: auto; border-radius: 8px; background: #fff; }
+#chain-dialog {
+  position: fixed; inset: max(6px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right))
+    max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+  width: auto; height: auto; max-width: none; max-height: none;
+  padding: 0 clamp(8px, 2vw, 24px) 8px; overflow: hidden;
+}
+#chain-dialog[open] { display: flex; flex-direction: column; }
+#chain-dialog > * + * { margin-top: 4px; }
+#chain-dialog .ask-head { margin-inline: 0; padding-inline: 0; }
+#chain-status:empty { display: none; }
+#chain-pick, #chain-play { flex: 1; display: grid; gap: 6px; min-height: 0; min-width: 0; }
+#chain-pick { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
+#chain-play { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
+#chain-pick-body { display: block; padding: 4px; overflow-x: hidden; }
+#chain-pick-body > * + * { margin-top: 8px; }
+#chain-speed-mode button { flex: 1; min-width: 44px; padding: 4px 8px; white-space: normal; }
+#chain-speed { grid-template-columns: 48px auto 48px; }
+#chain-speed .num-unit { gap: 4px; }
+#chain-info { display: flex; align-items: baseline; gap: 0 12px; flex-wrap: wrap; min-width: 0; }
+#chain-now, #chain-count-info { display: flex; gap: 4px; min-width: 0; max-width: 100%; font-weight: 700; color: var(--ink); }
+#chain-info span { flex: none; }
+#chain-info .chain-name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#chain-listening { font-size: 13px; }
+#chain-paper { min-height: 0; overflow: auto; border-radius: 8px; background: #fff; }
 #chain-paper > * { display: block; width: 100%; height: auto; }
-#chain-dialog:has(#chain-play:not([hidden])) { width: min(1100px, 100% - 40px); }
-#chain-start { position: sticky; bottom: 0; z-index: 1; }
 #log-list h2 { padding: 8px 12px; font-size: 17px; }
 #log-list ul { margin: 0; padding: 0; list-style: none; }
 #log-list li { display: grid; padding: 8px 12px; border-top: 1px solid var(--line); font-size: 14px; overflow-wrap: anywhere; }

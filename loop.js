@@ -338,6 +338,7 @@ export function createLooper({ onWrap, onStop, onEnd, onStep }) {
     start,
     stop,
     stepUp,
+    get duration() { return song?.duration; },
     get running() { return Boolean(now); },
     get time() { return time(); },
     // 곡 시각 t, lap번째 바퀴의 context 시각 = at + (lap * (b - a) + t - a) / rate
