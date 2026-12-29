@@ -5898,6 +5898,9 @@ function renderReview() {
     $(`#drill-${key}`).disabled = !note;
   }
   $('#drill-remove').disabled = !note;
+  $('#sheet-tie').hidden = !sheet; // 붙임줄은 사진 악보에만 있다.
+  $('#sheet-tie').setAttribute('aria-pressed', String(Boolean(note?.tie)));
+  $('#sheet-tie').disabled = !note;
   for (const button of $('#drill-splits').querySelectorAll('button')) button.hidden = beatTicks(drill.meter) % button.dataset.split !== 0;
   $('#drill-drop-bar').hidden = chart || drill.bars.length === 1;
   $('#drill-undo').disabled = !undo.has(at);
@@ -6204,6 +6207,7 @@ on('#drill-drums', 'click', (event) => {
 });
 on('#drill-accent', 'click', () => editNote((note) => ({ accent: !note.accent })));
 on('#drill-flam', 'click', () => editNote((note) => ({ flam: !note.flam })));
+on('#sheet-tie', 'click', () => editNote((note) => ({ tie: !note.tie || undefined })));
 on('#sheet-duration-value', 'change', (event) => editNote(() => ({ dur: Number(event.target.value) || undefined })));
 on('#drill-remove', 'click', () => editDrill((drill) => removeNote(drill, drillWork.selected.bar, drillWork.selected.tick)));
 on('#drill-splits', 'click', (event) => {

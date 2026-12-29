@@ -6802,6 +6802,19 @@ async function printedSong() {
   assert.deepEqual(await stored(oldTitle), old);
   assert.deepEqual(await run(`JSON.parse(localStorage.getItem('drum-practice.best'))`), best);
 
+  // 붙임줄은 손으로 넣고 빼며, 다시 열어도 남는다.
+  const tied = async () => (await stored(title)).song.printed.pages[0][0].bars[0].notes[0].tie;
+  for (const [pressed, saved] of [['false', true], ['true', undefined]]) {
+    await click('#open-fix');
+    await click('#fix-chart');
+    await until(`document.querySelector('#sheet-reference canvas').width > 0 && document.querySelector('#sheet-reference').checkVisibility()`);
+    assert.equal(await run(`document.querySelector('#sheet-tie').ariaPressed`), pressed);
+    await click('#sheet-tie');
+    await click('#drill-save');
+    await practiceReady();
+    assert.equal(await tied(), saved);
+  }
+
   // 다시 그린 곡의 음원을 바꿔도 그린 악보와 원본 사진, 필기, 약한 부분은 그대로다.
   const assetIds = (id) => run(`(async () => {
     const repo = await (await import('./db.js')).openRepo();

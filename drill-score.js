@@ -12,7 +12,7 @@ const starts = (row) => (row ? 1.9 : 4.9) * S;
 export const HEADS = { crash: -0.6, hihat: -0.6, hihat_open: -0.6, ride: -1.1, tom1: 0.5, tom2: 1, snare: 1.5, rim: 1.5, floor: 2.5, kick: 3.5, hihat_pedal: 4.5 };
 const HAT_GLYPHS = { open: 'o', half: 'ø', closed: '+' };
 const CROSS = new Set(['crash', 'hihat', 'hihat_open', 'hihat_pedal', 'ride', 'rim']);
-const FLAGS = { 12: 1, 8: 1, 9: 2, 6: 2, 4: 2, 3: 3, 2: 3 };
+const FLAGS = { 18: 1, 12: 1, 8: 1, 9: 2, 6: 2, 4: 2, 3: 3, 2: 3 };
 const DOTTED = new Set([72, 36, 18, 9]);
 const BINARY = [36, 24, 18, 12, 9, 6, 3];
 const TRIPLET = [16, 12, 8, 6, 4, 2];
@@ -438,6 +438,36 @@ export function drawDrill(context, drill, layout, { selected, selectedBars, mark
   }
 
   paint(ink);
+  // 붙임줄. 맨 위 머리는 위로, 맨 아래 머리는 아래로 둥글게 잇는다. 줄이나 쪽이 바뀌면 반씩 그린다.
+  const total = barTicks(drill.meter);
+  const arc = (x1, x2, y, up) => {
+    g.lineWidth = 0.17 * S;
+    g.beginPath();
+    g.moveTo(x1, y + up * 0.65 * S);
+    g.quadraticCurveTo((x1 + x2) / 2, y + up * 1.9 * S, x2, y + up * 0.65 * S);
+    g.stroke();
+  };
+  // 쪽 첫 음은 앞 쪽에서 이어진 것이고, 다음 쪽으로 이어지는 음은 drill.tieOut에 있다.
+  const after = drill.tieOut && { note: { on: drill.tieOut, tie: true }, row: -1 };
+  [...notes, ...after ? [after] : []].forEach((item, i) => {
+    if (!item.note.tie) return;
+    const last = notes[i - 1];
+    const next = item === after;
+    const joined = !last || (next ? last.tick + last.len === total && last.bar === drill.bars.length - 1
+      : last.bar === item.bar ? last.tick + last.len === item.tick
+        : last.bar === item.bar - 1 && item.tick === 0 && last.tick + last.len === total);
+    const names = item.note.on.filter((name) => !last || last.note.on.includes(name)).sort((a, b) => HEADS[a] - HEADS[b]);
+    if (!joined || !names.length) return;
+    for (const [name, up] of names.length > 1 ? [[names[0], -1], [names.at(-1), 1]] : [[names[0], 1]]) {
+      const y = (row) => rows[row].top + HEADS[name] * S;
+      const same = last && !next && last.row === item.row;
+      if (same) arc(last.x + 0.2 * S, item.x - 0.2 * S, y(item.row), up);
+      else {
+        if (last) arc(last.x + 0.2 * S, rows[last.row].bars.at(-1).right, y(last.row), up);
+        if (!next) arc(item.x - 1.8 * S, item.x - 0.2 * S, y(item.row), up);
+      }
+    }
+  });
   for (const { beamed, three, row } of groups) {
     for (let level = 1; level <= 3; level++) {
       beamed.forEach((item, i) => {

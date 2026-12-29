@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { validateBundle } from '../db.js';
-import { barTicks, beatsOf, confirmBars, drillBundle, dropBar, LEAD, METERS, readDrills, removeNote, reviewBars, setNote, splitBeat } from '../drill.js';
+import { barTicks, beatsOf, confirmBars, drillBundle, dropBar, LEAD, METERS, readDrills, removeNote, reviewBars, setNote, splitBeat, readBar } from '../drill.js';
 import { HEADS, layoutDrill, noteAt, pieces } from '../drill-score.js';
 import { renderDrill, wavOf, RATE } from '../drill-sound.js';
 import { barsForRange } from '../timing.js';
@@ -198,4 +198,17 @@ test('여러 줄의 물음표를 한 번에 지우고 다음 마디나 앞에 �
   const last = confirmBars(partial, [next]);
   assert.equal(last.next.number, 1);
   assert.equal(confirmBars([partial[0], last.changed.get(1)], [last.next]).next, undefined);
+});
+
+test('붙임줄은 읽고, 고치고, 저장해도 남고 한 번 치는 음의 길이를 나눠 적는다', () => {
+  const raw = { notes: [
+    { tick: 0, dur: 36, on: ['crash', 'kick'], hand: '', tie: false },
+    { tick: 36, dur: 12, on: ['crash', 'kick'], hand: '', tie: true },
+    { tick: 48, dur: 48, on: [], hand: '', tie: true },
+  ] };
+  const { notes } = readBar(raw, '4/4');
+  assert.deepEqual(notes.map(({ tie }) => tie), [undefined, true]);
+  const drill = { meter: '4/4', bars: [{ src: 0, notes }] };
+  assert.equal(setNote(drill, 0, 36, { accent: true }).bars[0].notes[1].tie, true);
+  assert.equal(JSON.parse(JSON.stringify(setNote(drill, 0, 36, { tie: undefined }))).bars[0].notes[1].tie, undefined);
 });

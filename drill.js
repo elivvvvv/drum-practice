@@ -21,7 +21,7 @@ export const beatsOf = (meter) => barTicks(meter) / beatTicks(meter);
 const bothHands = (a, b) => (!a || a === b ? b : !b ? a : 'B');
 const merge = (a, b) => ({
   tick: a.tick, on: [...new Set([...a.on, ...b.on])], hand: bothHands(a.hand, b.hand),
-  accent: a.accent || b.accent, flam: a.flam || b.flam, seen: a.seen && b.seen,
+  accent: a.accent || b.accent, flam: a.flam || b.flam, seen: a.seen && b.seen, ...a.tie && b.tie && { tie: true },
 });
 
 const UNSURE = '박자가 맞지 않아 짐작했어요';
@@ -42,7 +42,8 @@ export function readBar(raw, meter) {
     if (on.length !== new Set(named).size) bad = true;
     if (on.length) {
       // 영상 응답에 표시가 없으면 그 음표에 물음표를 붙이지 않는다.
-      notes.push({ tick, on, hand: HANDS.includes(item.hand) ? item.hand : '', accent: item.accent === true, flam: item.flam === true, seen: item.seen !== false });
+      notes.push({ tick, on, hand: HANDS.includes(item.hand) ? item.hand : '', accent: item.accent === true, flam: item.flam === true, seen: item.seen !== false,
+        ...item.tie === true && { tie: true } }); // 붙임줄: 앞 음에서 이어져 다시 치지 않는다.
     }
   }
   let at = 0;

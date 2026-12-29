@@ -171,7 +171,9 @@ export const sheetIssues = (sheet) => {
 
 export function sheetPage(sheet, title, index) {
   const rows = sheet.pages[index];
-  const drill = { title, meter: sheet.meter, bpm: sheet.bpm, bars: rows.flatMap(({ bars }) => bars), final: index === sheet.pages.length - 1 };
+  const after = sheet.pages[index + 1]?.[0].bars[0].notes[0];
+  const drill = { title, meter: sheet.meter, bpm: sheet.bpm, bars: rows.flatMap(({ bars }) => bars), final: index === sheet.pages.length - 1,
+    ...after?.tie && after.tick === 0 && { tieOut: after.on } };
   const layout = layoutDrill(drill, { chart: true, dense: true, printed: rows.map(({ bars }) => bars.length) });
   return { drill, layout };
 }
