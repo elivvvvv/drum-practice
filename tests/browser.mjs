@@ -5733,7 +5733,9 @@ async function repeatBarTaps() {
   const showBar = (num) => run(`document.querySelector('${bar(num)}').scrollIntoView({ block: 'nearest', inline: 'nearest' })`);
   // 돌아갈 줄 미리 보기가 아랫줄을 덮는 동안에는 치우고 인쇄된 줄을 누른다.
   const hit = async (num) => {
-    await run(`document.querySelector('#sheet .paper-preview')?.style.setProperty('display', 'none')`);
+    const isPortrait = await run(`innerHeight > innerWidth`);
+    if (isPortrait) assert.equal(await run(`document.querySelector('#sheet .paper-preview') === null`), true);
+    else await run(`document.querySelector('#sheet .paper-preview')?.style.setProperty('display', 'none')`);
     await showBar(num);
     await tap(bar(num));
   };
@@ -7014,6 +7016,49 @@ async function chainSettings() {
     await tap('#chain-start');
     await until(`document.querySelector('#chain-status').textContent.includes('재생할 연습이 없습니다.')`);
     assert.match(await text('#chain-status'), new RegExp(broken));
+    await tap('#close-chain');
+
+    const weakTitle = '여러 줄 약한 부분';
+    extra.push(await run(`(async () => {
+      const repo = await (await import('./db.js')).openRepo();
+      const id = crypto.randomUUID();
+      const ys = [.05, .23, .41, .59, .77];
+      const page = { id: crypto.randomUUID(), mime: 'image/png', blob: await makePage(5, 500, 1400, ys) };
+      const media = { id: crypto.randomUUID(), mime: 'audio/wav', blob: makeSound(11) };
+      const bars = ys.map((y, i) => ({ id: crypto.randomUUID(), songId: id, pageId: page.id,
+        start: i * 2, end: (i + 1) * 2, joinsNext: true, x: .1, y, w: .8, h: i === 2 ? .06 : .14 }));
+      const weak = [0, 1, 2, 4].map((i) => ({ page: 0, x: .5, y: ys[i] + .03 }));
+      await repo.addAll([{ song: { id, title: ${JSON.stringify(weakTitle)}, pageIds: [page.id], mediaId: media.id,
+        tempo: { bpm: 120, beats: 4 }, loop: { a: null, b: null, rate: 1, prepSec: 0, weak } }, assets: [page, media], bars }]);
+      return id;
+    })()`));
+    await resize(844, 390);
+    await open();
+    await tap('#open-drill');
+    await tap('#side [data-side="kit"]');
+    await tap('#chain-open');
+    await press('#chain-sound');
+    await press('#click-mode [data-mode=click]');
+    await closeSound();
+    await pickChoice(weakTitle);
+    await tap('#chain-start');
+    const rowOffsets = `[...document.querySelectorAll('#chain-paper > .crop img')].map(({ style }) =>
+      Math.round(-100 * parseFloat(style.top) / parseFloat(style.height)))`;
+    // 첫 구간의 세 줄에서 현재 줄이 바뀔 때마다 남은 줄만 위에서부터 그린다.
+    for (const rows of [[5, 23, 41], [23, 41], [41], [77]]) {
+      await until(`(${rowOffsets})[0] === ${rows[0]} && document.querySelector('#chain-paper > .crop:first-child > .chain-bar')`);
+      assert.deepEqual(await run(rowOffsets), rows);
+      assert.equal(await run(`document.querySelectorAll('#chain-paper .chain-bar').length`), 1);
+      const [paper, first, next] = await positions('#chain-paper', '#chain-paper > .crop:first-child',
+        ...(rows.length > 1 ? ['#chain-paper > .crop:nth-child(2)'] : []));
+      if (next) {
+        near([first.top, next.top], [paper.top, first.bottom], .2, '현재 줄과 다음 줄이 위에서부터 이어진다');
+        assert.ok(next.bottom <= paper.bottom + .2, '가로 화면에 두 줄이 모두 들어간다');
+      } else {
+        near([first.top - paper.top], [paper.bottom - first.bottom], .2, '한 줄은 가운데에 둔다');
+      }
+    }
+    await until(`!document.querySelector('#chain-pick').hidden`);
     await tap('#close-chain');
   } finally {
     await resize(width, height);

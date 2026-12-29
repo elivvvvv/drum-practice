@@ -5895,27 +5895,27 @@ async function chainParts(group, run) {
     papers.set(page.id, page.image);
   }
   const decoded = new WeakMap();
-  const rows = new Map();
   const parts = [];
   let original;
   for (const range of ranges) {
     const { first, last } = range;
     let bars = savedBars.slice(first, last + 1);
+    const weakRows = [];
     const weakPapers = choice.weak ? bars.map((bar, i) => {
       const row = laid.lines.findLast(({ first: index }) => index <= first + i);
       const box = laid.written[row.line];
-      if (!rows.has(box)) {
+      if (i === 0 || row.first === first + i) {
         const paper = crop(box, undefined, pages.find(({ id }) => id === bar.pageId));
         paper.firstElementChild.alt = '연습 악보 줄';
         paper.append(inkLayer(bar.pageId, box, { song, pages }));
-        rows.set(box, paper);
+        weakRows.push(paper);
       }
       const mark = element('span', { className: 'chain-bar' });
       Object.assign(mark.style, {
         left: `${100 * (bar.x - box.x) / box.w}%`, width: `${100 * bar.w / box.w}%`,
         top: `${100 * (bar.y - box.y) / box.h}%`, height: `${100 * bar.h / box.h}%`,
       });
-      return { paper: rows.get(box), mark };
+      return { row: weakRows.length - 1, mark };
     }) : null;
     let from = 0, end, rate = 1, looper;
     let bpm = target ?? song.tempo?.bpm;
@@ -5949,7 +5949,7 @@ async function chainParts(group, run) {
     const tempo = mode !== 'click' && first === 0 ? song.tempo : null;
     const weakName = choice.weak ? rangeName(range, numbers) : '';
     const pass = choice.weak ? passName(numbers, first) : '';
-    parts.push({ ...choice, bpm, beats, bars, from, end, rate, tempo, looper, papers, weakPapers, weakName, pass });
+    parts.push({ ...choice, bpm, beats, bars, from, end, rate, tempo, looper, papers, weakRows, weakPapers, weakName, pass });
   }
   return parts;
 }
@@ -6215,17 +6215,22 @@ function showChain(run) {
   const upcoming = shown !== part || (!counting && now < group.start);
   chainLabel(label, run, shown, run.finished + (shown.key === group.choice.key ? 1 : 2), upcoming);
   const weak = shown.weakPapers?.[shownBar];
-  const paper = weak?.paper ?? shown.papers.get(shown.bars[shownBar].pageId);
+  const paper = weak ? shown.weakRows[weak.row] : shown.papers.get(shown.bars[shownBar].pageId);
   const sheet = $('#chain-paper');
+  const mark = !upcoming && !counting ? weak?.mark : undefined;
+  const previousMark = sheet.querySelector('.chain-bar');
+  if (previousMark !== mark) previousMark?.remove();
   if (paper !== sheet.firstElementChild) {
-    sheet.replaceChildren(paper);
+    const rows = weak ? shown.weakRows.slice(weak.row) : [paper];
+    if (rows.length > 1) {
+      // 같은 너비로 그린 첫 두 줄이 악보 칸에 들어가는 최대 너비를 구한다.
+      const heightPerWidth = rows.slice(0, 2).reduce((sum, row) => sum + 1 / Number(row.style.getPropertyValue('--ratio')), 0);
+      sheet.style.setProperty('--chain-pair-ratio', 1 / heightPerWidth);
+    }
+    sheet.replaceChildren(...rows);
     sheet.scrollTop = 0;
   }
-  const mark = !upcoming && !counting ? weak?.mark : undefined;
-  if (paper.lastElementChild !== mark) {
-    paper.querySelector('.chain-bar')?.remove();
-    if (mark) paper.append(mark);
-  }
+  if (mark && mark !== previousMark) paper.append(mark);
   run.timer = setTimeout(() => showChain(run), Math.max(4, (next - now) * 1000) + 10);
 }
 

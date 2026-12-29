@@ -169,6 +169,8 @@ fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 #chain-paper { display: flex; flex-direction: column; justify-content: safe center; min-height: 0; overflow: auto; border-radius: 8px; background: #fff; container-type: size; }
 #chain-paper > * { display: block; width: 100%; height: auto; flex: none; margin-inline: auto; }
 #chain-paper > .crop { width: min(100%, 100cqh * var(--ratio)); }
+#chain-paper:has(> .crop:nth-child(2)) { justify-content: start; }
+#chain-paper:has(> .crop:nth-child(2)) > .crop { width: min(100%, 100cqh * var(--chain-pair-ratio)); }
 .chain-bar { position: absolute; border-radius: 4px; background: var(--bar-now); mix-blend-mode: multiply; }
 #log-list h2 { padding: 8px 12px; font-size: 17px; }
 #log-list ul { margin: 0; padding: 0; list-style: none; }
