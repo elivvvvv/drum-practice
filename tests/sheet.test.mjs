@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { linesFromScore } from '../autofill.js';
 import { pack, rekey, unpack } from '../backup.js';
-import { finishPrintedSheet, printedSheet, readSheetBatch, replaceSheetPages, sheetBatches, sheetBundle, sheetIssues, sheetPage, sheetScore } from '../chart.js';
+import { comparePrintedSheets, finishPrintedSheet, printedSheet, readSheetBatch, replaceSheetPages, sheetBatches, sheetBundle, sheetIssues, sheetPage, sheetScore, usePrintedReading } from '../chart.js';
 import { validateBundle } from '../db.js';
+import { undoDrillEdit } from '../drill.js';
 import { drawDrill, scoreBarAt } from '../drill-score.js';
 import { expand } from '../repeats.js';
 import { lineCrop, scorePageSize } from '../scan-ui.js';
@@ -142,6 +143,79 @@ test('음표 고치기는 같은 곡·마디의 기록과 잉크를 새 PNG에 �
   assert.deepEqual(replaced.song.loop, bundle.song.loop);
   assert.deepEqual(replaced.assets.slice(2), bundle.assets.slice(2));
   assert.deepEqual(replaced.song.draft.lines, bundle.song.draft.lines.map((row) => ({ ...row, pageId: row.pageId + '-new' })));
+});
+
+test('전체 쪽에서 악기와 붙임줄 차이를 찾고, 기호와 물음표가 있는 새 판독은 건너뛴다', () => {
+  const current = sheetFixture();
+  const reading = structuredClone(current);
+  const [first, second, third] = reading.pages.flat().map(({ bars }) => bars);
+  first[0].notes[0].on = ['ride'];
+  first[1].notes[0].tie = true;
+  first[2].notes[0].seen = false;
+  second[0].symbol = 'same';
+  second[1].notes = []; // 확실히 읽은 일반 쉼표는 후보가 된다.
+  third[0].issue = '짐작';
+  const { changes, skipped } = comparePrintedSheets(current, reading);
+  assert.deepEqual(changes.map(({ number }) => number), [1, 2, 6]);
+  assert.equal(skipped, 3);
+  assert.deepEqual(comparePrintedSheets(current, current), { changes: [], skipped: 0 });
+  assert.deepEqual(comparePrintedSheets(current, { ...reading, meter: '3/4' }), { changes: [], skipped: 7 });
+});
+
+test('사진 일부나 줄 구성이 달라지면 연속한 마디를 찾고 같은 구절이 여럿이면 보류한다', () => {
+  const plain = (on, extra) => ({ span: 1, symbol: '', notes: [{ ...note([on]), hand: '', ...extra }] });
+  const [a, b, c, d] = ['kick', 'ride', 'snare', 'hihat'].map((on) => plain(on));
+  const rest = { span: 2, symbol: 'rest', notes: [] };
+  const repeat = { span: 1, symbol: 'same', notes: [] };
+  const row = (...bars) => ({ crop: { x: .1, y: .2, w: .8, h: .1 }, bars });
+  const score = (...pages) => ({ meter: '4/4', pages });
+  const current = score([row(d)], [row(a, rest, b), row(c, repeat, d)]);
+  const changed = plain('tom1');
+  const reading = score([row(a, rest), row(changed, c, repeat, d)]);
+  const expected = comparePrintedSheets(current, reading);
+  assert.deepEqual(expected.changes.map(({ number, line, bar }) => [number, line, bar]), [[5, 1, 2]]);
+  assert.equal(expected.skipped, 0);
+  assert.deepEqual(comparePrintedSheets(current, reading, [1]), expected);
+  assert.deepEqual(comparePrintedSheets(current, score([row(d)], reading.pages[0])).changes.map(({ number }) => number), [5]);
+  assert.deepEqual(comparePrintedSheets(score([row(a, rest, b, c, repeat, d, a, rest, b, c, repeat, d)]), reading),
+    { changes: [], skipped: 6 });
+  assert.deepEqual(comparePrintedSheets(current, score([row(rest, repeat)])), { changes: [], skipped: 2 });
+});
+
+test('고른 AI 마디만 편집하고 되돌린 뒤 다시 저장하면 필기·첫 박·반복·원본 ID가 남는다', async () => {
+  const bundle = newBundle();
+  const { song } = bundle;
+  const current = song.printed;
+  const bars = current.pages[0][0].bars;
+  Object.assign(bars[0].notes[0], { hand: 'R', accent: true });
+  Object.assign(bars[1].notes[0], { tie: true, hand: 'L' });
+  song.notes = { png1: [{ color: '#dd2222', points: [[120, 200, 3], [160, 240, 4]] }] };
+  song.draft.lines[0].start = 1.25;
+  song.draft.lines[1].nudge = .05;
+  song.tempo = { bpm: 120, beats: 4 };
+  song.loop = { a: 1.25, b: 5, rate: .8, prepSec: 1 };
+  const reading = structuredClone(current);
+  reading.pages[0][0].bars[0].notes[0] = { ...note(['ride']), hand: '' };
+  reading.pages[0][0].bars[1].notes[0] = { ...note(['floor']), hand: '' };
+  const before = structuredClone(song);
+  const { changes } = comparePrintedSheets(current, reading);
+  assert.deepEqual(changes.map(({ number }) => number), [1, 2]);
+  assert.deepEqual(song, before);
+  const drill = { title: song.title, bpm: 120, bars };
+  const applied = usePrintedReading(drill, changes[0]);
+  assert.equal(applied.bars[1], bars[1]);
+  assert.deepEqual(applied.bars[0], { ...bars[0], notes: reading.pages[0][0].bars[0].notes });
+  assert.equal(undoDrillEdit(applied, drill).bars, drill.bars);
+  const printed = { ...current, pages: [[{ ...current.pages[0][0], bars: applied.bars }, current.pages[0][1]], current.pages[1]] };
+  const replacement = replaceSheetPages(bundle, printed, pages.map(({ id }) => assets(id + '-new', 'image/png')));
+  const [{ song: reopened }] = await unpack(pack([replacement]));
+  const remap = (rows) => rows.map((row) => ({ ...row, pageId: row.pageId + '-new' }));
+  assert.deepEqual(reopened, { ...before, printed, pageIds: ['png1-new', 'png2-new'], notes: { 'png1-new': before.notes.png1 },
+    draft: { lines: remap(before.draft.lines) }, score: { lines: remap(before.score.lines) } });
+  const missing = replaceSheetPages({ ...bundle, assets: bundle.assets.with(-1, undefined) }, printed, pages);
+  assert.throws(() => validateBundle(missing), /그린 악보/);
+  validateBundle(missing, before.printed.sourceIds);
+  assert.deepEqual(missing.song.printed.sourceIds, before.printed.sourceIds);
 });
 
 test('사진 악보로 저장된 옛 곡과 예전 마디·잉크는 백업과 동기화에서 그대로다', async () => {

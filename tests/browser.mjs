@@ -6653,10 +6653,11 @@ async function searchAndReplace() {
 }
 
 const sheetConnection = 'drum-practice.youtube-connection';
-const mockPrinted = ({ meterChanged = false, checks = false } = {}) => run(`(() => {
+const mockPrinted = ({ meterChanged = false, checks = false, compare = false } = {}) => run(`(() => {
     localStorage.setItem('${sheetConnection}', 'https://sheet-test.example/drum#test');
     window.sheetFetch ??= fetch;
     window.sheetRequests = [];
+    window.sheetCancels = [];
     const measure = (left, right, bars, marks = [], symbol = '') => ({ left, right, bars, marks, symbol });
     const lines = [
       { page: 1, top: .22, bottom: .30, unsure: '', measures: [
@@ -6670,6 +6671,10 @@ const mockPrinted = ({ meterChanged = false, checks = false } = {}) => run(`(() 
     window.fetch = async (url, options = {}) => {
       const link = String(url);
       if (!link.startsWith('https://sheet-test.example/')) return sheetFetch(url, options);
+      if (link.endsWith('/cancel')) {
+        sheetCancels.push(link.split('/').at(-2));
+        return Response.json({});
+      }
       if (link.endsWith('/drum/search')) return Response.json({ results: [{ url: 'https://youtu.be/abcdefghijk', title: '찾은 노래', channel: '채널', duration: 35, thumbnail: null }] });
       if (link.endsWith('/drum/mp3')) return new Response(makeSound(35), { headers: { 'Content-Type': 'audio/mpeg', 'X-Title': 'found' } });
       if (link.endsWith('/score') || link.endsWith('/sheetnotes')) {
@@ -6681,12 +6686,190 @@ const mockPrinted = ({ meterChanged = false, checks = false } = {}) => run(`(() 
         meter: '4/4', meterChanged: ${meterChanged}, bpm: 120, beats: 4, lines,
       } });
       if (link.endsWith('/notes')) return Response.json({ state: 'done', sheetnotes: { meter: '4/4', lines: [
-        { number: 1, bars: [{ number: 1, notes: notes(['kick']).map((note) => ({ ...note, seen: !${checks} })) }, { number: 2, notes: notes(['snare'], 72) }] },
-        { number: 2, bars: [{ number: 1, notes: notes([]) }, { number: 2, notes: notes(['hihat']).map((note) => ({ ...note, seen: !${checks} })) }] },
+        { number: 1, bars: [{ number: 1, notes: notes([${compare} ? 'ride' : 'kick']).map((note) => ({ ...note, seen: !${checks} })) }, { number: 2, notes: notes(['snare'], 72) }] },
+        { number: 2, bars: [{ number: 1, notes: notes([]) }, { number: 2, notes: notes([${compare} ? 'floor' : 'hihat']).map((note) => ({ ...note, seen: !${checks} })) }] },
       ] } });
       return new Response(null, { status: 503 });
     };
   })()`);
+
+const compareClick = (id) => run(`document.querySelector(${JSON.stringify(id)}).click()`);
+const compareVisible = (id) => `document.querySelector('${id}').checkVisibility()`;
+async function compareSong(title, short = false) {
+  await open();
+  await run(`(async () => {
+    localStorage.removeItem('${sheetConnection}');
+    const repo = await (await import('./db.js')).openRepo();
+    const { sheetBundle, sheetScore } = await import('./chart.js');
+    const { expand } = await import('./repeats.js');
+    const { buildBars, timeLines } = await import('./timing.js');
+    const asset = (mime, blob) => ({ id: crypto.randomUUID(), mime, blob });
+    const photo = asset('image/png', await makePage(3));
+    const page = asset('image/png', await makePage(3));
+    const media = asset('audio/mpeg', makeSound(35));
+    const note = (on, extra) => ({ tick: 0, dur: 96, on: [on], hand: '', accent: false, flam: false, seen: true, ...extra });
+    const bar = (src, notes, signs = [], span = 1, symbol = '') => ({ src, span, symbol, notes, signs });
+    const rows = [
+      { crop: { x: .12, y: .22, w: .8, h: .08 }, bars: [
+        bar(0, [note('kick', { hand: 'R', accent: true })], [{ kind: 'start' }]),
+        bar(1, [note('snare', { hand: 'L', tie: true })], [{ kind: 'repeat' }]),
+      ] },
+      { crop: { x: .12, y: .52, w: .8, h: .08 }, bars: [
+        bar(0, [], [], 2, 'rest'), bar(1, [note('hihat')]),
+      ] },
+    ];
+    if (${short}) rows.push({ crop: { x: .12, y: .74, w: .12, h: .13 }, bars: [bar(0, [note('tom1')])] });
+    const printed = { meter: '4/4', bpm: 120, beats: 4, pages: [rows], sourceIds: [photo.id] };
+    const id = crypto.randomUUID();
+    const title = ${JSON.stringify(title)};
+    const pageIds = [page.id];
+    const score = sheetScore(printed, title, pageIds);
+    const tempo = { bpm: 120, beats: 4 };
+    const lines = timeLines(expand(score.lines), 1, tempo);
+    const draft = { lines: lines.map(({ pageId, x, y, w, h, count, start }, i) => ({
+      pageId, x, y, w, h, count, start, ...i === 1 && { nudge: .12 },
+    })) };
+    const loop = { a: 1, b: 5, rate: .8, prepSec: 1, weak: [{ page: 0, x: .2, y: .3 }] };
+    const notes = { [page.id]: [{ color: '#d3261c', points: [[100, 100, 2], [130, 100, 2]] }] };
+    const song = { id, title, pageIds, mediaId: media.id, printed, score, tempo, draft, loop, notes };
+    const bundle = sheetBundle({ song, pages: [page], sources: [photo], media });
+    bundle.bars = buildBars(lines, 35, id, () => crypto.randomUUID());
+    await repo.addAll([bundle]);
+  })()`);
+  await open();
+  await openSong(title);
+  await practiceReady();
+}
+
+async function beginCompare() {
+  await compareClick('#open-fix');
+  assert.equal(await run(compareVisible('#fix-chart')), true);
+  assert.equal(await run(compareVisible('#fix-chart-photo')), false);
+  await compareClick('#fix-compare');
+  await until(compareVisible('#compare-zoom'));
+}
+
+async function compare() {
+  const title = '원본 줄 대조 시험';
+  await compareSong(title, true);
+  const before = await stored(title);
+  await beginCompare();
+  const original = '#sheet-reference canvas';
+  const drawn = '#drill-score canvas';
+  await until(compareVisible('#compare-enlarge'));
+  assert.match(await text('#chart-page'), /1\/3줄 · 1–2마디/);
+  let [photo, score] = await positions(original, drawn);
+  assert.equal(photo.width, score.width);
+  assert.ok(photo.bottom <= score.top);
+  await tap('#compare-enlarge');
+  await until(compareVisible('#compare-full-page'));
+  assert.match(await text('#compare-original-title'), /1쪽 · 1번째 줄/);
+  assert.equal(await run(`document.querySelector('#compare-full-page span').style.top`), '22%');
+  await compareClick('#compare-original form button');
+  await tap('#compare-more');
+  await run(`document.querySelector('.drill-paper').scrollLeft = 60`);
+  [photo, score] = await positions(original, drawn);
+  assert.equal(photo.left, score.left);
+  assert.equal(photo.width, score.width);
+  assert.ok(await run(`document.querySelector('.drill-paper').scrollLeft > 0`));
+  await tap('#chart-next');
+  assert.match(await text('#chart-page'), /2\/3줄 · 3–5마디/);
+  await tap('#chart-next');
+  await until(compareVisible('#compare-enlarge'));
+  assert.match(await text('#chart-page'), /3\/3줄 · 6마디/);
+  assert.ok((await positions(original))[0].height <= 144);
+  const fixed = await positions(original, drawn);
+  await tap('#drill-drums [data-drum="ride"]');
+  assert.deepEqual(await positions(original, drawn), fixed);
+  await tap('#drill-undo');
+  await tap('#chart-prev');
+  assert.match(await text('#chart-page'), /2\/3줄/);
+  await compareClick('#drill-list-back');
+  await practiceReady();
+  assert.deepEqual(await stored(title), before);
+
+  await run(`new Promise((resolve, reject) => {
+    const request = indexedDB.open('drum-practice', 1);
+    request.onsuccess = () => {
+      const tx = request.result.transaction('assets', 'readwrite');
+      tx.objectStore('assets').delete(${JSON.stringify(before.song.printed.sourceIds[0])});
+      tx.oncomplete = resolve;
+      tx.onerror = reject;
+    };
+  })`);
+  await open();
+  await openSong(title);
+  await practiceReady();
+  await beginCompare();
+  await until(compareVisible('#sheet-reference-state'));
+  assert.match(await text('#sheet-reference-state'), /원본 사진이 없습니다/);
+  await tap('#drill-drums [data-drum="ride"]');
+  await tap('#drill-save');
+  await practiceReady();
+  const after = await stored(title);
+  assert.deepEqual(after.song.printed.sourceIds, before.song.printed.sourceIds);
+  assert.ok(after.song.printed.pages[0][0].bars[0].notes[0].on.includes('ride'));
+}
+
+async function compareRead() {
+  const title = 'AI 판독 대조 시험';
+  await compareSong(title);
+  const before = await stored(title);
+  await mockPrinted({ compare: true });
+  await beginCompare();
+  assert.deepEqual(await run('sheetRequests'), []);
+  await tap('#compare-read-stored');
+  await until(`sheetRequests.some(([kind]) => kind === 'score')`);
+  await compareClick('#compare-read-close');
+  await until(`sheetCancels.includes('structure')`);
+  assert.deepEqual(await stored(title), before);
+  assert.equal(await run(`document.querySelector('#drill-save').disabled`), true);
+
+  const results = '#compare-read-results li';
+  const readResults = async () => {
+    await until(`document.querySelectorAll('${results}').length === 2`);
+    assert.deepEqual(await run(`[...document.querySelectorAll('${results} h3')].map((h) => h.textContent)`), ['1마디', '5마디']);
+    assert.equal(await run(`document.querySelectorAll('${results} figure img').length`), 4);
+    assert.match(await text('#compare-read-state'), /1개를 건너뛰었습니다/);
+  };
+  await tap('#compare-read-stored');
+  await readResults();
+  await compareClick(`${results}:first-child button:last-child`);
+  await compareClick('#compare-read-close');
+  await tap('#drill-undo');
+  assert.equal(await run(`document.querySelector('#drill-save').disabled`), true);
+  assert.deepEqual(await stored(title), before);
+
+  assert.deepEqual(await run(`[document.querySelector('#compare-read-file').accept, document.querySelector('#compare-read-file').multiple]`),
+    ['image/*', true]);
+  await run(`makePage(2).then((image) => pick('#compare-read-file', [new File([image], '비교.png', { type: 'image/png' })]))`);
+  await readResults();
+  await compareClick(`${results}:last-child button:first-child`);
+  await compareClick(`${results}:first-child button:last-child`);
+  await compareClick('#compare-read-close');
+  assert.deepEqual(await stored(title), before);
+  await tap('#drill-save');
+  await practiceReady();
+  await open();
+  await openSong(title);
+  await practiceReady();
+  const after = await stored(title);
+  const expected = structuredClone(before);
+  const [pageId] = after.song.pageIds;
+  expected.song.notes = { [pageId]: before.song.notes[before.song.pageIds[0]] };
+  expected.song.pageIds = [pageId];
+  for (const row of [...expected.song.draft.lines, ...expected.song.score.lines, ...expected.bars]) row.pageId = pageId;
+  expected.song.printed.pages[0][0].bars[0].notes = [{ ...before.song.printed.pages[0][0].bars[0].notes[0], on: ['ride'], hand: '', accent: false }];
+  assert.deepEqual(after, expected);
+  await beginCompare();
+  assert.match(await text('#drill-note'), /라이드/);
+  await tap('#drill-drums [data-drum="kick"]');
+  await run(`window.confirm = () => true`);
+  await compareClick('#drill-list-back');
+  await practiceReady();
+  assert.deepEqual(await stored(title), after);
+  await tap('#back-to-songs');
+}
 
 async function printedSong() {
   const title = '사진 악보 다시 그리기';
@@ -7385,7 +7568,7 @@ try {
   await resize(width, height);
   await open();
   await touchSettings();
-  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, negativeFirst, holdBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, searchAndReplace, printedSong, marks, noAudio, photoRedraw, autoFirst].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, negativeFirst, holdBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, searchAndReplace, printedSong, compare, compareRead, marks, noAudio, photoRedraw, autoFirst].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }

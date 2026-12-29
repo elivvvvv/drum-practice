@@ -352,6 +352,8 @@
           <figure id="sheet-reference" hidden>
             <figcaption>원본 악보</figcaption>
             <canvas role="img" aria-label="원본 악보 줄"></canvas>
+            <button type="button" id="compare-enlarge" aria-label="원본 사진 전체 크게 보기" hidden></button>
+            <p id="sheet-reference-state" role="status"></p>
           </figure>
           <p id="drill-hand-key" hidden>R은 오른손, L은 왼손</p>
           <p id="drill-unsure" class="warning"></p>
@@ -360,6 +362,10 @@
           <button type="button" id="chart-prev" aria-label="앞쪽">‹</button>
           <output id="chart-page"></output>
           <button type="button" id="chart-next" aria-label="다음 쪽">›</button>
+          <span id="compare-zoom" role="group" aria-label="두 악보 확대" hidden>
+            <button type="button" id="compare-less" aria-label="축소">−</button>
+            <button type="button" id="compare-more" aria-label="확대">+</button>
+          </span>
         </div>
         <div class="drill-actions">
           <div class="drill-tempo" role="group" aria-label="빠르기">
@@ -431,6 +437,14 @@
               </div>
             </fieldset>
           </details>
+          <details id="compare-read-tools" hidden>
+            <summary>AI로 다시 읽어 비교</summary>
+            <div class="drill-wrap">
+              <button type="button" id="compare-read-stored">저장된 원본 다시 읽기</button>
+              <button type="button" id="compare-read-pick">새 사진 고르기·찍기</button>
+              <input type="file" id="compare-read-file" accept="image/*" multiple hidden>
+            </div>
+          </details>
         </details>
       </div>
       <p id="drill-state" role="status"></p>
@@ -454,11 +468,31 @@
       <button type="button" id="fix-redraw" hidden>악보로 다시 그리기</button>
       <button type="button" id="fix-chart-photo" hidden>사진으로 고치기</button>
       <button type="button" id="fix-chart" hidden>손으로 고치기</button>
+      <button type="button" id="fix-compare" hidden>원본과 대조하기</button>
       <button type="button" id="fix-lines">줄 표시 고치기·지우기</button>
       <button type="button" id="fix-marks">반복 기호 넣기<small>도돌이표·달세뇨·코다</small></button>
       <button type="button" id="fix-sync">첫 박·BPM 고치기</button>
       <button type="button" id="fix-audio">음원 바꾸기</button>
     </div>
+  </dialog>
+  <dialog id="compare-original" aria-labelledby="compare-original-title">
+    <header class="row">
+      <h2 id="compare-original-title">원본 악보</h2>
+      <form method="dialog"><button autofocus>닫기</button></form>
+    </header>
+    <div id="compare-full-page">
+      <img alt="원본 악보 전체">
+      <span aria-hidden="true"></span>
+    </div>
+    <p id="compare-original-state" role="status"></p>
+  </dialog>
+  <dialog id="compare-read-dialog" aria-labelledby="compare-read-heading">
+    <header class="row">
+      <h2 id="compare-read-heading">AI로 다시 읽어 비교</h2>
+      <form method="dialog"><button id="compare-read-close" autofocus>취소</button></form>
+    </header>
+    <p id="compare-read-state" role="status"></p>
+    <ul id="compare-read-results"></ul>
   </dialog>
   <dialog id="redraw-dialog" aria-labelledby="redraw-heading">
     <h2 id="redraw-heading">악보로 다시 그리기</h2>

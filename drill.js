@@ -17,6 +17,8 @@ export const barTicks = (meter) => {
 export const beatTicks = (meter) => (meter.endsWith('/8') ? 36 : 24);
 export const beatsOf = (meter) => barTicks(meter) / beatTicks(meter);
 
+export const undoDrillEdit = (drill, previous) => ({ ...previous, title: drill.title, bpm: drill.bpm });
+
 // 두 손 표시를 합친다. R과 L이 만나면 양손(B)이다.
 const bothHands = (a, b) => (!a || a === b ? b : !b ? a : 'B');
 const merge = (a, b) => ({

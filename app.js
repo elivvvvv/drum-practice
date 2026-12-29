@@ -1,9 +1,9 @@
 import { cancelDrill, cancelJob, drillSound, linesFromScore, runJob } from './autofill.js';
 import { pack, rekey, unpack } from './backup.js';
 import { follow, guessFirst, steadyBpm } from './beat.js';
-import { applyChartFix, chartInkHistory, finishPrintedSheet, printedSheet, readSheetBatch, reflowChart, renderChartPages, renderSheetPages, replaceChartPages, replaceSheetPages, sheetBatches, sheetBundle, sheetIssues, sheetScore, undoChartFix } from './chart.js';
+import { applyChartFix, chartInkHistory, comparePrintedSheets, finishPrintedSheet, printedSheet, readSheetBatch, reflowChart, renderChartPages, renderSheetPages, replaceChartPages, replaceSheetPages, sheetBatches, sheetBundle, sheetIssues, sheetScore, undoChartFix, usePrintedReading } from './chart.js';
 import { openRepo } from './db.js';
-import { barTicks, beatsOf, beatTicks, confirmBars, drillBundle, dropBar, LEAD, readDrills, removeNote, reviewBars, setNote, splitBeat } from './drill.js';
+import { barTicks, beatsOf, beatTicks, confirmBars, drillBundle, dropBar, LEAD, readDrills, removeNote, reviewBars, setNote, splitBeat, undoDrillEdit } from './drill.js';
 import { drawDrill, layoutDrill, noteAt, PRINTED_DURATIONS, scoreBarAt, S } from './drill-score.js';
 import { RATE, renderDrill, wavOf } from './drill-sound.js';
 import { PRESETS } from './drill-presets.js';
@@ -14,7 +14,7 @@ import { CLICKS, createMetronome, preload } from './metronome.js';
 import { audio, audioOutput, awake as soundAwake, heardAt, leadOf, setMasterVolume, wake } from './sound.js';
 import { createPlayer, mixVolumes } from './player.js';
 import { seekable } from './mp3.js';
-import { cropStaff, editScan, scorePageCanvas, staffJpegs } from './scan-ui.js';
+import { cropStaff, editScan, lineCrop, scorePageCanvas, staffJpegs } from './scan-ui.js';
 import { barRuns, cellsOf, expand, groupsOf, hasMarks, orderText, playedGroups, printedBars, problemOf, redrawRows, repeatPasses } from './repeats.js';
 import { boxFrom, defaultLineCount, insertLine, lineAt, MIN_LINE_HEIGHT, MIN_LINE_WIDTH, moveBox, moveLines, overlaps, paperLayout, splitFits, splitLines, paperScroll, pointAt, resizeBox, resizeLines } from './score.js';
 import { syncSongs, SyncError } from './sync.js';
@@ -788,7 +788,7 @@ async function loadSong(id) {
   try {
     await held.ready;
     const { song, assets, bars } = await repo.load(id);
-    const byId = new Map(assets.map((asset) => [asset.id, asset]));
+    const byId = new Map(assets.filter(Boolean).map((asset) => [asset.id, asset]));
     const media = song.mediaId == null ? null : byId.get(song.mediaId);
     const decoded = await Promise.allSettled(song.pageIds.map((id) => readPage(byId.get(id))));
     for (const page of decoded) if (page.status === 'fulfilled') pages.push(page.value);
@@ -1223,9 +1223,13 @@ function abortSheetRead() {
   const request = sheetRead;
   sheetRead = null;
   if (!request) return;
-  request.controller.abort();
-  if (request.job) void cancelJob(request.connection, request.kind, request.job);
+  cancelPhotoRead(request);
   if (request.redraw) $('#redraw-dialog').close();
+}
+
+function cancelPhotoRead(request) {
+  request.controller.abort();
+  if (request.job) void cancelJob(request.connection, request.kind, request.job).catch(() => {});
 }
 
 on('#audio-later', 'click', () => {
@@ -1276,7 +1280,10 @@ async function readPhotoSheet(pages, request, status) {
   const read = async (kind, body) => {
     request.kind = kind;
     const result = await runJob(connection, kind, body, signal, {
-      photo: true, onJob: (job) => { request.job = job; },
+      photo: true, onJob: (job) => {
+        request.job = job;
+        if (signal.aborted) void cancelJob(connection, kind, job).catch(() => {});
+      },
     });
     request.job = null;
     return result;
@@ -3634,6 +3641,7 @@ on('#open-fix', 'click', () => {
   $('#fix-chart').hidden = !chart && !printed;
   $('#fix-chart').textContent = printed ? '음표 고치기' : '손으로 고치기';
   $('#fix-chart-photo').hidden = !chart;
+  $('#fix-compare').hidden = !printed;
   $('#fix-redraw').hidden = !canRedraw(cur);
   $('#fix-audio').hidden = !cur.media || chart || Boolean(exerciseSide(cur.song));
   for (const id of ['lines', 'marks']) $(`#fix-${id}`).hidden = chart || printed;
@@ -5792,11 +5800,16 @@ function selectedNote(drill) {
 }
 
 function drawPracticeScore(drill, selected) {
-  const width = (chartEdit?.sheet ? drillStrip : drillPaper).clientWidth - 2;
+  const comparing = chartEdit?.compare;
+  const width = comparing ? compareWidth() : (chartEdit?.sheet ? drillStrip : drillPaper).clientWidth - 2;
   if (width <= 0) return;
+  if (comparing) {
+    drillPaper.style.setProperty('--compare-width', `${width}px`);
+    $('#compare-more').disabled = width >= 1320 || chartEdit.zoom >= 3;
+  }
   const scale = Math.max(6, Math.min(8, width / 95)) / S;
   if (chartEdit?.sheet) {
-    drillLayout = layoutDrill(drill, { chart: true, printed: [drill.bars.length] });
+    drillLayout = layoutDrill(drill, { chart: true, compact: comparing, printed: [drill.bars.length] });
   } else if (chartEdit) {
     const { dense } = chartEdit.original.pages[drillWork.at];
     drillLayout = layoutDrill(drill, { dense, chart: true });
@@ -5811,7 +5824,7 @@ function drawPracticeScore(drill, selected) {
   const context = drillCanvas.getContext('2d');
   context.scale(zoom * ratio, zoom * ratio);
   const selectedBars = chartEdit?.selection?.filter(({ line }) => line === drillWork.at).map(({ bar }) => bar);
-  drawDrill(context, drill, drillLayout, { selected, selectedBars, marks: true, compact: !chartEdit });
+  drawDrill(context, drill, drillLayout, { selected, selectedBars, marks: true, compact: comparing || !chartEdit });
 }
 
 const correctingScore = () => (chartEdit || (drillMore.open && drillCorrection.open)) && !$('#drill-edit').disabled;
@@ -5832,7 +5845,13 @@ function renderReview() {
   $('#sheet-confirm-bar').hidden = true;
   $('#sheet-duration').hidden = true;
   if (chart) {
-    $('#chart-page').textContent = `${at + 1} / ${drillWork.list.length}${sheet ? '줄' : '쪽'}`;
+    if (chartEdit.compare) {
+      const first = sheet[at].first + 1;
+      const last = first + drill.bars.reduce((sum, { span }) => sum + span, 0) - 1;
+      $('#chart-page').textContent = `${at + 1}/${sheet.length}줄 · ${first === last ? first : `${first}–${last}`}마디`;
+    } else {
+      $('#chart-page').textContent = `${at + 1} / ${drillWork.list.length}${sheet ? '줄' : '쪽'}`;
+    }
     $('#chart-prev').disabled = saving || at === 0;
     $('#chart-next').disabled = saving || at === drillWork.list.length - 1;
     $('#chart-photo-pick').disabled = saving;
@@ -6199,9 +6218,11 @@ function stepNote(by) {
   drillWork.selected = { bar: note.bar, tick: note.tick };
   renderReview();
   const x = note.x * drillCanvas.clientWidth / drillLayout.width;
-  if (chartEdit && (x < drillStrip.scrollLeft + 20 || x > drillStrip.scrollLeft + drillStrip.clientWidth - 20)) {
-    drillStrip.scrollLeft = x - drillStrip.clientWidth / 2;
+  const paper = chartEdit?.compare ? drillPaper : drillStrip;
+  if (chartEdit && (x < paper.scrollLeft + 20 || x > paper.scrollLeft + paper.clientWidth - 20)) {
+    paper.scrollLeft = x - paper.clientWidth / 2;
   }
+  if (chartEdit?.compare) return;
   const y = drillLayout.rows[note.row].top * drillCanvas.clientHeight / drillLayout.height;
   if (y < drillStrip.scrollTop + 40 || y > drillStrip.scrollTop + drillStrip.clientHeight - 40) {
     drillStrip.scrollTop = y - drillStrip.clientHeight / 2;
@@ -6236,7 +6257,7 @@ on('#drill-undo', 'click', () => {
   if (!back) return;
   drillWork.undo.delete(drillWork.at);
   drillWork.selected = back.selected;
-  editDrill((drill) => ({ ...back.drill, title: drill.title, bpm: drill.bpm }), false);
+  editDrill((drill) => undoDrillEdit(drill, back.drill), false);
 });
 on('#drill-save', 'click', () => chartEdit?.sheet ? void saveSheetReview() : chartEdit ? void saveChartEdit() : void saveDrill());
 on('#drill-new', 'click', () => {
@@ -6284,9 +6305,11 @@ function openChartEdit(photo = false) {
 }
 on('#fix-chart', 'click', () => cur.song.printed ? void openSavedSheet() : openChartEdit());
 on('#fix-chart-photo', 'click', () => openChartEdit(true));
+on('#fix-compare', 'click', () => void openSavedSheet(false, true));
 
 function closeChartEdit() {
   const { time, previousWork, previousPlaying, returnTo } = chartEdit;
+  if (chartEdit.compare) setSheetCompare(false);
   chartEdit = null;
   drillWork = previousWork;
   drillPlaying = previousPlaying;
@@ -6295,6 +6318,7 @@ function closeChartEdit() {
   drillStrip.classList.remove('pick-chart-bar');
   const source = $('#sheet-reference canvas');
   source.width = source.height = 0;
+  showStatus($('#sheet-reference-state'));
   if (returnTo) returnTo();
   else showPractice(time);
 }
@@ -6544,7 +6568,7 @@ async function saveRedrawnSheet(edit, printed, pages, decoded) {
   return '악보를 다시 그려 저장했습니다.';
 }
 
-function openSheetReview(original, sources, { newSheet = true, at = 0, time = 0, sync = false, redraw } = {}) {
+function openSheetReview(original, sources, { newSheet = true, at = 0, time = 0, sync = false, redraw, compare = false } = {}) {
   player?.pause();
   let first = 0;
   const sheet = original.pages.flatMap((rows, page) => rows.map((row) => {
@@ -6554,7 +6578,7 @@ function openSheetReview(original, sources, { newSheet = true, at = 0, time = 0,
   }));
   const list = sheet.map(({ row }) => ({ title: redraw?.title ?? cur.title.trim(), meter: original.meter, bpm: original.bpm, bars: row.bars }));
   chartEdit = {
-    original, sheet, sources, newSheet, redraw, selecting: false, selection: [],
+    original, sheet, sources, newSheet, redraw, compare, zoom: 1, selecting: false, selection: [],
     repeatWarnings: [...new Set([
       problemOf(sheetScore(original, cur.title, original.sourceIds).lines),
       ...original.pages.flat(2).flatMap(({ bars }) => bars.map(({ check }) => check)),
@@ -6564,14 +6588,15 @@ function openSheetReview(original, sources, { newSheet = true, at = 0, time = 0,
     returnTo: redraw ? () => redraw.from ? showStep(redraw.from) : showPractice(redraw.time)
       : newSheet ? () => showStep('music') : sync ? () => showStep('sync') : () => showPractice(time),
   };
-  $('#sheet-warnings').open = true;
+  $('#sheet-warnings').open = !compare;
   drillScreen.classList.add('chart-edit', 'sheet-edit');
+  if (compare) setSheetCompare(true);
   showScreen('drills');
   $('#bottom-nav').hidden = true;
   openDrill({ ...newDrillWork(), list, at });
 }
 
-async function openSavedSheet(sync = false) {
+async function openSavedSheet(sync = false, compare = false) {
   if (opening || chartEdit) return;
   const song = cur;
   const time = video.currentTime;
@@ -6585,7 +6610,7 @@ async function openSavedSheet(sync = false) {
     if (saved.pageIds.join() !== song.song.pageIds.join()) throw new Error('다른 화면에서 이 악보가 바뀌었습니다. 곡을 다시 열어 주세요.');
     const sheet = saved.printed;
     const at = sync ? 0 : sheet.pages.slice(0, sheetPage).reduce((sum, rows) => sum + rows.length, 0);
-    openSheetReview(sheet, sheet.sourceIds.map((id) => assets.find((asset) => asset.id === id)), { newSheet: false, at, time, sync });
+    openSheetReview(sheet, sheet.sourceIds.map((id) => assets.find((asset) => asset?.id === id)), { newSheet: false, at, time, sync, compare });
   } catch (error) {
     if (cur === song) toast(error.message);
   } finally {
@@ -6782,15 +6807,212 @@ function renderSheetReference() {
   const source = edit.sources[page];
   const canvas = $('#sheet-reference canvas');
   const current = () => chartEdit === edit && drillWork.at === at;
+  const enlarge = $('#compare-enlarge');
+  const status = $('#sheet-reference-state');
+  enlarge.hidden = true;
+  showStatus(status);
   canvas.width = canvas.height = 0;
-  if (source.image) return cropStaff(canvas, source.image, row.crop);
+  if (!source) {
+    showStatus(status, '이 기기에 원본 사진이 없습니다.', 'warning');
+    return;
+  }
+  const draw = (image) => {
+    cropStaff(canvas, image, row.crop);
+    enlarge.hidden = !edit.compare;
+  };
+  if (source.image) return draw(source.image);
   void readPage(source).then(({ image }) => {
     try {
-      if (current()) cropStaff(canvas, image, row.crop);
+      if (current()) draw(image);
     } finally {
       URL.revokeObjectURL(image.src);
     }
-  }).catch(() => { if (current()) drillSay('원본 악보를 열 수 없습니다.', 'error'); });
+  }).catch(() => {
+    if (current()) showStatus(status, '원본 사진을 열 수 없습니다.', 'warning');
+  });
+}
+
+const compareWidth = () => Math.round(Math.min(1320, drillPaper.clientWidth * chartEdit.zoom));
+const compareOriginal = $('#compare-original');
+const compareReadDialog = $('#compare-read-dialog');
+
+function setSheetCompare(active) {
+  drillScreen.classList.toggle('sheet-compare', active);
+  const tools = $('#compare-read-tools');
+  const feedback = $('#chart-edit-feedback');
+  if (active) {
+    drillMore.prepend(tools);
+    drillMore.append(feedback);
+    drillMore.scrollTop = 0;
+    drillPaper.scrollLeft = 0;
+    $('#compare-less').disabled = true;
+    $('#compare-read-stored').disabled = !chartEdit.sources.some(Boolean);
+  } else {
+    $('#drill-review').prepend(feedback);
+    drillPaper.style.removeProperty('--compare-width');
+    if (compareOriginal.open) compareOriginal.close();
+    if (compareReadDialog.open) compareReadDialog.close();
+  }
+  tools.open = active;
+  tools.hidden = $('#compare-zoom').hidden = !active;
+  for (const [id, label, original] of [
+    ['chart-prev', '이전 줄', '앞쪽'], ['chart-next', '다음 줄', '다음 쪽'],
+  ]) {
+    const button = $('#' + id);
+    button.textContent = active ? label : id === 'chart-prev' ? '‹' : '›';
+    button.ariaLabel = active ? label : original;
+  }
+}
+
+for (const [id, step] of [['compare-less', -.5], ['compare-more', .5]]) on('#' + id, 'click', () => {
+  const center = (drillPaper.scrollLeft + drillPaper.clientWidth / 2) / compareWidth();
+  chartEdit.zoom += step;
+  $('#compare-less').disabled = chartEdit.zoom <= 1;
+  drawPracticeScore(currentDrill(), drillWork.selected);
+  drillPaper.scrollLeft = center * compareWidth() - drillPaper.clientWidth / 2;
+});
+
+let originalView;
+on('#compare-enlarge', 'click', async () => {
+  const { row, page } = chartEdit.sheet[drillWork.at];
+  const request = originalView = {};
+  const frame = $('#compare-full-page');
+  const status = $('#compare-original-state');
+  const image = frame.querySelector('img');
+  $('#compare-original-title').textContent = `원본 ${page + 1}쪽 · ${drillWork.at + 1}번째 줄`;
+  frame.hidden = true;
+  showStatus(status, '원본 사진을 여는 중입니다…', 'busy');
+  compareOriginal.showModal();
+  try {
+    const { image: decoded, ratio } = await readPage(chartEdit.sources[page]);
+    if (originalView !== request || !compareOriginal.open) {
+      URL.revokeObjectURL(decoded.src);
+      return;
+    }
+    request.url = image.src = decoded.src;
+    frame.style.width = `min(100%, ${80 * ratio}dvh)`;
+    const { x, y, w, h } = row.crop;
+    Object.assign(frame.querySelector('span').style, {
+      left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%`,
+    });
+    frame.hidden = false;
+    showStatus(status);
+  } catch {
+    if (originalView === request) showStatus(status, '원본 사진을 열 수 없습니다.', 'warning');
+  }
+});
+on('#compare-original', 'close', () => {
+  if (originalView?.url) URL.revokeObjectURL(originalView.url);
+  originalView = null;
+  $('#compare-full-page img').removeAttribute('src');
+});
+
+on('#compare-read-stored', 'click', () => void readForComparison());
+on('#compare-read-pick', 'click', () => {
+  if (!savedConnection()) return openConnect('악보는 맥의 AI가 읽습니다. 처음 한 번만 연결해 주세요.');
+  $('#compare-read-file').click();
+});
+on('#compare-read-file', 'change', (event) => {
+  const files = [...event.target.files];
+  event.target.value = '';
+  if (files.length) void readForComparison(files);
+});
+
+let compareRequest;
+on('#compare-read-dialog', 'close', () => {
+  if (compareRequest) cancelPhotoRead(compareRequest);
+  compareRequest = null;
+  $('#compare-read-results').replaceChildren();
+});
+
+async function readForComparison(files) {
+  const edit = chartEdit;
+  if (!edit?.compare || compareRequest || compareReadDialog.open || drillWork.saving) return;
+  const connection = savedConnection();
+  if (!connection) return openConnect('악보는 맥의 AI가 읽습니다. 처음 한 번만 연결해 주세요.');
+  const sourcePages = files ? undefined : edit.sources.flatMap((source, page) => source ? [page] : []);
+  const sources = files ? files.map((file) => makeAsset(file, file.type || 'image/jpeg')) : sourcePages.map((page) => edit.sources[page]);
+  const request = compareRequest = { connection, controller: new AbortController() };
+  const { signal } = request.controller;
+  const status = (message, tone) => showStatus($('#compare-read-state'), message, tone);
+  const close = $('#compare-read-close');
+  const current = () => compareRequest === request && compareReadDialog.open;
+  close.textContent = '취소';
+  status('사진을 불러오는 중입니다…', 'busy');
+  compareReadDialog.showModal();
+  compareReadDialog.scrollTop = 0;
+  const pages = [];
+  try {
+    if (sources.length > 12) throw new Error('사진은 한 번에 12장까지 고를 수 있습니다.');
+    for (const source of sources) {
+      pages.push(await readPage(source));
+      signal.throwIfAborted();
+    }
+    const { printed } = await readPhotoSheet(pages, request, status);
+    if (!current()) return;
+    const { changes, skipped } = comparePrintedSheets(editedSheet(), printed, sourcePages);
+    showComparisonChanges(changes, pages);
+    status([
+      changes.length ? `다른 마디 ${changes.length}개. 새로 읽은 것을 쓰면 그 마디의 음표와 붙임줄·손·강세도 바뀝니다.` : '비교할 수 있는 마디에 차이가 없습니다.',
+      skipped && `위치나 읽은 내용이 확실하지 않아 ${skipped}개를 건너뛰었습니다.`,
+    ].filter(Boolean).join(' '));
+  } catch (error) {
+    if (current()) status(error.message, 'error');
+  } finally {
+    for (const { image } of pages) URL.revokeObjectURL(image.src);
+    if (current()) {
+      compareRequest = null;
+      close.textContent = '닫기';
+    }
+  }
+}
+
+function showComparisonChanges(changes, pages) {
+  const photos = new Map();
+  const thumbnail = ({ page, crop }) => {
+    const key = JSON.stringify([page, crop]);
+    if (!photos.has(key)) {
+      const { image } = pages[page];
+      const rect = lineCrop(crop, image.naturalWidth, image.naturalHeight);
+      const canvas = element('canvas', { width: Math.min(640, rect[2]), height: Math.max(1, Math.round(Math.min(640, rect[2]) * rect[3] / rect[2])) });
+      canvas.getContext('2d').drawImage(image, ...rect, 0, 0, canvas.width, canvas.height);
+      photos.set(key, canvas.toDataURL('image/jpeg', .85));
+    }
+    return element('img', { src: photos.get(key), alt: '비교에 사용한 원본 사진 줄', loading: 'lazy' });
+  };
+  const preview = (meter, bar, label) => {
+    // Hairpins can refer to other bars in the same row.
+    const drill = { meter, bars: [{ ...bar, marks: bar.marks?.filter(({ endBar }) => endBar === undefined) }] };
+    const layout = layoutDrill(drill, { width: 56 * S, compact: true, chart: true, printed: [1] });
+    const canvas = element('canvas', { width: layout.width, height: layout.height });
+    drawDrill(canvas.getContext('2d'), drill, layout, { marks: true, compact: true });
+    const image = element('img', { src: canvas.toDataURL(), alt: `${label} 악보`, loading: 'lazy' });
+    canvas.width = canvas.height = 0;
+    return element('figure', {}, element('figcaption', { textContent: label }), image);
+  };
+  const itemFor = (change) => {
+    const { line, bar, number, read } = change;
+    const drill = drillWork.list[line];
+    const { meter, bars } = drill;
+    const actions = element('div', { className: 'drill-wrap' });
+    const decision = (message) => {
+      actions.replaceChildren(element('p', { textContent: message, tabIndex: -1 }));
+      actions.firstChild.focus({ preventScroll: true });
+    };
+    const keep = element('button', { type: 'button', textContent: '지금 것 유지', onclick: () => decision('지금 음표를 유지했습니다.') });
+    const use = element('button', { type: 'button', textContent: '새로 읽은 것 쓰기', onclick: () => {
+      showChartPage(line, { bar, tick: drillWork.list[line].bars[bar].notes[0]?.tick ?? 0 });
+      editDrill((current) => usePrintedReading(current, change));
+      drillWork.selected = { bar, tick: read.notes[0]?.tick ?? 0 };
+      renderReview();
+      decision('편집본에 넣었습니다. 편집 화면에서 되돌리거나 저장할 수 있습니다.');
+    } });
+    actions.append(keep, use);
+    return element('li', {}, element('h3', { textContent: `${number}마디` }), thumbnail(change),
+      element('div', { className: 'compare-read-scores' }, preview(meter, bars[bar], '지금'),
+        preview(meter, usePrintedReading(drill, change).bars[bar], '새로 읽음')), actions);
+  };
+  $('#compare-read-results').replaceChildren(...changes.map(itemFor));
 }
 
 async function saveSheetReview() {

@@ -23,14 +23,14 @@ function isLineCount(count) {
 const sourceIdsOf = (song) => song.printed?.sourceIds ?? [];
 const assetIdsOf = (song) => [...song.pageIds, ...song.mediaId == null ? [] : [song.mediaId], ...sourceIdsOf(song)];
 
-function validatePrinted(song, assets) {
+function validatePrinted(song, assets, missingSources) {
   if (song.printed == null) return;
   const { sourceIds, pages, meter, bpm, beats } = song.printed;
   const valid = METERS.includes(meter) && (bpm === null || (bpm >= 30 && bpm <= 300)) &&
     Number.isInteger(beats) && beats >= 1 && beats <= 16 &&
     Array.isArray(sourceIds) && sourceIds.length === song.pageIds.length && sourceIds.length <= 12 &&
     new Set(assetIdsOf(song)).size === assetIdsOf(song).length &&
-    sourceIds.every((id) => ['image/png', 'image/jpeg'].includes(assets.get(id)?.mime)) &&
+    sourceIds.every((id) => isId(id) && (missingSources.has(id) || ['image/png', 'image/jpeg'].includes(assets.get(id)?.mime))) &&
     Array.isArray(pages) && pages.length === sourceIds.length && pages.every((rows) =>
       Array.isArray(rows) && rows.length > 0 && rows.every((row) => row && row.crop && isBox(row.crop) &&
         Array.isArray(row.bars) && row.bars.length > 0 && row.bars.every((bar, i) =>
@@ -109,7 +109,7 @@ function validatePractice(song, bars, loop) {
   }
 }
 
-export function validateBundle(bundle) {
+export function validateBundle(bundle, keptSources = []) {
   const { song, assets, bars } = bundle ?? {};
   if (!song || !isId(song.id) || typeof song.title !== 'string' || !song.title.trim()) {
     throw new Error('곡 정보가 올바르지 않습니다.');
@@ -138,8 +138,9 @@ export function validateBundle(bundle) {
   if (song.mediaId != null && !['audio/mpeg', 'audio/mp4', 'video/mp4', 'audio/wav'].includes(byId.get(song.mediaId)?.mime)) {
     throw new Error('저장할 소리나 영상의 형식이 올바르지 않습니다.');
   }
-  validatePrinted(song, byId);
-  if (byId.size !== assetIdsOf(song).length) throw new Error('곡에 연결되지 않은 파일이 있습니다.');
+  const missingSources = new Set(sourceIdsOf(song).filter((id) => !byId.has(id) && keptSources.includes(id)));
+  validatePrinted(song, byId, missingSources);
+  if (byId.size + missingSources.size !== assetIdsOf(song).length) throw new Error('곡에 연결되지 않은 파일이 있습니다.');
   validatePractice(song, bars, song.loop);
   validateDraft(song, song.draft);
   validateScore(song, song.score);
@@ -283,7 +284,8 @@ export async function openRepo() {
 
     // 같은 ID의 곡이 있으면 바꾸고, 더 쓰지 않는 파일을 지운다.
     async saveSong(bundle, expected, expectedBars) {
-      validateBundle(bundle);
+      const keptSources = expected?.id === bundle.song.id ? sourceIdsOf(expected) : [];
+      validateBundle(bundle, keptSources);
       const { song, assets, bars } = bundle;
       const originalId = expected?.id ?? song.id;
       const preserve = originalId !== song.id;
@@ -293,6 +295,8 @@ export async function openRepo() {
         }
         const kept = new Set(old && !preserve ? assetIdsOf(old) : []);
         for (const asset of assets) if (!kept.delete(asset.id)) stores.assets.add(asset);
+        // A note edit can keep a source ID whose photo is missing locally.
+        for (const id of sourceIdsOf(song)) kept.delete(id);
         for (const id of kept) stores.assets.delete(id);
         for (const bar of bars) stores.bars.add(bar);
         if (preserve) stores.songs.add(song);

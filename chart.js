@@ -226,7 +226,7 @@ export function replaceSheetPages({ song, assets, bars }, printed, pages) {
       ...song.draft && { draft: { ...song.draft, lines: move(song.draft.lines) } },
       ...song.notes && { notes: Object.fromEntries(Object.entries(song.notes).map(([id, strokes]) => [moveId(id), strokes])) },
     },
-    assets: [...pages, ...assets.filter(({ id }) => !song.pageIds.includes(id))],
+    assets: [...pages, ...assets.filter((asset) => asset && !song.pageIds.includes(asset.id))],
     bars: move(bars),
   });
 }
@@ -391,6 +391,105 @@ function similarity(a, b) {
     }
   }
   return total ? same / total : 1;
+}
+
+const comparableBars = (a, b) => a.span === b.span && a.symbol === b.symbol;
+const certainBar = ({ issue, check, notes }) => !issue && !check && notes.every(({ seen }) => seen);
+const noteKey = (notes) => JSON.stringify(notes.map(({ tick, dur, on, hand, accent, flam, tie, seen }) =>
+  [tick, dur, [...new Set(on)].sort(), hand || '', Boolean(accent), Boolean(flam), Boolean(tie), seen]));
+
+function comparisonBars(sheet) {
+  let line = 0;
+  let number = 1;
+  return sheet.pages.map((rows, page) => rows.flatMap(({ bars, crop }) => {
+    const row = line++;
+    return bars.map((value, bar) => {
+      const entry = { value, line: row, bar, page, crop, number, ticks: ticksOf(value) };
+      number += value.span;
+      return entry;
+    });
+  }));
+}
+
+// On partial or reflowed photos, two audible anchors support a continuous passage.
+// Empty and symbol bars can lie between anchors but cannot identify a passage.
+function matchPrintedPassages(current, reading) {
+  const votes = reading.map(() => new Map());
+  for (let from = 0; from < reading.length - 1; from++) {
+    if (!reading[from].ticks.size || !certainBar(reading[from].value)) continue;
+    for (let at = 0; at < current.length - 1; at++) {
+      let anchors = 0;
+      let total = 0;
+      for (let i = 0; i < Math.min(8, reading.length - from, current.length - at); i++) {
+        const left = current[at + i];
+        const right = reading[from + i];
+        if (!comparableBars(left.value, right.value)) break;
+        const score = similarity(left.ticks, right.ticks);
+        const anchor = score >= .8 && left.ticks.size && right.ticks.size && certainBar(right.value);
+        if (!i && !anchor) break;
+        if (anchor) anchors++;
+        total += score;
+        const mean = total / (i + 1);
+        if (!anchor || anchors < 2 || mean < .72) continue;
+        const support = mean + .05 * anchors;
+        for (let j = 0; j <= i; j++) {
+          const vote = votes[from + j];
+          vote.set(at + j, Math.max(support, vote.get(at + j) ?? 0));
+        }
+      }
+    }
+  }
+  const positions = votes.map((vote) => {
+    const [best, next] = [...vote].sort((a, b) => b[1] - a[1]);
+    return best && (!next || best[1] - next[1] >= .05) ? best[0] : null;
+  });
+  // Discard conflicting positions instead of choosing an order for them.
+  let latest = -1;
+  let earliest = current.length;
+  const inOrder = positions.map((at) => {
+    const previous = latest;
+    if (at !== null) latest = Math.max(latest, at);
+    return at !== null && at > previous;
+  });
+  const matched = [];
+  for (let i = positions.length - 1; i >= 0; i--) {
+    const at = positions[i];
+    if (inOrder[i] && at < earliest) matched[i] = current[at];
+    if (at !== null) earliest = Math.min(earliest, at);
+  }
+  return matched;
+}
+
+export function comparePrintedSheets(current, reading, sourcePages) {
+  const old = comparisonBars(current);
+  const fresh = comparisonBars(reading);
+  const exact = old.length === fresh.length && (!sourcePages || sourcePages.every((page, index) => page === index)) &&
+    current.pages.every((rows, page) => rows.length === reading.pages[page].length &&
+      rows.every(({ bars }, row) => bars.length === reading.pages[page][row].bars.length &&
+        bars.every(({ span }, bar) => span === reading.pages[page][row].bars[bar].span)));
+  const whole = old.flat();
+  const pairs = fresh.flatMap((bars, page) => {
+    const matches = current.meter !== reading.meter ? [] : exact ? old[page] :
+      matchPrintedPassages(sourcePages ? old[sourcePages[page]] : whole, bars);
+    return bars.map((read, i) => ({ read, now: matches[i] }));
+  });
+  const counts = new Map();
+  for (const { now } of pairs) if (now) counts.set(now, (counts.get(now) ?? 0) + 1);
+  let skipped = 0;
+  const changes = [];
+  for (const { now, read } of pairs) {
+    if (!now || counts.get(now) !== 1 || !comparableBars(now.value, read.value) || !certainBar(read.value)) {
+      skipped++;
+    } else if (!now.value.symbol && noteKey(now.value.notes) !== noteKey(read.value.notes)) {
+      changes.push({ line: now.line, bar: now.bar, number: now.number, page: read.page, crop: read.crop, read: read.value });
+    }
+  }
+  return { changes: changes.sort((a, b) => a.number - b.number), skipped };
+}
+
+export function usePrintedReading(drill, { bar, read }) {
+  const { issue, ...current } = drill.bars[bar];
+  return { ...drill, bars: drill.bars.with(bar, { ...current, notes: read.notes }) };
 }
 
 const PHOTO_ROW = 4;
