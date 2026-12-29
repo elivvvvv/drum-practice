@@ -7491,18 +7491,9 @@ async function v71cFirstBeat() {
   assert.equal(withFirst.song.tempo, undefined);
   await setFirst(1);
   await run(`document.querySelector('#first').blur()`);
-  await wait(400); // 초안 저장은 비동기다.
-  const draftCorrection = await stored(noBpm);
-  assert.equal(draftCorrection.song.draft.lines[0].start, 1);
-  assert.equal(draftCorrection.song.draft.lines[1].start, null);
-  assert.deepEqual(draftCorrection.bars, []);
-  assert.equal(draftCorrection.song.tempo, undefined);
-  await click('#step-exit');
-  await openSong(noBpm);
-  await ready();
-  await waveReady();
-  assert.equal(await firstValue(), 1);
-  assert.deepEqual(await stored(noBpm), draftCorrection);
+  // 저장한 곡의 고치기는 [다음]으로 끝낼 때 저장한다. 그 전에는 화면에만 반영하고 저장본은 그대로다.
+  near([await firstValue()], [1], .001);
+  assert.deepEqual(await stored(noBpm), withFirst);
   await click('#step-exit');
 
   const untouched = await stored(silent);
