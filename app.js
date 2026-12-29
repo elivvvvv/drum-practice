@@ -4219,7 +4219,8 @@ function showPaperPreview(next, now, resized) {
   page.style.width = `${box.w * scale}px`;
   const top = rows[order.get(rowOf(now))].bottom;
   const end = top + box.h * scale / box.ratio;
-  const node = element('div', { className: 'paper-preview' }, page);
+  const node = element('div', { className: 'paper-preview' }, page,
+    element('span', { textContent: '다음에 칠 곳' }));
   node.style.top = `${top}px`;
   stack.style.paddingBottom = `${Math.max(0, end - stack.getBoundingClientRect().height)}px`;
   stack.append(node);
@@ -4234,7 +4235,7 @@ function paperAhead(index, time) {
   const range = loopRange();
   const next = range && index === range.last ? range.first : index + 1;
   const left = (endSec(cur.bars, index, video.duration) - time) / currentRate();
-  return { index: !paperSeek && cur.bars[next] && time >= cur.bars[index].start && left <= lead ? next : index, lead, left };
+  return { index: !paperSeek && cur.bars[next] && time >= cur.bars[index].start && left <= lead ? next : index, lead };
 }
 
 function scrollPaper(top, lead, from) {
@@ -4255,12 +4256,20 @@ function followPaper(now, time, portrait) {
   if (pen) return; // 쓰는 동안에는 악보를 움직이지 않고, 펜을 떼면 따라간다.
   const ahead = player.playing ? paperAhead(now, time) : { index: now, lead: 0 };
   if (!player.playing) paperView.motion?.cancel();
-  const resized = sizePaper(portrait);
+  const layoutPortrait = portrait && !paperView.split;
+  const resized = sizePaper(layoutPortrait);
   const { preview, rowOf, order } = paperView;
-  const step = order.get(rowOf(now + 1)) - order.get(rowOf(now));
-  // 두 박 전에 미리 띄우고, 점프할 때까지 지금 줄을 유지한다.
-  const next = !portrait && player.playing && !hasLoop() && !picking && !choosing && (step < 0 || step > 1) &&
-    time >= cur.bars[now].start && ahead.left <= 2 * ahead.lead && hasBarTime(now + 1) ? now + 1 : undefined;
+  let next;
+  if (!portrait && player.playing && !hasLoop() && !picking && !choosing && time >= cur.bars[now].start) {
+    let last = now;
+    while (cur.bars[last + 1] && rowOf(last + 1) === rowOf(now)) last++;
+    const step = order.get(rowOf(last + 1)) - order.get(rowOf(now));
+    if ((step < 0 || step > 1) && hasBarTime(last + 1)) {
+      const end = endSec(cur.bars, last, video.duration);
+      const beat = (end - cur.bars[last].start) / (cur.tempo?.beats ?? 4);
+      if (end - time <= 4 * beat) next = last + 1;
+    }
+  }
   // 점프할 때 원본 줄은 방금까지 복사본이 있던 자리에서 올라온다.
   const landing = player.playing && !paperSeek && !resized && preview?.next === now
     ? preview.node.getBoundingClientRect().top + preview.inset : undefined;
@@ -4271,7 +4280,7 @@ function followPaper(now, time, portrait) {
   paperView.row = row;
   if (!changed && !resized && !paperSeek && !previewChanged) return;
   // 반복을 고르는 동안 도구가 나타나 높이가 바뀌어도 보던 곳에 둔다.
-  if (!portrait && (picking || choosing) && !changed && !paperSeek) return;
+  if (!layoutPortrait && (picking || choosing) && !changed && !paperSeek) return;
   // 멈춰서 마디를 눌렀을 때 그 줄이 이미 다 보이면 움직이지 않는다.
   const shownRow = paperView.rows[row];
   if (!player.playing && !resized && shownRow.top >= sheet.scrollTop - 0.5 && shownRow.bottom <= sheet.scrollTop + paperView.height + 0.5) return;
@@ -4380,7 +4389,7 @@ function updateTime() {
   const top = weakView() ? -1 : paper ? 'paper' : sheetPage;
   const redraw = !pen && (top !== shown || (paper && paperView.split !== split) || (top >= 0 && sheetPortrait !== portrait));
   if (redraw) drawSheet(top, split, portrait);
-  if (paperView) followPaper(index, time, portrait && !split);
+  if (paperView) followPaper(index, time, portrait);
   scrub.value = time;
   const active = x === null ? -1 : index;
   if (!redraw && active === currentBar) return;
@@ -4449,7 +4458,7 @@ function updateControls() {
   for (const [id, view] of views) $(id).ariaPressed = viewOf() === view;
   tip.classList.remove('order');
   if (choosing) {
-    tip.textContent = '틀리는 마디를 모두 누르세요.';
+    tip.textContent = '약한 마디를 누르거나 끌어서 고르세요.';
     return;
   }
   if (weakView()) {
@@ -4910,15 +4919,15 @@ on('#pen-undo', 'click', () => {
 let press = null; // 한 쪽 보기에서 누르기 시작한 자리
 let dragged = false;
 let pull = null; // 마디를 끌어서 고르는 중. before는 끌기 전에 골라 둔 반복 구간
+const weakDragBar = (num) => playablePositions(num).length ? num : -1;
 
 function weakPull(from, to) {
-  const { first, last } = betweenBars(from, to);
   const selected = new Set(weakPicked);
-  const remove = selected.has(printed[barNumbers[from] - 1].positions[0]);
-  for (let i = first; i <= last; i++) {
-    if (!hasBarTime(i)) continue;
-    // 도돌이로 다시 연주하는 마디도 악보의 첫 위치로 모은다.
-    const index = printed[barNumbers[i] - 1].positions[0];
+  const remove = selected.has(printed[from - 1].positions[0]);
+  // 악보에 적힌 마디 번호 사이만 고른다.
+  for (let num = Math.min(from, to); num <= Math.max(from, to); num++) {
+    if (!playablePositions(num).length) continue;
+    const index = printed[num - 1].positions[0];
     if (remove) selected.delete(index);
     else selected.add(index);
   }
@@ -4947,7 +4956,7 @@ function movePull({ clientX, clientY, type, pointerId }) {
   // 줄 사이 빈 곳에서는 마지막으로 지난 마디를 그대로 둔다.
   const hit = document.elementFromPoint(clientX, clientY)?.closest('#sheet .hit-bar');
   const num = Number(hit?.dataset.num);
-  const target = hit ? nearestBar(num, pull.from) : -1;
+  const target = pull.choosing ? weakDragBar(num) : nearestBar(num, pull.from);
   const index = target < 0 ? pull.last : target;
   if (index === pull.last && moved) return target < 0 ? num : undefined;
   pull.last = index;
@@ -4980,7 +4989,8 @@ sheet.addEventListener('pointerdown', (event) => {
   dragged = false;
   const bar = (picking || choosing) && !event.button && !pen && event.target.closest('.hit-bar');
   if (bar) {
-    const from = nearestBar(Number(bar.dataset.num));
+    const num = Number(bar.dataset.num);
+    const from = choosing ? weakDragBar(num) : nearestBar(num);
     if (from >= 0) {
       pull = { id: event.pointerId, x: event.clientX, y: event.clientY, from, last: from, before: picking, choosing, song: cur, moved: false };
       // 짧게 누르면 이 단추의 클릭을 살리고, 밖으로 끌어도 이 마디에서 누른 손을 따라간다.
@@ -5659,11 +5669,10 @@ function renderPracticeLists() {
   $('#drill-restore').textContent = '지운 기본 연습 다시 꺼내기';
   $('#drill-library').open = exercises.basic;
   $('#weak-section').hidden = side !== 'kit' || !weakSongs().length;
-  weakItemSongs = renderWeakItems();
+  void renderWeakItems();
 }
 
 let weakRender = 0;
-let weakItemSongs;
 
 const weakRanges = (song, bars, points) => weakSections(weakBars(bars, song.pageIds, points));
 function weakNumbers(song, bars) {
@@ -5692,14 +5701,13 @@ async function renderWeakItems() {
           toast(`‘${song.title}’ ${name}를 약한 부분에서 뺐습니다.`, () => void saveWeak(item, bars, points));
         });
       });
-      return { item, rows };
+      return rows;
     } catch (error) {
       console.error('약한 부분을 읽지 못했습니다.', error);
-      return { item, rows: [] };
+      return [];
     }
   }));
-  if (render === weakRender) $('#weak-items').replaceChildren(...groups.flatMap(({ rows }) => rows));
-  return groups.filter(({ rows }) => rows.length).map(({ item }) => item);
+  if (render === weakRender) $('#weak-items').replaceChildren(...groups.flat());
 }
 
 async function saveWeak(item, bars, weak) {
@@ -5801,7 +5809,7 @@ function renderChainGroup(group, choices) {
   list.parentElement.hidden = !choices.length;
   list.replaceChildren(...choices.map(({ key, name, bpm }) => {
     const button = element('button', { type: 'button', ariaPressed: 'false' },
-      element('b', { textContent: name }), element('small', { textContent: bpm ? `${Math.round(bpm)} BPM` : '− BPM' }));
+      element('b', { textContent: name }), element('small', { textContent: bpm ? `${Math.round(bpm)} BPM` : 'BPM 모름' }));
     button.addEventListener('click', () => {
       chainPicked = chainOrder(key) ? chainPicked.filter((picked) => picked !== key) : [...chainPicked, key];
       showStatus($('#chain-status'));
@@ -5819,13 +5827,25 @@ function renderChainOrder() {
     row.firstElementChild.ariaPressed = Boolean(order);
     row.lastElementChild.textContent = order || '';
   }
-  $('#chain-start').textContent = chainPicked.length ? `${chainPicked.length}개 시작` : '전체 시작';
+  const start = $('#chain-start');
+  start.textContent = chainPicked.length ? `${chainPicked.length}개 시작` : '전체 시작';
+  start.disabled = !chainSelection().length;
+  const empty = $('#chain-empty');
+  empty.hidden = !start.disabled;
+  empty.textContent = chainChoices.some(({ basic }) => basic)
+    ? '아래 기본 연습을 고르거나, 연습 목록에서 별을 눌러 지정하세요.'
+    : '연습 목록에서 기본 연습을 다시 꺼내거나 연습을 지정하세요.';
 }
+
+const chainSelection = () => chainPicked.length ? chainPicked.map((key) => chainChoices.find((choice) => choice.key === key))
+  : chainChoices.filter((choice) => !choice.basic);
 
 // 메트로놈만 칠 때는 고른 빠르기로 마디와 악보를 같은 박에 맞춘다.
 const chainGrid = (bars, from, span) => bars.map(({ pageId }, i) => ({ pageId, start: from + i * span }));
 
-async function chainParts(choice, run, context) {
+async function chainParts(group, run) {
+  const { choice } = group;
+  const { context } = run;
   const { mode, fixed } = run.settings;
   const target = fixed ? run.settings.bpm : null;
   if (choice.drill) {
@@ -5847,46 +5867,55 @@ async function chainParts(choice, run, context) {
       papers: new Map([[undefined, paper]]) }];
   }
   const { song, assets, bars: savedBars } = await repo.load(choice.item.song.id);
-  if (chain !== run) return;
-  const byId = new Map(assets.map((asset) => [asset.id, asset]));
+  if (chain !== run) return [];
+  const byId = new Map(assets.filter(Boolean).map((asset) => [asset.id, asset]));
   const beats = song.tempo?.beats ?? 4;
+  if (!savedBars.length) throw new Error('맞춘 마디가 없습니다');
   const ranges = choice.weak ? weakRanges(song, savedBars, choice.item.song.loop.weak ?? [])
     : [{ first: 0, last: savedBars.length - 1 }];
-  if (!ranges.length) return [];
+  if (!ranges.length) throw new Error('고른 마디가 없습니다');
   const papers = new Map();
   const pages = [];
-  const numbers = choice.weak ? weakNumbers(song, savedBars) : [];
-  if (choice.weak) {
-    const ids = new Set(ranges.flatMap(({ first, last }) => savedBars.slice(first, last + 1).map(({ pageId }) => pageId)));
-    const pageAssets = await sheetPageImages(song, byId);
-    if (chain !== run) return;
-    for (const asset of pageAssets.filter(({ id }) => ids.has(id))) {
-      const page = await readPage(asset);
-      if (chain !== run) {
-        URL.revokeObjectURL(page.image.src);
-        return;
-      }
-      run.urls.push(page.image.src);
-      pages.push(page);
+  const laid = { song, bars: savedBars };
+  if (choice.weak) layoutLines(laid);
+  const numbers = laid.lines?.flatMap(({ nums }) => nums);
+  const ids = new Set(ranges.flatMap(({ first, last }) => savedBars.slice(first, last + 1).map(({ pageId }) => pageId)));
+  const pageAssets = choice.weak ? await sheetPageImages(song, byId) : [...ids].map((id) => byId.get(id));
+  for (const asset of pageAssets) {
+    if (chain !== run) return [];
+    if (choice.weak && !ids.has(asset.id)) continue;
+    const page = await readPage(asset);
+    if (chain !== run) {
+      URL.revokeObjectURL(page.image.src);
+      return [];
     }
-  } else {
-    for (const id of song.pageIds) {
-      const src = URL.createObjectURL(byId.get(id).blob);
-      run.urls.push(src);
-      papers.set(id, element('img', { alt: '연습 악보', src }));
-    }
+    group.urls.push(page.image.src);
+    pages.push(page);
+    page.image.alt = '연습 악보';
+    papers.set(page.id, page.image);
   }
   const decoded = new WeakMap();
+  const rows = new Map();
   const parts = [];
   let original;
   for (const range of ranges) {
     const { first, last } = range;
     let bars = savedBars.slice(first, last + 1);
     const weakPapers = choice.weak ? bars.map((bar, i) => {
-      const paper = crop(bar, undefined, pages.find(({ id }) => id === bar.pageId));
-      paper.firstElementChild.alt = `${numbers[first + i]}번 마디 악보`;
-      paper.append(inkLayer(bar.pageId, bar, { song, pages }));
-      return paper;
+      const row = laid.lines.findLast(({ first: index }) => index <= first + i);
+      const box = laid.written[row.line];
+      if (!rows.has(box)) {
+        const paper = crop(box, undefined, pages.find(({ id }) => id === bar.pageId));
+        paper.firstElementChild.alt = '연습 악보 줄';
+        paper.append(inkLayer(bar.pageId, box, { song, pages }));
+        rows.set(box, paper);
+      }
+      const mark = element('span', { className: 'chain-bar' });
+      Object.assign(mark.style, {
+        left: `${100 * (bar.x - box.x) / box.w}%`, width: `${100 * bar.w / box.w}%`,
+        top: `${100 * (bar.y - box.y) / box.h}%`, height: `${100 * bar.h / box.h}%`,
+      });
+      return { paper: rows.get(box), mark };
     }) : null;
     let from = 0, end, rate = 1, looper;
     let bpm = target ?? song.tempo?.bpm;
@@ -5900,10 +5929,14 @@ async function chainParts(choice, run, context) {
       bars = chainGrid(bars, from, span);
       end = bars.length * span;
     } else {
-      looper = createLooper({ onStop: () => chainFailed(run) });
-      run.loopers.push(looper);
-      if (!await looper.load(byId.get(song.mediaId).blob, decoded)) throw new Error();
-      if (chain !== run) return;
+      looper = createLooper({ onStop: () => {
+        if (context.state === 'running') skipChainGroup(run, group);
+        else chainFailed(run);
+      } });
+      group.loopers.push(looper);
+      const media = byId.get(song.mediaId);
+      if (!media || !await looper.load(media.blob, decoded)) throw new Error('음원을 열 수 없습니다');
+      if (chain !== run) return [];
       const { duration } = looper;
       original ??= clickBpm({ tempo: song.tempo, lines: linesOf(savedBars, duration), bars: savedBars }, beats, duration);
       bpm = target ?? original;
@@ -5911,9 +5944,8 @@ async function chainParts(choice, run, context) {
       from = bars[0].start;
       end = endSec(savedBars, last, duration);
       if (choice.weak) bars[bars.length - 1] = { ...bars.at(-1), end };
-      if (!await looper.prepare({ a: from, b: end, rate, loop: false })) throw new Error();
-      if (chain !== run) return;
     }
+    if (!(Number.isFinite(end) && end > from && Number.isFinite(rate) && rate > 0)) throw new Error('연습 길이를 읽을 수 없습니다');
     const tempo = mode !== 'click' && first === 0 ? song.tempo : null;
     const weakName = choice.weak ? rangeName(range, numbers) : '';
     const pass = choice.weak ? passName(numbers, first) : '';
@@ -5922,15 +5954,27 @@ async function chainParts(choice, run, context) {
   return parts;
 }
 
+function stopChainGroup(group, unload = true) {
+  group.plan = null;
+  clearTimeout(group.timer);
+  group.metronome?.stop();
+  for (const source of group.sources) source.stop();
+  group.sources.clear();
+  for (const looper of group.loopers) {
+    if (unload) looper.unload();
+    else looper.stop();
+  }
+  if (unload) for (const url of group.urls) URL.revokeObjectURL(url);
+}
+
 function stopChain() {
   if (!chain) return;
-  clearTimeout(chain.timer);
-  chain.counter?.stop();
-  chain.metronome?.stop();
-  for (const source of chain.sources) source.stop();
-  for (const looper of chain.loopers) looper.unload();
-  for (const url of chain.urls) URL.revokeObjectURL(url);
+  const run = chain;
   chain = null;
+  clearTimeout(run.timer);
+  run.counter?.stop();
+  for (const group of run.groups) stopChainGroup(group);
+  if (run.loading) stopChainGroup(run.loading);
   $('#chain-paper').replaceChildren();
   $('#chain-pick').hidden = false;
   $('#chain-play').hidden = true;
@@ -5938,23 +5982,153 @@ function stopChain() {
   keepAwake();
 }
 
+function chainStatus(run, message = '', tone = '') {
+  showStatus($('#chain-status'), [...run.skipped, message].filter(Boolean).join(' '), tone);
+}
+
 function chainFailed(run) {
   if (chain !== run) return;
   stopChain();
-  showStatus($('#chain-status'), '소리를 준비하지 못했습니다. 다시 시도해 주세요.', 'error');
+  chainStatus(run, '소리를 준비하지 못했습니다. 다시 시도해 주세요.', 'error');
 }
 
-const chainEmpty = () => showStatus($('#chain-status'), '전체로 시작할 지정한 연습이나 약한 부분이 없습니다.');
+function skipChainGroup(run, group) {
+  const i = run.groups.indexOf(group);
+  if (chain !== run || i < 0) return;
+  run.groups.splice(i, 1);
+  stopChainGroup(group);
+  for (const part of group.parts.slice(0, group.logged)) run.barOffset += part.bars.length;
+  run.skipped.push(`‘${group.choice.name}’ 연습을 열지 못해 건너뛰었습니다.`);
+  chainStatus(run);
+  // 다음 항목을 이미 예약했다면 시간을 당겨 다시 예약한다.
+  if (i === 0) {
+    run.counter?.stop();
+    run.counter = null;
+    const [next] = run.groups;
+    if (next) {
+      stopChainGroup(next, false);
+      scheduleChainGroup(run, next);
+    }
+  }
+  showChain(run);
+  void fillChain(run);
+}
+
+async function scheduleChainAudio(run, group, plan, i = 0) {
+  if (group.plan !== plan) return;
+  const { context, volume } = run;
+  try {
+    for (; i < group.parts.length; i++) {
+      const part = group.parts[i];
+      // 음높이 보정 작업은 이 구간이 시작되기 직전에만 연다.
+      const wait = part.start - context.currentTime - Math.max(0.5, leadOf(context) + 0.2);
+      if (wait > 0.01) {
+        group.timer = setTimeout(() => void scheduleChainAudio(run, group, plan, i), wait * 1000);
+        return;
+      }
+      if (part.looper) {
+        const { from: a, end: b, rate } = part;
+        const ready = await part.looper.prepare({ a, b, rate, loop: false });
+        if (group.plan !== plan) return;
+        if (!ready) throw new Error();
+        part.looper.setVolume(volume.music);
+        part.looper.start(part.from, part.start);
+      } else if (part.buffer) {
+        const source = context.createBufferSource();
+        source.buffer = part.buffer;
+        const gain = context.createGain();
+        gain.gain.value = volume.music;
+        source.connect(gain).connect(audioOutput(context));
+        source.start(part.start, part.from, part.until - part.start);
+        group.sources.add(source);
+        source.onended = () => {
+          source.disconnect();
+          gain.disconnect();
+          group.sources.delete(source);
+        };
+      }
+    }
+  } catch {
+    if (group.plan === plan) skipChainGroup(run, group);
+  }
+}
+
+function scheduleChainGroup(run, group, previous) {
+  const { context } = run;
+  const first = group.parts[0];
+  let when = Math.max(previous?.until ?? 0, context.currentTime + Math.max(0.3, leadOf(context)));
+  if (!run.started) {
+    const { length, times } = countIn(first.bars, first.beats, first.from, first.end, first.tempo);
+    run.count = times.length;
+    const clicks = times.map((time, beat) => ({ time, beat, part: 0, split: 1 }));
+    void run.counter.follow({ clicks, anchor: { at: when, a: 0, b: length, rate: first.rate, loop: false } })
+      .then((started) => { if (!started && run.counter) chainFailed(run); }, () => chainFailed(run));
+    when += length / first.rate;
+    run.started = true;
+  }
+  group.start = when;
+  group.barOffset = previous ? previous.barOffset + previous.barCount : run.barOffset;
+  let barOffset = 0;
+  const clicks = [];
+  for (const part of group.parts) {
+    part.start = when;
+    part.until = when += (part.end - part.from) / part.rate;
+    if (group.metronome) {
+      for (const beat of clickTimes(part.bars, part.beats, part.end, click.split, Boolean(part.tempo))) {
+        if (beat.time < part.from - 1e-6 || beat.time >= part.end - 1e-6) continue;
+        clicks.push({ ...beat, time: part.start - group.start + (beat.time - part.from) / part.rate, bar: barOffset + beat.bar });
+      }
+    }
+    barOffset += part.bars.length;
+  }
+  group.until = when;
+  group.barCount = barOffset;
+  const plan = group.plan = {};
+  if (group.metronome) {
+    void group.metronome.follow({ clicks, anchor: { at: group.start, a: 0, b: when - group.start, rate: 1, loop: false },
+      barOffset: group.barOffset }).then((started) => {
+      if (!started && group.plan === plan) skipChainGroup(run, group);
+    }, () => { if (group.plan === plan) skipChainGroup(run, group); });
+  }
+  if (run.settings.mode !== 'click') queueMicrotask(() => void scheduleChainAudio(run, group, plan));
+}
+
+async function fillChain(run) {
+  // 재생이 끝난 항목을 놓아 준 뒤에야 그다음 음원을 푼다.
+  while (chain === run && !run.loading && run.groups.length < 2 && run.next < run.choices.length) {
+    const choice = run.choices[run.next++];
+    const group = run.loading = { choice, urls: [], loopers: [], sources: new Set(), logged: 0 };
+    try {
+      group.parts = await chainParts(group, run);
+      if (chain !== run) return;
+      if (run.settings.mode !== 'music') {
+        group.metronome = createMetronome({ onStop: () => chainFailed(run) });
+        group.metronome.setLevels(clickLevel);
+        group.metronome.setVolume(run.volume.click);
+        applyRest(group.metronome);
+        await group.metronome.setSound(click.sound);
+        if (chain !== run) return;
+      }
+      scheduleChainGroup(run, group, run.groups.at(-1));
+      run.groups.push(group);
+    } catch {
+      if (chain !== run) return;
+      stopChainGroup(group);
+      run.skipped.push(`‘${choice.name}’ 연습을 열지 못해 건너뛰었습니다.`);
+      chainStatus(run);
+    }
+    run.loading = null;
+    showChain(run);
+  }
+}
 
 async function startChain() {
   if (chain || $('#chain-start').disabled) return;
-  const choices = chainPicked.length ? chainPicked.map((key) => chainChoices.find((choice) => choice.key === key))
-    : chainChoices.filter((choice) => !choice.basic);
-  if (!choices.length) return chainEmpty();
+  const choices = chainSelection();
   if (document.activeElement === $('#chain-bpm')) $('#chain-bpm').blur();
   stopPreview();
   stopClickSheet();
-  const run = chain = { settings: { ...chainSettings }, sources: [], loopers: [], urls: [], parts: [], total: 0, at: -1, start: Infinity };
+  const run = chain = { settings: { ...chainSettings }, choices, groups: [], skipped: [], next: 0, finished: 0, barOffset: 0 };
   const { mode } = run.settings;
   showStatus($('#chain-status'));
   $('#chain-pick').hidden = true;
@@ -5967,124 +6141,104 @@ async function startChain() {
   try {
     await wake();
     if (chain !== run) return;
-    const context = audio();
-    for (const choice of choices) {
-      const parts = await chainParts(choice, run, context);
-      if (chain !== run) return;
-      if (!parts.length) continue;
-      run.total++;
-      run.parts.push(...parts.map((part) => ({ ...part, order: run.total })));
-    }
-    if (!run.total) {
-      stopChain();
-      return chainEmpty();
-    }
-    const first = run.parts[0];
-    const { length, times } = countIn(first.bars, first.beats, first.from, first.end, first.tempo);
-    const volume = mode === 'mixed' ? mixVolumes(click) : { music: 1, click: 1 };
+    run.context = audio();
+    const volume = run.volume = mode === 'mixed' ? mixVolumes(click) : { music: 1, click: 1 };
     const counter = run.counter = createMetronome({
-      onBeat: (beat) => { $('#chain-now').textContent = times.length - beat; },
+      onBeat: (beat) => { $('#chain-now').textContent = run.count - beat; },
       onStop: () => chainFailed(run),
     });
     counter.setLevels(clickLevel);
     counter.setVolume(volume.click || volume.music);
-    if (mode !== 'music') {
-      run.metronome = createMetronome({ onStop: () => chainFailed(run) });
-      run.metronome.setLevels(clickLevel);
-      run.metronome.setVolume(volume.click);
-      applyRest(run.metronome);
-    }
-    await Promise.all([counter.setSound(click.sound), run.metronome?.setSound(click.sound)]);
-    if (chain !== run) return;
-    const at = context.currentTime + Math.max(0.3, leadOf(context));
-    const start = at + length / first.rate;
-    let when = start;
-    let barOffset = 0;
-    const clicks = [];
-    for (const part of run.parts) {
-      part.start = when;
-      const length = (part.end - part.from) / part.rate;
-      part.until = when += length;
-      if (part.looper) {
-        part.looper.setVolume(volume.music);
-        part.looper.start(part.from, part.start);
-      } else if (part.buffer) {
-        const source = context.createBufferSource();
-        source.buffer = part.buffer;
-        const gain = context.createGain();
-        gain.gain.value = volume.music;
-        source.connect(gain).connect(audioOutput(context));
-        source.start(part.start, part.from, length);
-        run.sources.push(source);
-      }
-      if (run.metronome) {
-        for (const beat of clickTimes(part.bars, part.beats, part.end, click.split, Boolean(part.tempo))) {
-          if (beat.time < part.from - 1e-6 || beat.time >= part.end - 1e-6) continue;
-          clicks.push({ ...beat, time: part.start - start + (beat.time - part.from) / part.rate, bar: barOffset + beat.bar });
-        }
-        barOffset += part.bars.length;
-      }
-    }
-    const leadClicks = times.map((time, beat) => ({ time, beat, part: 0, split: 1 }));
-    const started = await Promise.all([
-      counter.follow({ clicks: leadClicks, anchor: { at, a: 0, b: length, rate: first.rate, loop: false } }),
-      run.metronome?.follow({ clicks, anchor: { at: start, a: 0, b: when - start, rate: 1, loop: false } }),
-    ]);
-    if (chain !== run) return;
-    if (started.includes(false)) return chainFailed(run);
-    chainLabel($('#chain-count-info'), run, 0);
-    $('#chain-count-info').hidden = false;
-    $('#chain-paper').replaceChildren(chainPaper(first, 0));
-    run.start = start;
-    showChain();
+    await counter.setSound(click.sound);
+    if (chain === run) await fillChain(run);
   } catch { chainFailed(run); }
 }
 
-function showChain() {
-  if (!chain?.parts.length || chain.start === Infinity) return;
+function showChain(run) {
+  if (chain !== run) return;
+  clearTimeout(run.timer);
   const now = heardAt();
-  clearTimeout(chain.timer);
-  if (now < chain.start) {
-    chain.timer = setTimeout(showChain, (chain.start - now) * 1000 + 20);
-    return;
+  let group = run.groups[0];
+  while (group && group.logged < group.parts.length && now >= group.parts[group.logged].until) {
+    note(chainEntry(group.parts[group.logged++]), 0, 1);
+    if (group.logged !== group.parts.length) continue;
+    stopChainGroup(run.groups.shift());
+    run.finished++;
+    run.barOffset = group.barOffset + group.barCount;
+    group = run.groups[0];
+    void fillChain(run);
   }
-  chain.counter?.stop();
-  chain.counter = null;
-  const { parts } = chain;
-  const at = parts.findIndex((part) => now < part.until);
-  for (const part of parts.slice(Math.max(0, chain.at), at < 0 ? parts.length : at)) note(chainEntry(part), 0, 1);
-  if (at < 0) {
+  if (!group) {
+    if (run.loading || run.next < run.choices.length) {
+      $('#chain-now').textContent = '다음 연습을 준비하는 중입니다.';
+      $('#chain-count-info').hidden = true;
+      $('#chain-paper').replaceChildren();
+      return;
+    }
     stopChain();
-    return showStatus($('#chain-status'), '연습을 마쳤습니다.');
+    return chainStatus(run, run.finished ? '연습을 마쳤습니다.' : '재생할 연습이 없습니다.', run.finished ? '' : 'error');
   }
-  if (at !== chain.at) {
-    chain.at = at;
-    $('#chain-count-info').hidden = true;
-    chainLabel($('#chain-now'), chain, at);
+
+  const part = group.parts[group.logged];
+  const bar = Math.max(0, part.bars.findLastIndex(({ start }) => start <= part.from + (now - part.start) * part.rate));
+  let next = part.until;
+  let shown = part;
+  let shownBar = bar;
+  const following = group.logged === group.parts.length - 1 ? run.groups[1]?.parts[0] : undefined;
+  if (now < group.start) next = group.start;
+  else if (following) {
+    const turn = Math.max(part.start, following.start - 60 / following.bpm);
+    if (now >= turn) {
+      shown = following;
+      shownBar = 0;
+    } else next = Math.min(next, turn);
   }
-  const part = parts[at];
-  const time = part.from + (now - part.start) * part.rate;
-  const bar = Math.max(0, part.bars.findLastIndex(({ start }) => start <= time));
-  const pageId = part.bars[bar].pageId;
-  const paper = chainPaper(part, bar);
+  if (shown === part && now >= group.start) {
+    for (let i = bar + 1; i < part.bars.length; i++) {
+      if (!part.weakPapers && part.bars[i].pageId === part.bars[i - 1].pageId) continue;
+      const at = part.start + (part.bars[i].start - part.from) / part.rate;
+      const turn = part.weakPapers ? at : Math.max(part.start, at - 60 / part.bpm);
+      if (turn > now) {
+        next = Math.min(next, turn);
+        break;
+      }
+      shownBar = i;
+    }
+  }
+  const counting = Boolean(run.counter) && now < group.start;
+  if (!counting && run.counter) {
+    run.counter.stop();
+    run.counter = null;
+  }
+  const label = counting ? $('#chain-count-info') : $('#chain-now');
+  $('#chain-count-info').hidden = !counting;
+  const upcoming = shown !== part || (!counting && now < group.start);
+  chainLabel(label, run, shown, run.finished + (shown.key === group.choice.key ? 1 : 2), upcoming);
+  const weak = shown.weakPapers?.[shownBar];
+  const paper = weak?.paper ?? shown.papers.get(shown.bars[shownBar].pageId);
   const sheet = $('#chain-paper');
   if (paper !== sheet.firstElementChild) {
     sheet.replaceChildren(paper);
     sheet.scrollTop = 0;
   }
-  const nextPaper = part.weakPapers ? part.bars[bar + 1] : part.bars.slice(bar + 1).find((next) => next.pageId !== pageId);
-  const next = Math.min(part.until, part.start + ((nextPaper?.start ?? part.end) - part.from) / part.rate);
-  chain.timer = setTimeout(showChain, Math.max(4, (next - now) * 1000) + 10);
+  const mark = !upcoming && !counting ? weak?.mark : undefined;
+  if (paper.lastElementChild !== mark) {
+    paper.querySelector('.chain-bar')?.remove();
+    if (mark) paper.append(mark);
+  }
+  run.timer = setTimeout(() => showChain(run), Math.max(4, (next - now) * 1000) + 10);
 }
 
-const chainPaper = (part, bar) => part.weakPapers?.[bar] ?? part.papers.get(part.bars[bar].pageId);
-
-function chainLabel(node, run, at) {
-  const { name, bpm, order, weakName } = run.parts[at];
-  const label = weakName ? `${name} · ${weakName}` : name;
-  node.replaceChildren(element('span', { textContent: `${order}/${run.total} · ` }),
-    element('span', { className: 'chain-name', textContent: label, title: label }),
-    element('span', { textContent: ` · ${Math.round(bpm)} BPM` }));
+function chainLabel(node, run, { name, bpm, weakName }, order, upcoming) {
+  const total = run.choices.length - run.skipped.length;
+  const lead = `${upcoming ? '다음 · ' : ''}${order}/${total} · `;
+  const tail = ` · ${Math.round(bpm)} BPM`;
+  const range = weakName ? ` · ${weakName}` : '';
+  if (node.textContent === lead + name + range + tail) return;
+  node.replaceChildren(element('span', { textContent: lead }),
+    element('span', { className: 'chain-name', textContent: name, title: name }),
+    ...range ? [element('span', { textContent: range })] : [],
+    element('span', { textContent: tail }));
 }
 
 const chainEntry = ({ key, item, name, bpm, weakName, pass }) => ({
@@ -6092,41 +6246,39 @@ const chainEntry = ({ key, item, name, bpm, weakName, pass }) => ({
   ...weakName && { bars: weakName, weak: true }, ...pass && { pass },
 });
 
-on('#chain-open', 'click', async () => {
+on('#chain-open', 'click', () => {
   const side = exercises.side === 'kit' ? 'kit' : 'pad';
   const presets = shownPresets(side).map((index) => {
     const key = presetKey(side, index);
     const drill = presetWorks[side].list[index];
     return { key, name: drillName(presetWorks[side], index), bpm: drill.bpm, drill, basic: !exercises.starred.includes(key) };
   });
-  const mine = [...savedExercises(side).map(chainSong), ...presets.filter((choice) => !choice.basic)];
+  const mine = [...savedExercises(side).filter(({ ready }) => ready).map(chainSong), ...presets.filter((choice) => !choice.basic)];
+  const weak = side === 'kit' ? weakSongs().map((item) => ({ ...chainSong(item), key: `weak:${item.song.id}`, weak: true })) : [];
   const basic = presets.filter((choice) => choice.basic);
-  const choices = chainChoices = [...mine, ...basic];
-  const waiting = !$('#weak-section').hidden;
+  chainChoices = [...mine, ...weak, ...basic];
   chainPicked = [];
   showStatus($('#chain-status'));
+  $('#chain-hint').textContent = side === 'kit' ? '고르지 않으면 지정한 연습과 약한 부분을 칩니다.'
+    : '고르지 않으면 지정한 연습을 모두 칩니다.';
   renderChainSettings();
   renderChainGroup('mine', mine);
-  renderChainGroup('weak', []);
+  renderChainGroup('weak', weak);
   renderChainGroup('basic', basic);
   renderChainOrder();
-  $('#chain-start').disabled = waiting;
-  $('#chain-pick-body').scrollTop = 0;
   chainDialog.showModal();
-  if (!waiting) return;
-  const items = await weakItemSongs;
-  if (!chainDialog.open || chainChoices !== choices) return;
-  const weak = items.map((item) => ({ ...chainSong(item), key: `weak:${item.song.id}`, weak: true }));
-  chainChoices = [...mine, ...weak, ...basic];
-  renderChainGroup('weak', weak);
-  renderChainOrder();
-  $('#chain-start').disabled = false;
+  $('#chain-pick-body').scrollTop = 0;
 });
 on('#chain-start', 'click', () => void startChain());
 on('#chain-stop', 'click', stopChain);
 on('#close-chain', 'click', () => chainDialog.close());
 chainDialog.addEventListener('close', stopChain);
-document.addEventListener('visibilitychange', () => { if (document.hidden) stopChain(); });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden || !chain) return;
+  const run = chain;
+  stopChain();
+  chainStatus(run, '화면을 벗어나 연습을 멈췄습니다.');
+});
 
 function paintDrill(work = drillWork) {
   $('#drill-reading').hidden = Boolean(chartEdit) || !drillWork.preset || !videoWork.list;

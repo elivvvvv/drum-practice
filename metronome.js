@@ -287,7 +287,7 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
     },
     // 음악(loop.js의 anchor)과 같은 시계로 곡 시각마다 소리를 낸다. clicks: { time, beat, part, split, bar }
     // onBeat는 구간 안 clicks의 몇 번째인지 주고(쪼갠 박도 센다), 쪼갠 박에는 부르지 않는다.
-    follow({ clicks, anchor, from = anchor.a, keepBars = false }) {
+    follow({ clicks, anchor, from = anchor.a, keepBars = false, barOffset = 0 }) {
       passStep();
       const previous = keepBars && song;
       const laps = previous ? Math.max(0, Math.floor((heardAt() - previous.anchor.at) * previous.anchor.rate /
@@ -300,7 +300,7 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
         const start = inside.findIndex(({ time }) => time >= from - 0.001);
         const first = start < 0 ? inside.length : start;
         const origin = previous ? previous.origin - laps * previous.bars
-          : (inside.findLast(({ time }) => time <= from + 0.001) ?? inside[0])?.bar ?? 0;
+          : ((inside.findLast(({ time }) => time <= from + 0.001) ?? inside[0])?.bar ?? 0) - barOffset;
         song = { clicks: inside, anchor, bars, first, origin };
         skipTo(context.currentTime - LATE);
       });
