@@ -502,8 +502,10 @@ input.num[type='number'] {
 }
 .sheet.continuous.pick .hit-bar { touch-action: none; }
 .paper-clip { overflow: clip; }
+.paper-stack { position: relative; }
 .paper-stack .page { margin-inline: auto; overflow: hidden; }
 .paper-stack .page img { position: absolute; max-width: none; }
+.paper-preview { position: absolute; inset-inline: 0; background: #fff; }
 .sheet.weak {
   --weak-gap: 12px; --weak-pad: 8px;
   display: flex; flex-wrap: wrap; justify-content: center; align-content: flex-start; align-items: flex-start;

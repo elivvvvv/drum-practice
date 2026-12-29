@@ -4118,41 +4118,45 @@ function paperGeometry(portrait) {
   return { portrait, bounds, full, halves, halved };
 }
 
+function paperPage(pageId, box, hits) {
+  const page = cur.pages.find(({ id }) => id === pageId);
+  const image = element('img', { src: page.image.src, alt: '', decoding: 'sync', draggable: false });
+  Object.assign(image.style, {
+    width: `${100 / box.w}%`, height: `${100 / box.h}%`,
+    left: `${-100 * box.x / box.w}%`, top: `${-100 * box.y / box.h}%`,
+  });
+  const node = element('div', { className: 'page' }, image,
+    ...hits.map(({ bar, num, i }) => hitBar(bar, box, num, i)), inkLayer(pageId, box));
+  node.style.aspectRatio = box.w * box.ratio / box.h;
+  return node;
+}
+
 function drawPaper(split) {
-  const { pages } = cur;
   const { bounds, full, halves, halved } = paperParts;
   const pagesWithLines = split ? halved : full;
   const strips = split ? halves : bounds;
   const stack = element('div', { className: 'paper-stack' });
-  const { crops } = paperLayout(pagesWithLines, 1, 1);
+  const { crops, rows } = paperLayout(pagesWithLines, 1, 1);
   const hits = new Map(crops.map((box) => [box.id, []]));
   const stripOf = ({ line, box }) => {
     const middle = box.x + box.w / 2;
     return strips.find((strip) => strip.line === line && middle < strip.x + strip.w) ?? strips.findLast((strip) => strip.line === line);
   };
+  const printedRows = [];
   for (const [index, bar] of printed.entries()) {
-    hits.get(split ? stripOf(bar).id : bar.box.pageId).push({ bar: bar.box, num: index + 1, i: bar.positions[0] ?? -1 });
+    const row = split ? stripOf(bar).id : bar.line;
+    printedRows.push(row);
+    hits.get(split ? row : bar.box.pageId).push({ row, bar: bar.box, num: index + 1, i: bar.positions[0] ?? -1 });
   }
   for (const box of crops) {
     const pageId = split ? strips.find(({ id }) => id === box.id).pageId : box.id;
-    const page = pages.find(({ id }) => id === pageId);
-    const image = element('img', { src: page.image.src, alt: '', decoding: 'sync', draggable: false });
-    Object.assign(image.style, {
-      width: `${100 / box.w}%`, height: `${100 / box.h}%`,
-      left: `${-100 * box.x / box.w}%`, top: `${-100 * box.y / box.h}%`,
-    });
-    const node = element('div', { className: 'page' }, image,
-      ...hits.get(box.id).map(({ bar, num, i }) => hitBar(bar, box, num, i)), inkLayer(pageId, box));
-    node.style.aspectRatio = box.w * box.ratio / box.h;
-    stack.append(node);
+    stack.append(paperPage(pageId, box, hits.get(box.id)));
   }
+  const rowOf = (i) => printedRows[barNumbers[i] - 1];
+  const order = new Map(rows.map(({ id }, i) => [id, i]));
   sheet.replaceChildren(element('div', { className: 'paper-clip' }, stack));
   sheet.scrollTop = 0;
-  const rowOf = (i) => {
-    const bar = printed[barNumbers[i] - 1];
-    return split ? stripOf(bar).id : bar.line;
-  };
-  paperView = { stack, pages: pagesWithLines, split, rowOf, scrollTop: 0, row: -1 };
+  paperView = { stack, pages: pagesWithLines, crops, strips, hits, split, rowOf, order, scrollTop: 0, row: -1 };
   currentBar = undefined;
   markLoop();
 }
@@ -4187,8 +4191,40 @@ function sizePaper(portrait) {
   paperView.motion?.cancel();
   const { crops, rows, scale } = paperLayout(paperView.pages, width, height, portrait);
   for (const [i, box] of crops.entries()) paperView.stack.children[i].style.width = `${box.w * scale}px`;
-  Object.assign(paperView, { width, height, portrait, rows, max: sheet.scrollHeight - height,
-    order: new Map(rows.map(({ id }, i) => [id, i])) });
+  Object.assign(paperView, { width, height, portrait, rows, scale });
+  return true;
+}
+
+function showPaperPreview(next, now, resized) {
+  const { preview, stack, split, strips, crops, scale, hits, rows, order, rowOf } = paperView;
+  if (preview?.next === next && (!preview || !resized)) return false;
+  preview?.node.remove();
+  stack.style.paddingBottom = '';
+  paperView.preview = null;
+  if (next === undefined) return Boolean(preview);
+
+  const strip = strips.find(({ id }) => id === rowOf(next));
+  const crop = crops.find(({ id }) => id === (split ? strip.id : strip.pageId));
+  const neighbors = strips.filter((row) => row.pageId === strip.pageId && row !== strip);
+  const y = split ? crop.y : Math.max(crop.y, strip.y - 0.03,
+    ...neighbors.filter((row) => row.y + row.h <= strip.y).map((row) => row.y + row.h));
+  const bottom = split ? crop.y + crop.h : Math.min(crop.y + crop.h, strip.y + strip.h + 0.03,
+    ...neighbors.filter((row) => row.y >= strip.y + strip.h).map((row) => row.y));
+  const box = { ...crop, y, h: bottom - y };
+  let after = next + 1;
+  while (rowOf(after) === strip.id) after++;
+  const buttons = hits.get(crop.id).filter(({ row }) => row === strip.id).map((hit) => ({
+    ...hit, i: playablePositions(hit.num).find((i) => i >= next && i < after) ?? nearestBar(hit.num, next),
+  }));
+  const page = paperPage(strip.pageId, box, buttons);
+  page.style.width = `${box.w * scale}px`;
+  const top = rows[order.get(rowOf(now))].bottom;
+  const end = top + box.h * scale / box.ratio;
+  const node = element('div', { className: 'paper-preview' }, page);
+  node.style.top = `${top}px`;
+  stack.style.paddingBottom = `${Math.max(0, end - stack.getBoundingClientRect().height)}px`;
+  stack.append(node);
+  paperView.preview = { next, node, end, inset: (strip.y - y) * scale / box.ratio };
   return true;
 }
 
@@ -4199,13 +4235,13 @@ function paperAhead(index, time) {
   const range = loopRange();
   const next = range && index === range.last ? range.first : index + 1;
   const left = (endSec(cur.bars, index, video.duration) - time) / currentRate();
-  return { index: !paperSeek && cur.bars[next] && time >= cur.bars[index].start && left <= lead ? next : index, lead };
+  return { index: !paperSeek && cur.bars[next] && time >= cur.bars[index].start && left <= lead ? next : index, lead, left };
 }
 
-function scrollPaper(top, lead) {
+function scrollPaper(top, lead, from) {
   const animate = lead > 0;
-  if (animate && Math.abs(top - sheet.scrollTop) < 0.5) return;
-  const before = paperView.stack.getBoundingClientRect().top;
+  if (animate && from === undefined && Math.abs(top - sheet.scrollTop) < 0.5) return;
+  const before = from ?? paperView.stack.getBoundingClientRect().top;
   paperView.motion?.cancel();
   sheet.scrollTop = top;
   paperView.scrollTop = sheet.scrollTop;
@@ -4218,13 +4254,23 @@ function scrollPaper(top, lead) {
 
 function followPaper(now, time, portrait) {
   if (pen) return; // 쓰는 동안에는 악보를 움직이지 않고, 펜을 떼면 따라간다.
-  const { index, lead } = player.playing ? paperAhead(now, time) : { index: now, lead: 0 };
+  const ahead = player.playing ? paperAhead(now, time) : { index: now, lead: 0 };
   if (!player.playing) paperView.motion?.cancel();
   const resized = sizePaper(portrait);
+  const { preview, rowOf, order } = paperView;
+  const step = order.get(rowOf(now + 1)) - order.get(rowOf(now));
+  // 두 박 전에 미리 띄우고, 점프할 때까지 지금 줄을 유지한다.
+  const next = !portrait && player.playing && !hasLoop() && !picking && !choosing && (step < 0 || step > 1) &&
+    time >= cur.bars[now].start && ahead.left <= 2 * ahead.lead && hasBarTime(now + 1) ? now + 1 : undefined;
+  // 점프할 때 원본 줄은 방금까지 복사본이 있던 자리에서 올라온다.
+  const landing = player.playing && !paperSeek && !resized && preview?.next === now
+    ? preview.node.getBoundingClientRect().top + preview.inset : undefined;
+  const previewChanged = showPaperPreview(next, now, resized);
+  const index = next === undefined && landing === undefined ? ahead.index : now;
   const row = paperView.order.get(paperView.rowOf(index));
   const changed = row !== paperView.row;
   paperView.row = row;
-  if (!changed && !resized && !paperSeek) return;
+  if (!changed && !resized && !paperSeek && !previewChanged) return;
   // 반복을 고르는 동안 도구가 나타나 높이가 바뀌어도 보던 곳에 둔다.
   if (!portrait && (picking || choosing) && !changed && !paperSeek) return;
   // 멈춰서 마디를 눌렀을 때 그 줄이 이미 다 보이면 움직이지 않는다.
@@ -4241,10 +4287,12 @@ function followPaper(now, time, portrait) {
   // 마디를 누를 때는 움직이는 중에도 실제로 보이는 위치를 기준으로 삼는다.
   const top = paperSeek && paperView.motion?.playState === 'running'
     ? sheet.getBoundingClientRect().top - paperView.stack.getBoundingClientRect().top : sheet.scrollTop;
-  const target = paperScroll(paperView.rows, row, {
-    top, height: paperView.height, max: paperView.max, loop,
+  const max = sheet.scrollHeight - paperView.height;
+  let target = paperScroll(paperView.rows, row, {
+    top, height: paperView.height, max, loop,
   });
-  scrollPaper(target, resized || paperSeek ? 0 : lead);
+  if (paperView.preview) target = Math.min(max, Math.max(target, Math.min(shownRow.top, paperView.preview.end - paperView.height)));
+  scrollPaper(target, resized || paperSeek ? 0 : ahead.lead, landing === undefined ? undefined : landing - shownRow.top);
 }
 
 // 멈춰 있을 때 보이는 부분: 줄과 마디, 펜으로 쓴 것이 들어가는 만큼. 사진의 빈 여백은 뺀다.
@@ -4984,7 +5032,8 @@ sheet.addEventListener('click', (event) => {
     const index = Number(hit.dataset.bar);
     return moveWeak(weakParts.findIndex(({ first, last }) => index >= first && index <= last));
   }
-  const index = nearestBar(num);
+  const preview = paperView?.preview;
+  const index = preview?.node.contains(hit) ? Number(hit.dataset.bar) : nearestBar(num);
   if (index < 0) return noBarTime(num);
   if (!picking) {
     const time = cur.bars[index].start;
