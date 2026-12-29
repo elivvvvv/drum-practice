@@ -7623,6 +7623,69 @@ async function holdBar() {
   await tap('#back-to-songs');
 }
 
+async function scoreDrawingA() {
+  const title = '저장 악보 다시 그리기 시험';
+  await open();
+  const size = await run(`(async () => {
+    const repo = await (await import('./db.js')).openRepo();
+    const { sheetPage, sheetScore } = await import('./chart.js');
+    const row = (tie) => ({ crop: { x: .1, y: tie ? .5 : .2, w: .8, h: .1 }, bars: [{
+      src: 0, span: 1, symbol: '', signs: [], notes: [{
+        tick: 0, dur: 96, on: ['crash', 'kick'], hand: '', accent: false, flam: false, seen: true, ...(tie && { tie }),
+      }],
+    }] });
+    const id = crypto.randomUUID();
+    const pageId = crypto.randomUUID();
+    const photoId = crypto.randomUUID();
+    const title = ${JSON.stringify(title)};
+    const printed = { sourceIds: [photoId], pages: [[row(false), row(true)]], meter: '4/4', bpm: null, beats: 4 };
+    const { layout } = sheetPage(printed, title, 0);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(layout.width);
+    canvas.height = Math.ceil(layout.height);
+    const blank = await new Promise((resolve) => canvas.toBlob(resolve));
+    const photo = await makePage(2);
+    const pageIds = [pageId];
+    const loop = { a: null, b: null, rate: 1, prepSec: 0 };
+    const notes = { [pageId]: [{ color: '#d3261c', points: [[100, 100, 2], [130, 100, 2]] }] };
+    const song = { id, title, pageIds, mediaId: null, printed, score: sheetScore(printed, title, pageIds), loop, notes };
+    await repo.addAll([{ song, bars: [], assets: [
+      { id: pageId, mime: 'image/png', blob: blank },
+      { id: photoId, mime: 'image/png', blob: photo },
+    ] }]);
+    return [canvas.width, canvas.height, blank.size];
+  })()`);
+  await open();
+  const before = await stored(title);
+  await openSong(title);
+  const paper = "document.querySelector('#sheet .page img')";
+  await until(`${paper}?.naturalWidth > 0`);
+  assert.deepEqual(await run(`[${paper}.naturalWidth, ${paper}.naturalHeight]`), size.slice(0, 2));
+  assert.notEqual(await run(`fetch(${paper}.src).then(r => r.blob()).then(blob => blob.size)`), size[2]);
+  await run(`window.scoreTies = 0;
+    window.normalScoreCurve = CanvasRenderingContext2D.prototype.quadraticCurveTo;
+    CanvasRenderingContext2D.prototype.quadraticCurveTo = function (...args) {
+      if (this.canvas.matches('#drill-score canvas') && Math.abs(this.lineWidth - 3.08) < .01) window.scoreTies++;
+      return normalScoreCurve.apply(this, args);
+    };`);
+  try {
+    await compareClick('#open-fix');
+    await compareClick('#fix-chart');
+    await until('window.scoreTies >= 2');
+    await run('window.scoreTies = 0');
+    await compareClick('#chart-next');
+    await until('window.scoreTies >= 2');
+  } finally {
+    await run('CanvasRenderingContext2D.prototype.quadraticCurveTo = window.normalScoreCurve');
+  }
+  assert.deepEqual(await stored(title), before);
+  assert.equal(await run(`(async () => {
+    const repo = await (await import('./db.js')).openRepo();
+    const { assets } = await repo.load(${JSON.stringify(before.song.id)});
+    return assets.find(({ id }) => id === ${JSON.stringify(before.song.pageIds[0])}).blob.size;
+  })()`), size[2]);
+}
+
 let failed;
 try {
   await send('Runtime.enable');
@@ -7634,6 +7697,10 @@ try {
   for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, negativeFirst, holdBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, searchAndReplace, printedSong, compare, compareRead, marks, noAudio, photoRedraw, autoFirst].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
+  }
+  if (!process.env.PART || process.env.PART.split(',').includes('scoreDrawingA')) {
+    await scoreDrawingA();
+    console.log(`${view} scoreDrawingA 통과`);
   }
 } catch (error) {
   failed = error;

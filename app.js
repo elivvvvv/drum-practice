@@ -1,10 +1,10 @@
 import { cancelDrill, cancelJob, drillSound, linesFromScore, runJob } from './autofill.js';
 import { pack, rekey, unpack } from './backup.js';
 import { follow, guessFirst, steadyBpm } from './beat.js';
-import { applyChartFix, chartInkHistory, comparePrintedSheets, finishPrintedSheet, printedSheet, readSheetBatch, reflowChart, renderChartPages, renderSheetPages, replaceChartPages, replaceSheetPages, samePrintedNote, sheetBatches, sheetBundle, sheetIssues, sheetScore, undoChartFix, usePrintedReading } from './chart.js';
+import { applyChartFix, chartInkHistory, comparePrintedSheets, finishPrintedSheet, printedSheet, readSheetBatch, reflowChart, renderChartPages, renderSheetPages, replaceChartPages, replaceSheetPages, samePrintedNote, sheetBatches, sheetBundle, sheetIssues, sheetPageImages, sheetScore, undoChartFix, usePrintedReading } from './chart.js';
 import { openRepo } from './db.js';
 import { barTicks, beatsOf, beatTicks, confirmBars, drillBundle, dropBar, LEAD, readDrills, removeNote, reviewBars, setNote, splitBeat, undoDrillEdit } from './drill.js';
-import { drawDrill, layoutDrill, noteAt, PRINTED_DURATIONS, scoreBarAt, S } from './drill-score.js';
+import { drawDrill, layoutDrill, noteAt, PRINTED_DURATIONS, printedTies, scoreBarAt, S } from './drill-score.js';
 import { RATE, renderDrill, wavOf } from './drill-sound.js';
 import { PRESETS } from './drill-presets.js';
 import { addLog, dayKey, exerciseSide, logDays, logLine, passName, swipeRow } from './exercises.js';
@@ -765,9 +765,9 @@ function openConnect(message = '', tone = '') {
 }
 on('#open-connect', 'click', () => openConnect());
 
-async function readPage({ id, mime, blob }) {
+async function readPage({ id, mime, blob, displayBlob }) {
   const image = new Image();
-  image.src = URL.createObjectURL(blob.slice(0, blob.size, mime));
+  image.src = URL.createObjectURL(displayBlob ?? blob.slice(0, blob.size, mime));
   try {
     await image.decode();
   } catch {
@@ -791,7 +791,7 @@ async function loadSong(id) {
     const { song, assets, bars } = await repo.load(id);
     const byId = new Map(assets.filter(Boolean).map((asset) => [asset.id, asset]));
     const media = song.mediaId == null ? null : byId.get(song.mediaId);
-    const decoded = await Promise.allSettled(song.pageIds.map((id) => readPage(byId.get(id))));
+    const decoded = await Promise.allSettled((await sheetPageImages(song, byId)).map(readPage));
     for (const page of decoded) if (page.status === 'fulfilled') pages.push(page.value);
     if ((song.mediaId != null && !media) || pages.length !== song.pageIds.length) throw new Error('곡 파일을 열 수 없습니다.');
     if (media) await preparePlayback(media);
@@ -5828,7 +5828,10 @@ function drawPracticeScore(drill, selected) {
   const context = drillCanvas.getContext('2d');
   context.scale(zoom * ratio, zoom * ratio);
   const selectedBars = chartEdit?.selection?.filter(({ line }) => line === drillWork.at).map(({ bar }) => bar);
-  drawDrill(context, drill, drillLayout, { selected, selectedBars, marks: true, compact: comparing || !chartEdit });
+  const shown = chartEdit?.sheet ? {
+    ...drill, ...printedTies(drillWork.list[drillWork.at - 1], drillWork.list[drillWork.at + 1]),
+  } : drill;
+  drawDrill(context, shown, drillLayout, { selected, selectedBars, marks: true, compact: comparing || !chartEdit });
 }
 
 const correctingScore = () => (chartEdit || (drillMore.open && drillCorrection.open)) && !$('#drill-edit').disabled;

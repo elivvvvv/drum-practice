@@ -1,6 +1,6 @@
 // 채보 마디의 음표와 곡 시각을 보통 곡의 악보·재생 정보로 묶는다.
 import { barTicks, beatsOf, METERS, readBar } from './drill.js';
-import { drawDrill, layoutDrill, PRINTED_DURATIONS } from './drill-score.js';
+import { drawDrill, layoutDrill, PRINTED_DURATIONS, printedTies } from './drill-score.js';
 import { linesFromScore } from './autofill.js';
 import { problemOf } from './repeats.js';
 import { splitBox, weakBars } from './timing.js';
@@ -171,15 +171,22 @@ export const sheetIssues = (sheet) => {
 
 export function sheetPage(sheet, title, index) {
   const rows = sheet.pages[index];
-  const after = sheet.pages[index + 1]?.[0].bars[0].notes[0];
   const drill = { title, meter: sheet.meter, bpm: sheet.bpm, bars: rows.flatMap(({ bars }) => bars), final: index === sheet.pages.length - 1,
-    ...after?.tie && after.tick === 0 && { tieOut: after.on } };
+    ...printedTies(sheet.pages[index - 1]?.at(-1), sheet.pages[index + 1]?.[0]) };
   const layout = layoutDrill(drill, { chart: true, dense: true, printed: rows.map(({ bars }) => bars.length) });
   return { drill, layout };
 }
 
 export async function renderSheetPages(sheet, title, newId) {
   return renderPages(sheet.pages.length, (index) => sheetPage(sheet, title, index), newId);
+}
+
+export async function sheetPageImages(song, byId) {
+  const pages = song.pageIds.map((id) => byId.get(id));
+  if (song.printed?.pages.length !== pages.length) return pages;
+  const images = await renderSheetPages(song.printed, song.title, (index) => song.pageIds[index]).catch(() => []);
+  // Keep the original asset bytes for any save that uses the loaded pages.
+  return pages.map((page, index) => page && images[index] ? { ...page, displayBlob: images[index].blob } : page);
 }
 
 // 한 줄의 마디 수와 반복 기호. 반복 순서를 따질 때는 이것만 있으면 된다.
@@ -281,7 +288,7 @@ async function renderPages(count, layoutPage, newId) {
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'))
       .finally(() => { canvas.width = canvas.height = 1; });
     if (!blob) throw new Error('악보 그림을 만들지 못했습니다.');
-    pages.push({ id: newId(), mime: 'image/png', blob });
+    pages.push({ id: newId(index), mime: 'image/png', blob });
   }
   return pages;
 }
