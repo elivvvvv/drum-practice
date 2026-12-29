@@ -3017,7 +3017,8 @@ function renderSync(followStart = false) {
   $('#beats-less').disabled = beats <= 1;
   $('#beats-more').disabled = beats >= 16;
   $('#sync-first').hidden = !done;
-  $('#first-row').hidden = first === null;
+  // 치는 도중(이어서 재생)에는 감춘다: 전화에서 재생 버튼이 화면 밖으로 밀린다.
+  $('#first-row').hidden = first === null || (!done && resumeFrom !== null);
   const play = $('#sync-play');
   play.hidden = !hand && first !== null && !done;
   play.classList.toggle('go', !done && !canFill);

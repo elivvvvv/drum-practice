@@ -6909,10 +6909,11 @@ async function B2() {
   const [photo, drawn] = await positions('#sheet-reference canvas', '#drill-score canvas');
   assert.match(await text('#chart-page'), /3\/3줄 · 8마디/);
   assert.equal(photo.width, drawn.width);
-  assert.ok(photo.height > 844 * .24 && photo.height <= 844 * .27);
+  assert.ok(photo.height > 844 * .14 && photo.height <= 844 * .17);
+  assert.ok(await run(`(() => { const p = document.querySelector('.drill-paper'); return p.scrollHeight <= p.clientHeight + 1; })()`), '한 마디 줄에서도 앱 악보가 잘리지 않는다');
   await tap('#compare-more');
   const [larger, largerDrawn] = await positions('#sheet-reference canvas', '#drill-score canvas');
-  assert.ok(larger.width > photo.width && larger.height > 844 * .27);
+  assert.ok(larger.width > photo.width && larger.height > photo.height * 1.2);
   assert.equal(larger.width, largerDrawn.width);
   assert.deepEqual(await positions('.drill-paper'), [layout[0]]);
   await tap('#compare-less');
