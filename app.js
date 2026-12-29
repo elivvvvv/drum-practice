@@ -1,6 +1,6 @@
 import { cancelDrill, cancelJob, drillSound, linesFromScore, runJob } from './autofill.js';
 import { pack, rekey, unpack } from './backup.js';
-import { follow, guessFirst, steadyBpm } from './beat.js';
+import { follow, steadyBpm } from './beat.js';
 import { applyChartFix, chartInkHistory, comparePrintedSheets, finishPrintedSheet, printedSheet, readSheetBatch, reflowChart, renderChartPages, renderSheetPages, replaceChartPages, replaceSheetPages, samePrintedNote, sheetBatches, sheetBundle, sheetIssues, sheetPageImages, sheetScore, undoChartFix, usePrintedReading } from './chart.js';
 import { openRepo } from './db.js';
 import { barTicks, beatsOf, beatTicks, confirmBars, drillBundle, dropBar, LEAD, readDrills, removeNote, reviewBars, setNote, splitBeat, undoDrillEdit } from './drill.js';
@@ -18,7 +18,7 @@ import { cropStaff, editScan, lineCrop, scorePageCanvas, staffJpegs } from './sc
 import { barRuns, cellsOf, expand, groupsOf, hasMarks, orderText, playedGroups, printedBars, problemOf, redrawRows, repeatPasses } from './repeats.js';
 import { boxFrom, defaultLineCount, insertLine, lineAt, MIN_LINE_HEIGHT, MIN_LINE_WIDTH, moveBox, moveLines, overlaps, paperLayout, splitFits, splitLines, paperScroll, pointAt, resizeBox, resizeLines } from './score.js';
 import { syncSongs, SyncError } from './sync.js';
-import { barsForRange, buildBars, countIn, endSec, fillBefore, fillStarts, firstFromTap, firstOf, lateBy, linesOf, lowestFirst, lowestNext, measuredBpm, medianBpm, nextUntimedLine, originalBpm, pageForTime, rateForSpeed, shiftLines, splitBox, stepTen, timeLines, validFirst, weakBars, weakSections } from './timing.js';
+import { barsForRange, buildBars, countIn, draftOf, endSec, fillBefore, fillStarts, firstFromTap, firstOf, lateBy, linesOf, lowestFirst, lowestNext, measuredBpm, medianBpm, nextUntimedLine, originalBpm, pageForTime, passLabels, rateForSpeed, saveDetectedFirst, shiftLines, splitBox, stepTen, timeLines, validFirst, weakBars, weakSections } from './timing.js';
 import { ANALYSIS_FPS, analyzeAudio, createWaveform } from './waveform.js';
 import { downloadBackingTrack, isDrillLink, isYouTubeLink, parseConnectionCode, searchYoutube } from './youtube.js';
 
@@ -222,11 +222,12 @@ function settleToast() {
   settle = null;
   return commit?.();
 }
-function toast(message, undo, commit) {
+function toast(message, undo, commit, label = '되돌리기') {
   void settleToast();
   const button = $('#toast button');
   $('#toast span').textContent = message;
   button.hidden = !undo;
+  button.textContent = label;
   button.onclick = () => {
     settle = null;
     settleToast();
@@ -829,7 +830,8 @@ async function openSong(item, button, addAudio = false) {
       showPractice();
       if (addAudio && !cur.media) openAudio();
     } else {
-      showStep(song.printed || (!problemOf(cur.written) && cur.lines.length && (cur.first !== null || cur.tempo || cur.manual)) ? 'sync' : 'lines');
+      const allPagesMarked = cur.pages.every(({ id }) => cur.written.some(({ pageId }) => pageId === id));
+      showStep(song.printed || (!problemOf(cur.written) && cur.lines.length && (cur.first !== null || cur.tempo || cur.manual || allPagesMarked)) ? 'sync' : 'lines');
     }
   } catch {
     if (cur) void closeLoadedSong(cur);
@@ -1662,10 +1664,6 @@ function layoutLines(song) {
     return line.start > 0 && Math.abs(nudge) > 0.005 ? { ...line, nudge } : line;
   });
 }
-
-const draftOf = (lines) => ({
-  lines: lines.map(({ pageId, x, y, w, h, count, start, nudge }) => ({ pageId, x, y, w, h, count, start, ...nudge && { nudge } })),
-});
 
 async function saveSong() {
   const title = cur.title.trim();
@@ -2622,44 +2620,73 @@ function applyAiTempo() {
   void saveDraft();
 }
 
-function renderAiFirst() {
+/* ---------- 4 첫 박 맞추기 ---------- */
+function renderDetectedFirst() {
   const panel = $('#ai-first');
-  const { autoFirst, media, tempo } = cur;
-  const matches = autoFirst && autoFirst.first === cur.first && autoFirst.lines === cur.lines && autoFirst.tempo === tempo;
-  panel.hidden = !matches;
-  if (matches || !cur.freshTiming || cur.edit) return;
-  cur.autoFirst = null;
-  if (cur.first !== null || hasStarts(cur.lines) || cur.manual) cur.firstSettled = true;
+  const { media, first, firstNotice } = cur;
+  const notice = firstNotice?.media === media && firstNotice.first === first ? firstNotice : null;
+  const eligible = firstNotice?.media !== media && !cur.edit && first === null && cur.lines[0]?.start === null &&
+    (!cur.manual || hasStarts(cur.lines)) && !fillJob && !player.playing && document.activeElement !== $('#bpm');
   const result = analyses.get(media)?.result;
-  if (cur.firstSettled || !tempo || !result || fillJob || player.playing ||
-      !durationKnown() || document.activeElement === $('#bpm') || document.activeElement === $('#first')) return;
-  const counts = cur.lines.map(({ count }) => count);
-  const pickup = cur.written[0]?.count === 1;
-  const key = JSON.stringify([media.id, counts, tempo, pickup, video.duration]);
-  if (cur.firstGuessKey === key) return;
-  cur.firstGuessKey = key;
-  if (bpmChange(songBpm())) return;
-  const first = guessFirst(result.peaks, result.strength, ANALYSIS_FPS, counts, tempo, video.duration, pickup);
-  if (first === null) return;
-  const restore = syncUndo();
-  cur.firstSettled = true;
-  cur.first = first;
-  cur.changed = true;
-  retime(cur);
-  cur.autoFirst = { first: cur.first, lines: cur.lines, tempo, restore };
-  $('#ai-first span').textContent = `음원에서 찾은 첫 박 ${first.toFixed(2)}초를 넣었습니다.`;
-  renderSync();
-  void saveDraft();
+  const waiting = eligible && (result === undefined || (result?.first != null && !durationKnown() && !video.error));
+  const message = notice?.text ?? (waiting ? '음원에서 첫 소리를 찾는 중입니다.' : '');
+  panel.hidden = cur.edit || !message;
+  if (message) {
+    const label = $('#ai-first span');
+    if (label.textContent !== message) label.textContent = message;
+    $('#ai-first button').hidden = first === null;
+  }
+  if (eligible && !waiting) void applyDetectedFirst(result?.first ?? null);
 }
 
-on('#ai-first button', 'click', () => {
-  const guess = cur.autoFirst;
-  if (!guess) return;
-  cur.autoFirst = null;
-  guess.restore();
-});
+async function applyDetectedFirst(first) {
+  const song = cur;
+  const { media } = song;
+  const report = (text, found = null) => { song.firstNotice = { media, text, first: found }; };
+  if (!validFirst(first, video.duration)) {
+    report('음원에서 첫 소리를 찾지 못했습니다. 첫 박을 직접 맞춰 주세요.');
+    renderDetectedFirst();
+    return;
+  }
+  if (song.lines.some(({ start }) => start !== null && start <= first)) {
+    report('찾은 첫 소리가 이미 맞춘 줄보다 늦습니다. 첫 박을 직접 맞춰 주세요.');
+    renderDetectedFirst();
+    return;
+  }
+  const duration = video.duration;
+  report('첫 박을 저장하는 중입니다.');
+  renderDetectedFirst();
+  const screen = $('#step');
+  screen.inert = true;
+  try {
+    const saved = await saveDetectedFirst(repo, song, first, duration, newId);
+    if (!saved) {
+      report('저장된 곡이 바뀌었습니다. 곡을 다시 열어 주세요.');
+      return;
+    }
+    Object.assign(song, saved, { first, changed: true, origin: { ...song.origin, first } });
+    const item = songs.find(({ song: { id } }) => id === song.id);
+    if (item) Object.assign(item, { song: saved.song, ready: Boolean(saved.bars.length) });
+    scheduleSync();
+    const message = `음원에서 첫 박 ${first.toFixed(2)}초를 잡았습니다.`;
+    report(message, first);
+    if (cur === song && inSync()) {
+      fillFrom = 0;
+      if (saved.bars.length) {
+        showPractice();
+        toast(message, () => startEdit('sync'), null, '고치기');
+      }
+    }
+  } catch (error) {
+    report(saveFailed(error));
+  } finally {
+    screen.inert = false;
+    if (cur === song && inSync()) renderSync(true);
+  }
+}
 
-/* ---------- 4 첫 박 맞추기 ---------- */
+on('#ai-first button', 'click', () => $('#first').focus());
+
 let beats = 4;
 let bpmEdited = false;
 let bpmBeforeEdit;
@@ -2829,7 +2856,7 @@ function enterSync(rate = 1) {
     if (inSync() && cur === song && cur.media === media) {
       renderSyncWave();
       renderBpmCheck();
-      renderAiFirst();
+      renderDetectedFirst();
     }
   });
 }
@@ -2957,8 +2984,6 @@ function renderSync(followStart = false) {
   else if (tapping || (!done && tempo && first === null && listening)) describe(fillFrom > 0 || group
     ? `${fillName(group)}이 시작될 때 한 번 치세요` : '첫 박에 한 번만 치세요',
     bpmHelp || '앞부분 반주는 그냥 듣다가, 악보 첫 줄이 시작될 때 치면 됩니다.');
-  else if (done && cur.autoFirst?.lines === lines) describe('첫 박을 확인해 주세요',
-    '들어 보고 어긋나면 [되돌리기]를 눌러 직접 맞추세요.');
   else if (done) describe('들어 보고 어긋나면 고치세요', !tempo
     ? '파형의 번호표를 옮기거나 [이 줄부터 다시 치기]를 누르세요.'
     : '빨간 막대가 어긋나면 첫 박 시각을 바꾸세요. 다음 줄로 너무 일찍 넘어가면 마디 수를 확인하세요.');
@@ -2977,7 +3002,7 @@ function renderSync(followStart = false) {
   review.toggle('sync-review', done);
   $('#sync-bpm').hidden = tapping || !hand || !approx;
   $('#sync-bpm').textContent = approx;
-  $('#sync-ready .set').hidden = hand;
+  $('#sync-ready .set').hidden = hand && first === null;
   $('#sync-set-title').hidden = $('#sync-restart').hidden = !done;
   $('#sync-bpm-label').textContent = done ? '곡 BPM' : 'BPM';
   $('#sync-bpm-hint').hidden = !done || Boolean(tempo);
@@ -2987,7 +3012,8 @@ function renderSync(followStart = false) {
   $('#beats').textContent = `${beats}박`;
   $('#beats-less').disabled = beats <= 1;
   $('#beats-more').disabled = beats >= 16;
-  $('#first-row').hidden = $('#sync-first').hidden = !done;
+  $('#sync-first').hidden = !done;
+  $('#first-row').hidden = first === null;
   const play = $('#sync-play');
   play.hidden = !hand && first !== null && !done;
   play.classList.toggle('go', !done && !canFill);
@@ -3037,19 +3063,19 @@ function renderSync(followStart = false) {
   // 음악 길이를 늦게 알게 된 때에도 처음 한 번은 시작 위치로 간다.
   const toStart = followStart || (!player.playing && (enteringReview || !tuned.length));
   tuned = done && ready ? buildBars(lines, video.duration, cur.id, () => '') : [];
-  if (done) {
-    if (toStart) player.seek(syncStartTime());
+  if (done && toStart) player.seek(syncStartTime());
+  if (first !== null) {
     if (document.activeElement !== $('#first')) setNum($('#first'), first.toFixed(2));
     const low = tempo ? lowestFirst(tempo) : 0;
     $('#first-less').disabled = first <= low + 0.001;
     $('#first').min = low.toFixed(2);
     $('#first-hint').textContent = first < -0.3 ? '첫 마디를 짧게 맞췄습니다'
       : tempo ? '늦으면 앞당기기 · 막대 꾹 누르면 한 줄만' : '빨간 막대가 늦게 오면 앞당기세요';
-    updateTuned();
   }
+  if (done) updateTuned();
   renderSyncWave();
   renderBpmCheck();
-  renderAiFirst();
+  renderDetectedFirst();
   if (enteringReview) $('#sync-ready').parentElement.scrollTop = 0;
 }
 
@@ -3241,8 +3267,10 @@ function changeTempo() {
 }
 
 function moveFirst(first) {
+  if (!cur.tempo && !timed() && cur.lines.slice(1).some(({ start }) => start !== null && start <= first)) return;
   const followStart = atSyncStart();
-  if (!cur.tempo) cur.lines = shiftLines(cur.lines, first - cur.first);
+  if (!cur.tempo) cur.lines = timed() ? shiftLines(cur.lines, first - cur.first)
+    : cur.lines.with(0, { ...cur.lines[0], start: first });
   cur.first = first;
   tune(followStart);
   void saveDraft();
@@ -3278,7 +3306,7 @@ async function complete() {
     } else await repo.savePractice(song.id, bars, loop, null, { score, tempo });
     scheduleSync();
     const { score: _, tempo: __, draft, ...before } = song.song;
-    Object.assign(song, { song: { ...before, loop, ...score && { score }, ...tempo && { tempo }, ...replaced && { mediaId: media.id } }, bars, loop, edit: true, changed: false, replaced: null, freshTiming: false, autoFirst: null });
+    Object.assign(song, { song: { ...before, loop, ...score && { score }, ...tempo && { tempo }, ...replaced && { mediaId: media.id } }, bars, loop, edit: true, changed: false, replaced: null, freshTiming: false });
     const item = songs.find((item) => item.song.id === song.id);
     item.song.loop = loop;
     item.ready = true;
@@ -3360,8 +3388,8 @@ on('#bpm', 'blur', () => {
   if (step !== 'sync') return;
   const restore = bpmBeforeEdit;
   bpmBeforeEdit = undefined;
-  renderSync();
   if (bpmEdited) void saveDraft();
+  renderSync();
   if (restore && cur.tempo) toast('모든 줄을 이 BPM으로 다시 맞췄습니다.', restore);
 });
 on('#bpm', 'keydown', (event) => { if (event.key === 'Enter') $('#bpm').blur(); });
@@ -3490,10 +3518,11 @@ on('#sync-redo-line', 'click', () => {
   toast('이 줄부터 다시 맞춥니다.', restore);
 });
 on('#sync-mode', 'click', () => {
-  if (cur.edit && !cur.manual && !cur.tempo && !timed() && hasStarts(cur.lines)) {
+  if (!cur.manual && !cur.tempo && !timed() && (cur.first !== null || cur.edit && hasStarts(cur.lines))) {
     cur.manual = true;
-    fillFrom = 0; // 비어 있는 첫 줄부터 이어서 친다.
+    fillFrom = 0;
     fillGroup = 0;
+    taps = cur.first === null ? [] : [0];
     bpmEdited = false;
     $('#bpm').value = '';
     if (durationKnown()) playSync();
@@ -3666,7 +3695,7 @@ let sheetPortrait;
 let currentBar = -1;
 let barNumbers = [];
 let printed = [];
-let practicePasses = new Map();
+let practicePasses = [];
 let paperView;
 let paperParts;
 let paperSeek = false;
@@ -3968,7 +3997,7 @@ function layoutPractice() {
   layoutLines(cur);
   barNumbers = cur.lines.flatMap(({ nums }) => nums);
   printed = printedBars(cur.written, barNumbers, cur.bars);
-  practicePasses = repeatPasses(cur.written, cur.lines, printed);
+  practicePasses = passLabels(repeatPasses(cur.written, cur.lines, printed), cur.bars.length);
   paperParts = null;
   shown = null;
 }
@@ -4304,8 +4333,9 @@ function updateTime() {
   if (!redraw && active === currentBar) return;
   currentBar = active;
   const row = active < 0 ? null : cur.lines[lineOfBar(active)];
-  scorePass.textContent = practicePasses.get(active) ?? '';
-  scorePass.hidden = !scorePass.textContent;
+  const pass = practicePasses[active] ?? '';
+  if (scorePass.textContent !== pass) scorePass.textContent = pass;
+  scorePass.hidden = !pass;
   const before = sheet.querySelector('.hit-bar.now');
   const hit = active < 0 ? null : sheet.querySelector(onPaper()
     ? `.hit-bar[data-num="${barNumbers[active]}"]` : `.hit-bar[data-bar="${active}"]`);
