@@ -395,45 +395,69 @@
                 <output id="drill-note"></output>
                 <button type="button" id="drill-next-note" aria-label="다음 음표">›</button>
               </div>
-              <div class="seg" id="drill-hands" role="group" aria-label="손">
-                <button type="button" data-hand="R">오른손</button>
-                <button type="button" data-hand="L">왼손</button>
-                <button type="button" data-hand="B">양손</button>
-                <button type="button" data-hand="">표시 없음</button>
+              <div class="drill-wrap" id="drill-drums" role="group" aria-label="드럼 세트">
+                <button type="button" data-drum="crash" aria-pressed="false">
+                  <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13"/><circle cx="16" cy="16" r="3"/><path d="M6 11l5 2m10 6 5 2"/></svg><span>크래시</span>
+                </button>
+                <button type="button" data-drum="tom1" aria-pressed="false">
+                  <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="10"/><circle cx="16" cy="16" r="7"/></svg><span>하이탐</span>
+                </button>
+                <button type="button" data-drum="tom2" aria-pressed="false">
+                  <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12"/><circle cx="16" cy="16" r="9"/></svg><span>미드탐</span>
+                </button>
+                <button type="button" data-drum="ride" aria-pressed="false">
+                  <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13"/><circle cx="16" cy="16" r="3"/><circle cx="16" cy="16" r="8"/></svg><span>라이드</span>
+                </button>
+                <button type="button" data-drum="hihat" aria-pressed="false">
+                  <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13"/><circle cx="16" cy="16" r="3"/><path d="M6 18h20"/></svg><span>닫힌 하이햇</span>
+                </button>
+                <button type="button" data-drum="snare" aria-pressed="false">
+                  <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13"/><circle cx="16" cy="16" r="10"/><path d="M10 14h12m-12 4h12"/></svg><span>스네어</span>
+                </button>
+                <button type="button" data-drum="kick" aria-pressed="false">
+                  <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="4" width="26" height="20" rx="4"/><path d="M3 20h26m-14 4h2v6h-2z"/></svg><span>킥</span>
+                </button>
+                <button type="button" data-drum="floor" aria-pressed="false">
+                  <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13"/><circle cx="16" cy="16" r="10"/><path d="M16 2v3m14 11h-3M16 30v-3M2 16h3"/></svg><span>플로어</span>
+                </button>
+                <button type="button" data-drum="hihat_open" aria-pressed="false">
+                  <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13"/><circle cx="16" cy="16" r="3"/><path d="M6 11h20m-20 10h20"/></svg><span>열린 하이햇</span>
+                </button>
+                <button type="button" data-drum="rim" aria-pressed="false">
+                  <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="10"/><path d="M3 16a13 13 0 0 1 26 0" stroke-width="3"/></svg><span>림</span>
+                </button>
+                <button type="button" data-drum="hihat_pedal" aria-pressed="false">
+                  <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="11" r="8"/><path d="M13 19h6l2 10H11z"/></svg><span>발 하이햇</span>
+                </button>
               </div>
-              <div class="drill-wrap" id="drill-drums" role="group" aria-label="악기">
-                <button type="button" data-drum="kick">킥</button>
-                <button type="button" data-drum="snare">스네어</button>
-                <button type="button" data-drum="rim">림</button>
-                <button type="button" data-drum="hihat">하이햇</button>
-                <button type="button" data-drum="hihat_open">열린 하이햇</button>
-                <button type="button" data-drum="hihat_pedal">발 하이햇</button>
-                <button type="button" data-drum="ride">라이드</button>
-                <button type="button" data-drum="crash">크래시</button>
-                <button type="button" data-drum="tom1">하이탐</button>
-                <button type="button" data-drum="tom2">미드탐</button>
-                <button type="button" data-drum="floor">플로어</button>
-              </div>
-              <div class="drill-wrap">
-                <button type="button" id="drill-accent">세게 치기</button>
-                <button type="button" id="drill-flam">작게 한 번 먼저 치기</button>
-                <button type="button" id="sheet-tie" hidden>앞 음과 붙임줄</button>
-                <button type="button" id="drill-remove">음표 빼기</button>
-              </div>
-              <label class="row" id="sheet-duration" hidden>음표 길이
-                <select id="sheet-duration-value"></select>
-              </label>
-              <div class="drill-wrap" id="drill-splits" role="group" aria-label="이 박 나누기"><span>한 박에 몇 번 칠까요?</span>
-                <button type="button" data-split="1" aria-label="이 박 1개로">1</button>
-                <button type="button" data-split="2" aria-label="이 박 2개로">2</button>
-                <button type="button" data-split="3" aria-label="이 박 3개로">3</button>
-                <button type="button" data-split="4" aria-label="이 박 4개로">4</button>
-                <button type="button" data-split="6" aria-label="이 박 6개로">6</button>
-                <button type="button" data-split="8" aria-label="이 박 8개로">8</button>
-              </div>
-              <div class="drill-wrap">
-                <button type="button" id="drill-drop-bar">이 마디 빼기</button>
-                <button type="button" id="drill-undo">되돌리기</button>
+              <div class="stack" id="drill-note-tools">
+                <div class="seg" id="drill-hands" role="group" aria-label="손">
+                  <button type="button" data-hand="R">오른손</button>
+                  <button type="button" data-hand="L">왼손</button>
+                  <button type="button" data-hand="B">양손</button>
+                  <button type="button" data-hand="">표시 없음</button>
+                </div>
+                <div class="drill-wrap" id="drill-articulation" role="group" aria-label="음표 편집">
+                  <button type="button" id="drill-accent">세게 치기</button>
+                  <button type="button" id="drill-flam">작게 한 번 먼저 치기</button>
+                  <button type="button" id="sheet-tie" hidden>앞 음과 붙임줄</button>
+                  <button type="button" id="drill-remove">음표 빼기</button>
+                </div>
+                <label class="row" id="sheet-duration" hidden>음표 길이
+                  <select id="sheet-duration-value"></select>
+                </label>
+                <div class="drill-wrap" id="drill-splits" role="group" aria-label="이 박 나누기"><span>한 박 나누기</span>
+                  <button type="button" data-split="1" aria-label="이 박 1개로">1</button>
+                  <button type="button" data-split="2" aria-label="이 박 2개로">2</button>
+                  <button type="button" data-split="3" aria-label="이 박 3개로">3</button>
+                  <button type="button" data-split="4" aria-label="이 박 4개로">4</button>
+                  <button type="button" data-split="6" aria-label="이 박 6개로">6</button>
+                  <button type="button" data-split="8" aria-label="이 박 8개로">8</button>
+                </div>
+                <div class="drill-wrap">
+                  <button type="button" id="drill-drop-bar">이 마디 빼기</button>
+                  <button type="button" id="drill-undo">되돌리기</button>
+                </div>
               </div>
             </fieldset>
           </details>
@@ -468,7 +492,6 @@
       <button type="button" id="fix-redraw" hidden>악보로 다시 그리기</button>
       <button type="button" id="fix-chart-photo" hidden>사진으로 고치기</button>
       <button type="button" id="fix-chart" hidden>손으로 고치기</button>
-      <button type="button" id="fix-compare" hidden>원본과 대조하기</button>
       <button type="button" id="fix-lines">줄 표시 고치기·지우기</button>
       <button type="button" id="fix-marks">반복 기호 넣기<small>도돌이표·달세뇨·코다</small></button>
       <button type="button" id="fix-sync">첫 박·BPM 고치기</button>

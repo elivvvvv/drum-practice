@@ -3671,7 +3671,6 @@ on('#open-fix', 'click', () => {
   $('#fix-chart').hidden = !chart && !printed;
   $('#fix-chart').textContent = printed ? '음표 고치기' : '손으로 고치기';
   $('#fix-chart-photo').hidden = !chart;
-  $('#fix-compare').hidden = !printed;
   $('#fix-redraw').hidden = !canRedraw(cur);
   $('#fix-audio').hidden = !cur.media || chart || Boolean(exerciseSide(cur.song));
   for (const id of ['lines', 'marks']) $(`#fix-${id}`).hidden = chart || printed;
@@ -5866,7 +5865,7 @@ function drawPracticeScore(drill, selected) {
 
 const correctingScore = () => (chartEdit || (drillMore.open && drillCorrection.open)) && !$('#drill-edit').disabled;
 
-const drumNames = (note) => note.on.map((name) => $(`#drill-drums [data-drum="${name}"]`).textContent).join('+');
+const drumNames = (note) => note.on.map((name) => $(`#drill-drums [data-drum="${name}"] span`).textContent).join('+');
 
 function renderReview() {
   const { at, dropped, saved, saving, undo } = drillWork;
@@ -6344,7 +6343,6 @@ function openChartEdit(photo = false) {
 }
 on('#fix-chart', 'click', () => cur.song.printed ? void openSavedSheet() : openChartEdit());
 on('#fix-chart-photo', 'click', () => openChartEdit(true));
-on('#fix-compare', 'click', () => void openSavedSheet(false, true));
 
 function closeChartEdit() {
   const { time, previousWork, previousPlaying, returnTo } = chartEdit;
@@ -6353,7 +6351,7 @@ function closeChartEdit() {
   drillWork = previousWork;
   drillPlaying = previousPlaying;
   drillMore.open = drillCorrection.open = false;
-  drillScreen.classList.remove('chart-edit', 'sheet-edit', 'sheet-selecting');
+  drillScreen.classList.remove('chart-edit', 'sheet-selecting');
   drillStrip.classList.remove('pick-chart-bar');
   const source = $('#sheet-reference canvas');
   source.width = source.height = 0;
@@ -6607,7 +6605,7 @@ async function saveRedrawnSheet(edit, printed, pages, decoded) {
   return '악보를 다시 그려 저장했습니다.';
 }
 
-function openSheetReview(original, sources, { newSheet = true, at = 0, time = 0, sync = false, redraw, compare = false } = {}) {
+function openSheetReview(original, sources, { newSheet = true, at = 0, time = 0, sync = false, redraw } = {}) {
   player?.pause();
   let first = 0;
   const sheet = original.pages.flatMap((rows, page) => rows.map((row) => {
@@ -6617,7 +6615,7 @@ function openSheetReview(original, sources, { newSheet = true, at = 0, time = 0,
   }));
   const list = sheet.map(({ row }) => ({ title: redraw?.title ?? cur.title.trim(), meter: original.meter, bpm: original.bpm, bars: row.bars }));
   chartEdit = {
-    original, sheet, sources, newSheet, redraw, compare, selecting: false, selection: [],
+    original, sheet, sources, newSheet, redraw, compare: true, selecting: false, selection: [],
     repeatWarnings: [...new Set([
       problemOf(sheetScore(original, cur.title, original.sourceIds).lines),
       ...original.pages.flat(2).flatMap(({ bars }) => bars.map(({ check }) => check)),
@@ -6627,15 +6625,16 @@ function openSheetReview(original, sources, { newSheet = true, at = 0, time = 0,
     returnTo: redraw ? () => redraw.from ? showStep(redraw.from) : showPractice(redraw.time)
       : newSheet ? () => showStep('music') : sync ? () => showStep('sync') : () => showPractice(time),
   };
-  $('#sheet-warnings').open = !compare;
-  drillScreen.classList.add('chart-edit', 'sheet-edit');
-  if (compare) setSheetCompare(true);
+  $('#sheet-warnings').open = false;
+  $('#sheet-warning-list').scrollTop = 0;
+  drillScreen.classList.add('chart-edit');
+  setSheetCompare(true);
   showScreen('drills');
   $('#bottom-nav').hidden = true;
   openDrill({ ...newDrillWork(), list, at });
 }
 
-async function openSavedSheet(sync = false, compare = false) {
+async function openSavedSheet(sync = false) {
   if (opening || chartEdit) return;
   const song = cur;
   const time = video.currentTime;
@@ -6649,7 +6648,7 @@ async function openSavedSheet(sync = false, compare = false) {
     if (saved.pageIds.join() !== song.song.pageIds.join()) throw new Error('다른 화면에서 이 악보가 바뀌었습니다. 곡을 다시 열어 주세요.');
     const sheet = saved.printed;
     const at = sync ? 0 : sheet.pages.slice(0, sheetPage).reduce((sum, rows) => sum + rows.length, 0);
-    openSheetReview(sheet, sheet.sourceIds.map((id) => assets.find((asset) => asset?.id === id)), { newSheet: false, at, time, sync, compare });
+    openSheetReview(sheet, sheet.sourceIds.map((id) => assets.find((asset) => asset?.id === id)), { newSheet: false, at, time, sync });
   } catch (error) {
     if (cur === song) toast(error.message);
   } finally {
@@ -6852,20 +6851,23 @@ function renderSheetReference() {
   showStatus(status);
   canvas.width = canvas.height = 0;
   if (!source) {
-    showStatus(status, edit.compare
-      ? '이 기기에 원본 사진이 없습니다. 음표는 계속 고칠 수 있고 새 사진으로 비교할 수도 있습니다.'
-      : '이 기기에 원본 사진이 없습니다.', 'warning');
+    showStatus(status, '이 기기에 원본 사진이 없습니다. 음표는 계속 고칠 수 있고 새 사진으로 비교할 수도 있습니다.', 'warning');
     return;
   }
   const draw = (image) => {
     cropStaff(canvas, image, row.crop);
-    enlarge.hidden = !edit.compare;
-    if (edit.compare) drawPracticeScore(currentDrill(), drillWork.selected);
+    enlarge.hidden = false;
   };
-  if (source.image) return draw(source.image);
+  if (source.image) {
+    draw(source.image);
+    return;
+  }
   void readPage(source).then(({ image }) => {
     try {
-      if (current()) draw(image);
+      if (current()) {
+        draw(image);
+        drawPracticeScore(currentDrill(), drillWork.selected);
+      }
     } finally {
       URL.revokeObjectURL(image.src);
     }
@@ -6890,17 +6892,13 @@ function setSheetCompare(active) {
   drillScreen.classList.toggle('sheet-compare', active);
   const tools = $('#compare-read-tools');
   const feedback = $('#chart-edit-feedback');
-  const drums = $('#drill-drums');
-  const hands = $('#drill-hands');
   if (active) {
-    hands.before(drums);
-    drillMore.append(feedback);
+    drillCorrection.before(feedback);
     drillMore.scrollTop = 0;
     drillPaper.scrollLeft = 0;
     $('#compare-less').disabled = true;
     $('#compare-read-stored').disabled = !chartEdit.sources.some(Boolean);
   } else {
-    hands.after(drums);
     $('#drill-review').prepend(feedback);
     drillPaper.style.removeProperty('--compare-width');
     if (compareOriginal.open) compareOriginal.close();
@@ -7193,6 +7191,7 @@ async function saveSheetReview() {
   } catch (error) {
     for (const { image } of decoded) URL.revokeObjectURL(image.src);
     drillSay(error.name === 'QuotaExceededError' ? quotaMessage : error.message, 'error');
+    drillMore.scrollTop = 0;
   } finally {
     work.saving = false;
     if (chartEdit === edit) renderReview();
