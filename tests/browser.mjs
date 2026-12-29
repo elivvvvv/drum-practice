@@ -6658,6 +6658,7 @@ const mockPrinted = ({ meterChanged = false, checks = false, compare = false } =
     window.sheetFetch ??= fetch;
     window.sheetRequests = [];
     window.sheetCancels = [];
+    window.sheetFailOnce = false;
     const measure = (left, right, bars, marks = [], symbol = '') => ({ left, right, bars, marks, symbol });
     const lines = [
       { page: 1, top: .22, bottom: .30, unsure: '', measures: [
@@ -6680,14 +6681,18 @@ const mockPrinted = ({ meterChanged = false, checks = false, compare = false } =
       if (link.endsWith('/score') || link.endsWith('/sheetnotes')) {
         if (options.method !== 'POST') return Response.json({ ready: true });
         sheetRequests.push([link.split('/').at(-1), JSON.parse(options.body)]);
+        if (sheetFailOnce) {
+          sheetFailOnce = false;
+          return new Response(null, { status: 503 });
+        }
         return Response.json({ job: link.endsWith('/score') ? 'structure' : 'notes' }, { status: 202 });
       }
       if (link.endsWith('/structure')) return Response.json({ state: 'done', score: {
         meter: '4/4', meterChanged: ${meterChanged}, bpm: 120, beats: 4, lines,
       } });
       if (link.endsWith('/notes')) return Response.json({ state: 'done', sheetnotes: { meter: '4/4', lines: [
-        { number: 1, bars: [{ number: 1, notes: notes([${compare} ? 'ride' : 'kick']).map((note) => ({ ...note, seen: !${checks} })) }, { number: 2, notes: notes(['snare'], 72) }] },
-        { number: 2, bars: [{ number: 1, notes: notes([]) }, { number: 2, notes: notes([${compare} ? 'floor' : 'hihat']).map((note) => ({ ...note, seen: !${checks} })) }] },
+        { number: 1, bars: [{ number: 1, notes: notes(${compare} ? ['kick', 'ride'] : ['kick']).map((note) => ({ ...note, seen: !${checks} })) }, { number: 2, notes: ${compare} ? notes(['snare', 'tom1']) : notes(['snare'], 72) }] },
+        { number: 2, bars: [{ number: 1, notes: notes([]) }, { number: 2, notes: notes(['hihat']).map((note) => ({ ...note, seen: !(${checks} || ${compare}) })) }] },
       ] } });
       return new Response(null, { status: 503 });
     };
@@ -6718,7 +6723,10 @@ async function compareSong(title, short = false) {
         bar(0, [], [], 2, 'rest'), bar(1, [note('hihat')]),
       ] },
     ];
-    if (${short}) rows.push({ crop: { x: .12, y: .74, w: .12, h: .13 }, bars: [bar(0, [note('tom1')])] });
+    if (${short}) {
+      rows[0].bars.push(bar(2, [note('hihat')]), bar(3, [note('ride')]));
+      rows.push({ crop: { x: .12, y: .74, w: .12, h: .13 }, bars: [bar(0, [note('tom1')])] });
+    }
     const printed = { meter: '4/4', bpm: 120, beats: 4, pages: [rows], sourceIds: [photo.id] };
     const id = crypto.randomUUID();
     const title = ${JSON.stringify(title)};
@@ -6757,15 +6765,19 @@ async function compare() {
   const original = '#sheet-reference canvas';
   const drawn = '#drill-score canvas';
   await until(compareVisible('#compare-enlarge'));
-  assert.match(await text('#chart-page'), /1\/3줄 · 1–2마디/);
+  assert.match(await text('#chart-page'), /1\/3줄 · 1–4마디/);
   let [photo, score] = await positions(original, drawn);
   assert.equal(photo.width, score.width);
   assert.ok(photo.bottom <= score.top);
+  if (width <= 600 && height > width) {
+    assert.equal(photo.width, 2 * await run("document.querySelector('.drill-paper').clientWidth"));
+  }
   await tap('#compare-enlarge');
   await until(compareVisible('#compare-full-page'));
   assert.match(await text('#compare-original-title'), /1쪽 · 1번째 줄/);
   assert.equal(await run(`document.querySelector('#compare-full-page span').style.top`), '22%');
-  await compareClick('#compare-original form button');
+  await compareBackdropClick();
+  await until("!document.querySelector('#compare-original').open");
   await tap('#compare-more');
   await run(`document.querySelector('.drill-paper').scrollLeft = 60`);
   [photo, score] = await positions(original, drawn);
@@ -6773,11 +6785,13 @@ async function compare() {
   assert.equal(photo.width, score.width);
   assert.ok(await run(`document.querySelector('.drill-paper').scrollLeft > 0`));
   await tap('#chart-next');
-  assert.match(await text('#chart-page'), /2\/3줄 · 3–5마디/);
+  assert.match(await text('#chart-page'), /2\/3줄 · 5–7마디/);
   await tap('#chart-next');
   await until(compareVisible('#compare-enlarge'));
-  assert.match(await text('#chart-page'), /3\/3줄 · 6마디/);
-  assert.ok((await positions(original))[0].height <= 144);
+  assert.match(await text('#chart-page'), /3\/3줄 · 8마디/);
+  [photo, score] = await positions(original, drawn);
+  assert.ok(photo.height <= 144);
+  assert.equal(photo.width, score.width);
   const fixed = await positions(original, drawn);
   await tap('#drill-drums [data-drum="ride"]');
   assert.deepEqual(await positions(original, drawn), fixed);
@@ -6802,7 +6816,7 @@ async function compare() {
   await practiceReady();
   await beginCompare();
   await until(compareVisible('#sheet-reference-state'));
-  assert.match(await text('#sheet-reference-state'), /원본 사진이 없습니다/);
+  assert.match(await text('#sheet-reference-state'), /원본 사진이 없습니다.*새 사진으로 비교/);
   await tap('#drill-drums [data-drum="ride"]');
   await tap('#drill-save');
   await practiceReady();
@@ -6811,39 +6825,84 @@ async function compare() {
   assert.ok(after.song.printed.pages[0][0].bars[0].notes[0].on.includes('ride'));
 }
 
+async function compareBackdropClick() {
+  await settled();
+  await mouse('mousePressed', [1, 1]);
+  await mouse('mouseReleased', [1, 1]);
+}
+
 async function compareRead() {
   const title = 'AI 판독 대조 시험';
   await compareSong(title);
   const before = await stored(title);
   await mockPrinted({ compare: true });
   await beginCompare();
+  await compareClick('#compare-read-tools summary');
   assert.deepEqual(await run('sheetRequests'), []);
-  await tap('#compare-read-stored');
+  const dialogOpen = "document.querySelector('#compare-read-dialog').open";
+  await compareClick('#compare-read-stored');
   await until(`sheetRequests.some(([kind]) => kind === 'score')`);
+  await compareBackdropClick();
+  assert.equal(await run(dialogOpen), true);
+  assert.deepEqual(await run('sheetCancels'), []);
   await compareClick('#compare-read-close');
   await until(`sheetCancels.includes('structure')`);
   assert.deepEqual(await stored(title), before);
   assert.equal(await run(`document.querySelector('#drill-save').disabled`), true);
 
-  const results = '#compare-read-results li';
-  const readResults = async () => {
+  const results = '#compare-read-results > li';
+  const first = `${results}:first-child`;
+  const second = `${results}:last-child`;
+  const readResults = async (stored = true) => {
     await until(`document.querySelectorAll('${results}').length === 2`);
-    assert.deepEqual(await run(`[...document.querySelectorAll('${results} h3')].map((h) => h.textContent)`), ['1마디', '5마디']);
+    assert.deepEqual(await run(`[...document.querySelectorAll('${results} h3')].map((h) => h.textContent)`),
+      ['1마디 · 이 줄 1번째', '2마디 · 이 줄 2번째']);
     assert.equal(await run(`document.querySelectorAll('${results} figure img').length`), 4);
+    assert.match(await text(`${first} ul`), /1번째: 킥.*→ 킥\+라이드/);
     assert.match(await text('#compare-read-state'), /1개를 건너뛰었습니다/);
+    if (stored) assert.match(await text('#compare-read-state'), /1쪽 2번째 줄/);
   };
-  await tap('#compare-read-stored');
+  await run('sheetFailOnce = true');
+  await compareClick('#compare-read-stored');
+  await until(compareVisible('#compare-read-retry'));
+  await compareClick('#compare-read-retry');
   await readResults();
-  await compareClick(`${results}:first-child button:last-child`);
+  await run(`window.compareClosePrompts = [];
+    window.confirm = (message) => { compareClosePrompts.push(message); return false; }`);
+  await compareBackdropClick();
+  assert.equal(await run(dialogOpen), true);
+  assert.deepEqual(await run('compareClosePrompts'), []);
   await compareClick('#compare-read-close');
-  await tap('#drill-undo');
+  assert.equal(await run(dialogOpen), true);
+  for (const type of ['keyDown', 'keyUp']) {
+    await send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  }
+  assert.equal(await run(dialogOpen), true);
+  assert.equal(await run('compareClosePrompts.length'), 2);
+  assert.match(await run('compareClosePrompts[0]'), /고르지 않은 마디/);
+
+  await compareClick(`${first} button:last-child`);
+  await compareClick(`${second} button:last-child`);
+  assert.equal(await text(`${first} button`), '되돌리기');
+  assert.equal(await text(`${second} button`), '되돌리기');
+  await compareClick(`${first} button`);
+  assert.match(await text('#drill-note'), /킥/);
+  assert.equal(await run(`document.querySelector('#drill-save').disabled`), false);
+  await compareClick(`${second} button`);
+  assert.match(await text('#drill-note'), /스네어/);
+  assert.equal(await run(`document.querySelector('#drill-save').disabled`), true);
+  await compareClick(`${second} button:first-child`);
+  await compareClick(`${first} button:last-child`);
+  await compareClick('#compare-read-close');
+  await until(`!${dialogOpen}`);
+  await compareClick('#drill-undo');
   assert.equal(await run(`document.querySelector('#drill-save').disabled`), true);
   assert.deepEqual(await stored(title), before);
 
   assert.deepEqual(await run(`[document.querySelector('#compare-read-file').accept, document.querySelector('#compare-read-file').multiple]`),
     ['image/*', true]);
   await run(`makePage(2).then((image) => pick('#compare-read-file', [new File([image], '비교.png', { type: 'image/png' })]))`);
-  await readResults();
+  await readResults(false);
   await compareClick(`${results}:last-child button:first-child`);
   await compareClick(`${results}:first-child button:last-child`);
   await compareClick('#compare-read-close');
@@ -6859,11 +6918,11 @@ async function compareRead() {
   expected.song.notes = { [pageId]: before.song.notes[before.song.pageIds[0]] };
   expected.song.pageIds = [pageId];
   for (const row of [...expected.song.draft.lines, ...expected.song.score.lines, ...expected.bars]) row.pageId = pageId;
-  expected.song.printed.pages[0][0].bars[0].notes = [{ ...before.song.printed.pages[0][0].bars[0].notes[0], on: ['ride'], hand: '', accent: false }];
+  expected.song.printed.pages[0][0].bars[0].notes = [{ ...before.song.printed.pages[0][0].bars[0].notes[0], on: ['kick', 'ride'], hand: '', accent: false }];
   assert.deepEqual(after, expected);
   await beginCompare();
   assert.match(await text('#drill-note'), /라이드/);
-  await tap('#drill-drums [data-drum="kick"]');
+  await tap('#drill-drums [data-drum="snare"]');
   await run(`window.confirm = () => true`);
   await compareClick('#drill-list-back');
   await practiceReady();

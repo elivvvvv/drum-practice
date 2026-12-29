@@ -395,20 +395,61 @@ function similarity(a, b) {
 
 const comparableBars = (a, b) => a.span === b.span && a.symbol === b.symbol;
 const certainBar = ({ issue, check, notes }) => !issue && !check && notes.every(({ seen }) => seen);
-const noteKey = (notes) => JSON.stringify(notes.map(({ tick, dur, on, hand, accent, flam, tie, seen }) =>
-  [tick, dur, [...new Set(on)].sort(), hand || '', Boolean(accent), Boolean(flam), Boolean(tie), seen]));
+export function samePrintedNote(a, b) {
+  return Boolean(a && b && a.tick === b.tick && (a.dur == null || b.dur == null || a.dur === b.dur) &&
+    a.on.every((name) => b.on.includes(name)) && b.on.every((name) => a.on.includes(name)) &&
+    sameMarks(a, b) && Boolean(a.tie) === Boolean(b.tie));
+}
 
 function comparisonBars(sheet) {
   let line = 0;
   let number = 1;
-  return sheet.pages.map((rows, page) => rows.flatMap(({ bars, crop }) => {
-    const row = line++;
+  return sheet.pages.map((rows, page) => rows.map(({ bars, crop }, row) => {
+    const rowLine = line++;
     return bars.map((value, bar) => {
-      const entry = { value, line: row, bar, page, crop, number, ticks: ticksOf(value) };
+      const entry = { value, line: rowLine, row, bar, page, crop, number, ticks: ticksOf(value) };
       number += value.span;
       return entry;
     });
   }));
+}
+
+const sameBarSpans = (a, b) => a.length === b.length && a.every(({ value }, i) => value.span === b[i].value.span);
+
+function matchStoredRows(current, reading) {
+  const center = ({ y, h }) => y + h / 2;
+  const rowsAt = (crop, rows) => rows.filter(([row]) =>
+    Math.abs(center(crop) - center(row.crop)) <= Math.min(crop.h, row.crop.h) / 2);
+  return reading.flatMap((bars) => {
+    const { crop } = bars[0];
+    const candidates = rowsAt(crop, current);
+    const row = candidates[0];
+    if (candidates.length !== 1 || rowsAt(row[0].crop, reading).length !== 1 || !sameBarSpans(row, bars)) {
+      return bars.map(() => undefined);
+    }
+    return row;
+  });
+}
+
+function pageSimilarity(current, reading) {
+  if (current.length !== reading.length || !current.every((row, i) => sameBarSpans(row, reading[i]))) return 0;
+  const bars = reading.flat();
+  const scores = current.flat().flatMap((now, i) => {
+    const read = bars[i];
+    if (!now.ticks.size && !read.ticks.size) return [];
+    return comparableBars(now.value, read.value) ? [similarity(now.ticks, read.ticks)] : [0];
+  });
+  return scores.length ? average(scores) : 0;
+}
+
+function matchNewPhoto(pages, reading, current) {
+  const candidates = pages.flatMap((rows) => Array.from({ length: rows.length - reading.length + 1 }, (_, start) => {
+    const candidate = rows.slice(start, start + reading.length);
+    return { candidate, score: pageSimilarity(candidate, reading) };
+  }));
+  const [best, next] = candidates.sort((a, b) => b.score - a.score);
+  if (best?.score >= .72) return !next || best.score - next.score >= .05 ? best.candidate.flat() : [];
+  return matchPrintedPassages(current, reading.flat());
 }
 
 // On partial or reflowed photos, two audible anchors support a continuous passage.
@@ -463,28 +504,37 @@ function matchPrintedPassages(current, reading) {
 export function comparePrintedSheets(current, reading, sourcePages) {
   const old = comparisonBars(current);
   const fresh = comparisonBars(reading);
-  const exact = old.length === fresh.length && (!sourcePages || sourcePages.every((page, index) => page === index)) &&
-    current.pages.every((rows, page) => rows.length === reading.pages[page].length &&
-      rows.every(({ bars }, row) => bars.length === reading.pages[page][row].bars.length &&
-        bars.every(({ span }, bar) => span === reading.pages[page][row].bars[bar].span)));
-  const whole = old.flat();
-  const pairs = fresh.flatMap((bars, page) => {
-    const matches = current.meter !== reading.meter ? [] : exact ? old[page] :
-      matchPrintedPassages(sourcePages ? old[sourcePages[page]] : whole, bars);
+  const whole = old.flat(2);
+  const pairs = fresh.flatMap((rows, page) => {
+    const bars = rows.flat();
+    let matches = [];
+    if (current.meter === reading.meter) {
+      if (sourcePages) {
+        matches = matchStoredRows(old[sourcePages[page]] ?? [], rows);
+      } else {
+        matches = matchNewPhoto(old, rows, whole);
+      }
+    }
     return bars.map((read, i) => ({ read, now: matches[i] }));
   });
   const counts = new Map();
   for (const { now } of pairs) if (now) counts.set(now, (counts.get(now) ?? 0) + 1);
   let skipped = 0;
+  const skippedRows = new Map();
   const changes = [];
   for (const { now, read } of pairs) {
     if (!now || counts.get(now) !== 1 || !comparableBars(now.value, read.value) || !certainBar(read.value)) {
       skipped++;
-    } else if (!now.value.symbol && noteKey(now.value.notes) !== noteKey(read.value.notes)) {
+      if (sourcePages) {
+        const page = sourcePages[read.page];
+        skippedRows.set(`${page}:${read.row}`, { page, row: read.row });
+      }
+    } else if (!now.value.symbol && (now.value.notes.length !== read.value.notes.length ||
+        now.value.notes.some((note, i) => !samePrintedNote(note, read.value.notes[i])))) {
       changes.push({ line: now.line, bar: now.bar, number: now.number, page: read.page, crop: read.crop, read: read.value });
     }
   }
-  return { changes: changes.sort((a, b) => a.number - b.number), skipped };
+  return { changes: changes.sort((a, b) => a.number - b.number), skipped, skippedRows: [...skippedRows.values()] };
 }
 
 export function usePrintedReading(drill, { bar, read }) {

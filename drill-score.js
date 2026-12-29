@@ -58,7 +58,7 @@ function barsPerLine(drill, events, staffWidth) {
 }
 
 // 줄 상자와 음표 자리를 셈한다. 그리기 없이도 저장할 곡의 칸을 만들 수 있다.
-export function layoutDrill(drill, { width = WIDTH, compact = false, per: fixed, chart = false, dense = false, printed } = {}) {
+export function layoutDrill(drill, { width = WIDTH, compact = false, per: fixed, chart = false, dense = false, printed, comparison = false } = {}) {
   const total = barTicks(drill.meter);
   const beat = beatTicks(drill.meter);
   const events = drill.bars.map(({ notes }) => pieces(notes, drill.meter, { printed: Boolean(printed) }));
@@ -72,9 +72,10 @@ export function layoutDrill(drill, { width = WIDTH, compact = false, per: fixed,
   const annotations = [];
   const annotated = printed && drill.bars.some(({ marks }) => marks?.some(({ kind }) =>
     ['text', 'dynamic', 'crescendo', 'decrescendo'].includes(kind)));
-  const firstTop = compact ? 12 : 20;
+  const firstTop = comparison ? (annotated ? 13.5 : 10) : compact ? 12 : 20;
+  const bottom = comparison && !annotated ? 7 : annotated ? 10 : dense ? 7.5 : 11.5;
   const spacing = annotated ? 23 : printed ? 17 : dense ? 14.5 : 19.5;
-  const contentHeight = (firstTop + spacing * (rowCount - 1) + (annotated ? 10 : dense ? 7.5 : 11.5)) * S;
+  const contentHeight = (firstTop + spacing * (rowCount - 1) + bottom) * S;
   const height = dense ? Math.max(contentHeight, width * 4 / 3) : contentHeight;
   let first = 0;
   for (let row = 0; row < rowCount; row++) {

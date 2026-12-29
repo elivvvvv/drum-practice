@@ -389,7 +389,7 @@
             <fieldset class="stack" id="drill-edit" aria-label="악보 고치기">
               <label for="drill-title">연습 이름</label>
               <input type="text" id="drill-title" maxlength="40" autocomplete="off">
-              <p>악보를 누르거나 화살표로 고칠 음표를 골라요.</p>
+              <p id="drill-pick-help">악보를 누르거나 화살표로 고칠 음표를 골라요.</p>
               <div class="drill-pager">
                 <button type="button" id="drill-previous-note" aria-label="앞 음표">‹</button>
                 <output id="drill-note"></output>
@@ -492,6 +492,7 @@
       <form method="dialog"><button id="compare-read-close" autofocus>취소</button></form>
     </header>
     <p id="compare-read-state" role="status"></p>
+    <button type="button" id="compare-read-retry" hidden>다시 읽기</button>
     <ul id="compare-read-results"></ul>
   </dialog>
   <dialog id="redraw-dialog" aria-labelledby="redraw-heading">

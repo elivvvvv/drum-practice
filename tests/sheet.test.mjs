@@ -155,11 +155,11 @@ test('전체 쪽에서 악기와 붙임줄 차이를 찾고, 기호와 물음표
   second[0].symbol = 'same';
   second[1].notes = []; // 확실히 읽은 일반 쉼표는 후보가 된다.
   third[0].issue = '짐작';
-  const { changes, skipped } = comparePrintedSheets(current, reading);
+  const { changes, skipped } = comparePrintedSheets(current, reading, [0, 1]);
   assert.deepEqual(changes.map(({ number }) => number), [1, 2, 6]);
   assert.equal(skipped, 3);
-  assert.deepEqual(comparePrintedSheets(current, current), { changes: [], skipped: 0 });
-  assert.deepEqual(comparePrintedSheets(current, { ...reading, meter: '3/4' }), { changes: [], skipped: 7 });
+  assert.deepEqual(comparePrintedSheets(current, current), { changes: [], skipped: 0, skippedRows: [] });
+  assert.deepEqual(comparePrintedSheets(current, { ...reading, meter: '3/4' }), { changes: [], skipped: 7, skippedRows: [] });
 });
 
 test('사진 일부나 줄 구성이 달라지면 연속한 마디를 찾고 같은 구절이 여럿이면 보류한다', () => {
@@ -175,11 +175,56 @@ test('사진 일부나 줄 구성이 달라지면 연속한 마디를 찾고 같
   const expected = comparePrintedSheets(current, reading);
   assert.deepEqual(expected.changes.map(({ number, line, bar }) => [number, line, bar]), [[5, 1, 2]]);
   assert.equal(expected.skipped, 0);
-  assert.deepEqual(comparePrintedSheets(current, reading, [1]), expected);
   assert.deepEqual(comparePrintedSheets(current, score([row(d)], reading.pages[0])).changes.map(({ number }) => number), [5]);
   assert.deepEqual(comparePrintedSheets(score([row(a, rest, b, c, repeat, d, a, rest, b, c, repeat, d)]), reading),
-    { changes: [], skipped: 6 });
-  assert.deepEqual(comparePrintedSheets(current, score([row(rest, repeat)])), { changes: [], skipped: 2 });
+    { changes: [], skipped: 6, skippedRows: [] });
+  assert.deepEqual(comparePrintedSheets(current, score([row(rest, repeat)])), { changes: [], skipped: 2, skippedRows: [] });
+});
+
+test('줄 구성이 같은 새 사진의 쪽 순서가 바뀌어도 내용이 맞는 쪽을 고른다', () => {
+  const makePage = (on) => [.2, .4].map((y) => ({
+    crop: { x: .1, y, w: .8, h: .1 },
+    bars: Array.from({ length: 4 }, () => ({ span: 1, symbol: '', notes: [note([on])] })),
+  }));
+  const current = { meter: '4/4', pages: [makePage('kick'), makePage('hihat'), makePage('ride')] };
+  const reading = structuredClone(current);
+  [reading.pages[1], reading.pages[2]] = [reading.pages[2], reading.pages[1]];
+  assert.deepEqual(comparePrintedSheets(current, reading), { changes: [], skipped: 0, skippedRows: [] });
+  reading.pages[1][1].bars[1].notes[0].on.push('snare');
+  const result = comparePrintedSheets(current, reading);
+  assert.deepEqual(result.changes.map(({ number, page }) => [number, page]), [[22, 1]]);
+  assert.equal(result.skipped, 0);
+});
+
+test('저장된 사진은 줄 하나가 짧아져도 반복되는 다음 줄과 다른 쪽의 마디를 밀지 않는다', () => {
+  const row = (y) => ({
+    crop: { x: .1, y, w: .8, h: .08 },
+    bars: Array.from({ length: 4 }, () => ({ span: 1, symbol: '', notes: [note(['hihat'])] })),
+  });
+  const current = { meter: '4/4', pages: [[row(.2), row(.4), row(.6)], [row(.2), row(.4)]] };
+  const reading = structuredClone(current);
+  reading.pages[0][0].bars.pop();
+  reading.pages[0][1].crop.y += .02;
+  reading.pages[0][1].bars[0].notes[0].on.push('kick');
+  reading.pages[1][1].bars[0].notes[0].on.push('snare');
+  const result = comparePrintedSheets(current, reading, [0, 1]);
+  assert.deepEqual(result.changes.map(({ number }) => number), [5, 17]);
+  assert.equal(result.skipped, 3);
+  assert.deepEqual(result.skippedRows, [{ page: 0, row: 0 }]);
+
+  const partial = comparePrintedSheets(current, { ...reading, pages: [[reading.pages[1][1]]] }, [1]);
+  assert.deepEqual(partial.changes.map(({ number }) => number), [17]);
+});
+
+test('자동 음표 길이와 물음표 해소만으로는 후보가 생기지 않는다', () => {
+  const current = sheetFixture();
+  delete current.pages[0][0].bars[0].notes[0].dur;
+  current.pages[0][0].bars[1].notes[0].seen = false;
+  const reading = sheetFixture();
+  assert.deepEqual(comparePrintedSheets(current, reading), { changes: [], skipped: 0, skippedRows: [] });
+  reading.pages[0][0].bars[0].notes[0].on.push('snare');
+  reading.pages[0][0].bars[2].notes[0].dur = 72;
+  assert.deepEqual(comparePrintedSheets(current, reading).changes.map(({ number }) => number), [1, 3]);
 });
 
 test('고른 AI 마디만 편집하고 되돌린 뒤 다시 저장하면 필기·첫 박·반복·원본 ID가 남는다', async () => {
@@ -198,7 +243,7 @@ test('고른 AI 마디만 편집하고 되돌린 뒤 다시 저장하면 필기�
   reading.pages[0][0].bars[0].notes[0] = { ...note(['ride']), hand: '' };
   reading.pages[0][0].bars[1].notes[0] = { ...note(['floor']), hand: '' };
   const before = structuredClone(song);
-  const { changes } = comparePrintedSheets(current, reading);
+  const { changes } = comparePrintedSheets(current, reading, [0, 1]);
   assert.deepEqual(changes.map(({ number }) => number), [1, 2]);
   assert.deepEqual(song, before);
   const drill = { title: song.title, bpm: 120, bars };
