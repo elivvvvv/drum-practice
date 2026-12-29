@@ -106,17 +106,40 @@ test('마디 수가 다른 큰 칸과 일부만 연주한 칸', () => {
   assert.equal(groupsOf({ ...line, groups: undefined, cells: undefined }).length, 1);
 });
 
-test('회차는 줄 중간 도돌이표, 세뇨, 코다의 시작 마디에만 붙는다', () => {
+test('회차는 도돌이표와 세뇨의 시작 마디를 유지하고 반복을 벗어나면 사라진다', () => {
   const lines = score(16, '2:start 4:end1 4:repeat 5:end2 6:segno 7:tocoda 8:ds 12:coda');
   const rows = expand(lines);
   const nums = rows.flatMap(({ nums }) => nums);
   const bars = nums.map((num) => ({ x: num }));
   const labels = repeatPasses(lines, rows, printedBars(lines, nums, bars));
-  assert.deepEqual(nums.flatMap((num, i) => labels.has(i) ? [[num, labels.get(i)]] : []), [
-    [2, '2번 마디(시작 마디) · 1/2회째'], [2, '2번 마디(시작 마디) · 2/2회째'],
-    [6, '6번 마디(시작 마디) · 1/2회째'], [6, '6번 마디(시작 마디) · 2/2회째'],
-    [12, '12번 마디(시작 마디) · 1/1회째'],
+  const label = (num, pass) => `${num}번 마디(시작 마디) · ${pass}/2회째`;
+  assert.equal(nums.join(' '), '1 2 3 4 2 3 5 6 7 8 6 7 12 13 14 15 16');
+  assert.deepEqual(nums.map((_, i) => labels.get(i)), [
+    undefined, ...Array(3).fill(label(2, 1)), ...Array(3).fill(label(2, 2)),
+    label(6, 1), label(6, 1), undefined, label(6, 2), label(6, 2), ...Array(5).fill(undefined),
   ]);
+});
+
+test('서로 붙은 반복도 시작 마디와 회차를 따로 표시한다', () => {
+  const lines = score(8, '2:start 3:repeat 4:start 4:repeat:3');
+  const rows = expand(lines);
+  const nums = rows.flatMap(({ nums }) => nums);
+  const labels = repeatPasses(lines, rows, printedBars(lines, nums, nums.map((x) => ({ x }))));
+  assert.deepEqual([...labels.values()], [
+    ...Array(2).fill('2번 마디(시작 마디) · 1/2회째'), ...Array(2).fill('2번 마디(시작 마디) · 2/2회째'),
+    '4번 마디(시작 마디) · 1/3회째', '4번 마디(시작 마디) · 2/3회째', '4번 마디(시작 마디) · 3/3회째',
+  ]);
+  assert.equal(labels.has(nums.indexOf(5)), false);
+});
+
+test('다카포로 다시 치는 마디라도 끝난 도돌이표의 회차는 남지 않는다', () => {
+  const lines = score(8, '2:start 3:repeat 8:dc');
+  const rows = expand(lines);
+  const nums = rows.flatMap(({ nums }) => nums);
+  const labels = repeatPasses(lines, rows, printedBars(lines, nums, nums.map((x) => ({ x }))));
+  assert.equal(labels.get(nums.indexOf(4) - 1), '2번 마디(시작 마디) · 2/3회째');
+  assert.equal(labels.has(nums.indexOf(4)), false);
+  assert.equal(labels.has(nums.lastIndexOf(4)), false);
 });
 
 test('다시 그린 악보로 옮길 마디는 원본 위치와 연주 순서가 모두 맞아야 한다', () => {

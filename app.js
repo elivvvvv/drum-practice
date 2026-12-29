@@ -18,7 +18,7 @@ import { cropStaff, editScan, lineCrop, scorePageCanvas, staffJpegs } from './sc
 import { barRuns, cellsOf, expand, groupsOf, hasMarks, orderText, playedGroups, printedBars, problemOf, redrawRows, repeatPasses } from './repeats.js';
 import { boxFrom, defaultLineCount, insertLine, lineAt, MIN_LINE_HEIGHT, MIN_LINE_WIDTH, moveBox, moveLines, overlaps, paperLayout, splitFits, splitLines, paperScroll, pointAt, resizeBox, resizeLines } from './score.js';
 import { syncSongs, SyncError } from './sync.js';
-import { barsForRange, buildBars, countIn, draftOf, endSec, fillBefore, fillStarts, firstFromTap, firstOf, lateBy, linesOf, lowestFirst, lowestNext, measuredBpm, medianBpm, nextUntimedLine, originalBpm, pageForTime, passLabels, rateForSpeed, saveDetectedFirst, shiftLines, splitBox, stepTen, timeLines, validFirst, weakBars, weakSections } from './timing.js';
+import { barsForRange, buildBars, countIn, draftOf, endSec, fillBefore, fillStarts, firstFromTap, firstOf, lateBy, linesOf, lowestFirst, lowestNext, measuredBpm, medianBpm, nextUntimedLine, originalBpm, pageForTime, rateForSpeed, saveDetectedFirst, shiftLines, splitBox, stepTen, timeLines, validFirst, weakBars, weakSections } from './timing.js';
 import { ANALYSIS_FPS, analyzeAudio, createWaveform } from './waveform.js';
 import { downloadBackingTrack, isDrillLink, isYouTubeLink, parseConnectionCode, searchYoutube } from './youtube.js';
 
@@ -981,7 +981,7 @@ function showStep(name) {
   $('#step-redraw').hidden = !canRedraw(cur) || cur.freshTiming || cur.edit || name !== 'lines';
   $('#step-exit').classList.toggle('unseen', cur.edit || index === 0);
   $('#step-back').textContent = cur.edit ? '‹ 연습으로' : index === 0 ? '‹ 곡 목록'
-    : name === 'sync' && cur.song?.printed ? '‹ 악보 확인' : '‹ 이전';
+    : name === 'sync' ? cur.song?.printed ? '‹ 악보 확인' : '‹ 줄·마디 폭 고치기' : '‹ 이전';
   say();
   ({ pages: renderPages, music: renderMusic, lines: enterLines, sync: enterSync })[name]();
   $('#step-title').focus();
@@ -2630,7 +2630,7 @@ function renderDetectedFirst() {
   const result = analyses.get(media)?.result;
   const waiting = eligible && (result === undefined || (result?.first != null && !durationKnown() && !video.error));
   const message = notice?.text ?? (waiting ? '음원에서 첫 소리를 찾는 중입니다.' : '');
-  panel.hidden = cur.edit || !message;
+  panel.hidden = cur.edit || (cur.manual && player.playing) || !message;
   if (message) {
     const label = $('#ai-first span');
     if (label.textContent !== message) label.textContent = message;
@@ -2668,7 +2668,11 @@ async function applyDetectedFirst(first) {
     const item = songs.find(({ song: { id } }) => id === song.id);
     if (item) Object.assign(item, { song: saved.song, ready: Boolean(saved.bars.length) });
     scheduleSync();
-    const message = `음원에서 첫 박 ${first.toFixed(2)}초를 잡았습니다.`;
+    let message = `음원에서 첫 박 ${first.toFixed(2)}초를 잡았습니다.`;
+    if (cur === song && inSync() && saved.bars.length) {
+      const found = songBpm();
+      if (bpmChange(found)) message += ` 악보는 ${song.tempo.bpm} BPM, 음원은 ${found} BPM입니다.`;
+    }
     report(message, first);
     if (cur === song && inSync()) {
       fillFrom = 0;
@@ -3696,7 +3700,7 @@ let sheetPortrait;
 let currentBar = -1;
 let barNumbers = [];
 let printed = [];
-let practicePasses = [];
+let practicePasses = new Map();
 let paperView;
 let paperParts;
 let paperSeek = false;
@@ -3998,7 +4002,7 @@ function layoutPractice() {
   layoutLines(cur);
   barNumbers = cur.lines.flatMap(({ nums }) => nums);
   printed = printedBars(cur.written, barNumbers, cur.bars);
-  practicePasses = passLabels(repeatPasses(cur.written, cur.lines, printed), cur.bars.length);
+  practicePasses = repeatPasses(cur.written, cur.lines, printed);
   paperParts = null;
   shown = null;
 }
@@ -4334,7 +4338,7 @@ function updateTime() {
   if (!redraw && active === currentBar) return;
   currentBar = active;
   const row = active < 0 ? null : cur.lines[lineOfBar(active)];
-  const pass = practicePasses[active] ?? '';
+  const pass = practicePasses.get(active) ?? '';
   if (scorePass.textContent !== pass) scorePass.textContent = pass;
   scorePass.hidden = !pass;
   const before = sheet.querySelector('.hit-bar.now');

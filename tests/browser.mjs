@@ -1634,7 +1634,6 @@ async function manualSync() {
   })()`);
   await open();
   await openSong(title);
-  await tap('#step-next');
   await ready();
   await typeBpm(120);
   await tap('#beats-less');
@@ -1966,7 +1965,6 @@ async function beatAndWaveform() {
     };
   })()`);
   await openSong(title);
-  await tap('#step-next');
   await ready();
   assert.equal(await text('#sync-wave p'), '파형을 그리는 중…');
   await tapMode();
@@ -2145,7 +2143,6 @@ async function waveDecodeFailure() {
   await open();
   await run(`OfflineAudioContext.prototype.decodeAudioData = async () => { throw new Error('시험용 디코딩 실패'); }`);
   await openSong(title);
-  await tap('#step-next');
   await ready();
   await until(`document.querySelector('#sync-wave').hidden`);
   assert.equal(await run(`document.querySelector('#wave-place-hint').checkVisibility()`), false);
@@ -2339,7 +2336,6 @@ async function wavePlace() {
   if (view === '전화') await resize(375, height);
   await open();
   await openSong(title);
-  await tap('#step-next');
   await ready();
   await waveReady();
   assert.equal(await hintVisible(), true);
@@ -4794,6 +4790,8 @@ async function barWidths() {
   })()`);
   await open();
   await openSong(draft);
+  assert.equal(await text('#step-back'), '‹ 줄·마디 폭 고치기');
+  await tap('#step-back');
   const edges = () => run(`[...document.querySelectorAll('.box u')].map(({ style }) => parseFloat(style.left))`);
   const edgeAt = (index) => run(`(() => {
     const r = document.querySelectorAll('.box u')[${index}].getBoundingClientRect();
@@ -4825,6 +4823,7 @@ async function barWidths() {
 
   await open();
   await openSong(draft);
+  await tap('#step-back');
   near(await edges(), preview, 1e-6);
   await pick();
   assert.equal(await text('#open-groups'), '똑같이 나누기');
@@ -5574,7 +5573,7 @@ async function repeatBarTaps() {
     assert.deepEqual(await size(), before, '같은 마디에서 차례만 바뀌어도 표시하고 악보 크기는 유지한다');
     await at(first(18) + .1);
     await current(14);
-    assert.equal(await text('#score-pass'), '13번 마디(시작 마디) · 2/2회째', '코다 다음 마디에도 시작 마디와 회차를 유지한다');
+    assert.equal(await run(`document.querySelector('#score-pass').hidden`), true, '코다의 한 마디 반복이 끝나면 회차를 숨긴다');
     await at(first(12) + .1);
     await current(2);
     assert.equal(await text('#score-pass'), '1번 마디(시작 마디) · 3/3회째', '앞 회차 중간으로 이동해도 시작 마디와 회차를 복원한다');
@@ -7507,6 +7506,73 @@ async function v71cFirstBeat() {
     else localStorage.setItem('drum-practice.log', previous);`);
 }
 
+async function v71cTimingEdits() {
+  const title = '자동 첫 박 뒤 폭과 파형을 고치는 곡';
+  await run(`(async () => {
+    const { openRepo } = await import('./db.js');
+    const repo = await openRepo();
+    const page = { id: crypto.randomUUID(), mime: 'image/png', blob: await makePage(2) };
+    const data = new Uint8Array(await makeSound(60, true, 144).arrayBuffer());
+    for (let i = 2 * 8000; i < data.length - 44; i++) data[i + 44] += Math.floor(5 * Math.sin(i * .62));
+    const media = { id: crypto.randomUUID(), mime: 'audio/mpeg', blob: new Blob([data], { type: 'audio/mpeg' }) };
+    const lines = [.2, .5].map((y) => ({ pageId: page.id, x: .1, y, w: .8, h: .12, count: 4 }));
+    const marks = [{ bar: 0, kind: 'start' }, { bar: 3, kind: 'repeat' }];
+    const score = { lines: [{ ...lines[0], marks }, lines[1]] };
+    const draft = { lines: [lines[0], ...lines].map((line) => ({ ...line, start: null })) };
+    const song = { id: crypto.randomUUID(), title: ${JSON.stringify(title)}, pageIds: [page.id], mediaId: media.id,
+      tempo: { bpm: 127, beats: 4 }, score, draft, loop: { a: null, b: null, rate: 1, prepSec: 0 } };
+    await repo.addAll([{ song, assets: [page, media], bars: [] }]);
+  })()`);
+  await open();
+  await openSong(title);
+  await practiceReady();
+  assert.match(await text('#toast span'), /악보는 127 BPM, 음원은 144 BPM/);
+  const saved = await stored(title);
+  near([saved.bars[0].start], [2], .03);
+  assert.equal(saved.song.tempo.bpm, 127);
+
+  for (const [i, pass] of [[0, '1/2'], [3, '1/2'], [4, '2/2'], [7, '2/2']]) {
+    await scrubTo(saved.bars[i].start + .1);
+    await until(`document.querySelector('#score-pass').textContent === '1번 마디(시작 마디) · ${pass}회째'`);
+  }
+  await scrubTo(saved.bars[8].start + .1);
+  await until(`document.querySelector('#score-pass').hidden`);
+
+  await tap('#open-fix');
+  await tap('#fix-lines');
+  await touchPaper(.34, .26);
+  assert.equal(await run(`document.querySelectorAll('.box u.bar-edge').length`), 3);
+  const [x, y] = await run(`(() => {
+    const edge = document.querySelectorAll('.box u.bar-edge')[1].getBoundingClientRect();
+    return [edge.left, edge.top + edge.height / 2];
+  })()`);
+  await put(true, 'Pressed', [x, y]);
+  await put(true, 'Moved', [x + 18, y]);
+  await put(true, 'Released', [x + 18, y]);
+  await tap('#step-next');
+  await practiceReady();
+  const resized = await stored(title);
+  assert.ok(resized.song.score.lines[0].cells[1].w > .2);
+  assert.deepEqual(resized.bars.map(({ start }) => start), saved.bars.map(({ start }) => start));
+
+  await scrubTo(saved.bars[0].start + .1);
+  await tap('#open-fix');
+  await tap('#fix-sync');
+  await ready();
+  await waveReady();
+  await until(`document.querySelector('#bpm-check').checkVisibility()`);
+  assert.equal(await text('#bpm-check span'), '음원 원템포 144 BPM');
+  const firstPoint = '#sync-wave [role="slider"]:not([hidden])';
+  await waveDrag(await center(firstPoint), .5);
+  assert.equal(await waveToast(), '모든 줄을 함께 옮겼습니다.');
+  await tap('#step-next');
+  await practiceReady();
+  const shifted = await stored(title);
+  near(shifted.bars.map(({ start }) => start), saved.bars.map(({ start }) => start + .5), .05);
+  assert.deepEqual(shifted.song.score, resized.song.score);
+  await tap('#back-to-songs');
+}
+
 async function beginPhotoOnly(title) {
   await tap('#new-song');
   await run(`makePage(3).then((blob) => pick('#pages', [new File([blob], '사진.png', { type: 'image/png' })]))`);
@@ -7823,7 +7889,7 @@ try {
   await resize(width, height);
   await open();
   await touchSettings();
-  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, negativeFirst, holdBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, searchAndReplace, printedSong, compare, compareRead, marks, noAudio, photoRedraw, v71cFirstBeat, B].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, negativeFirst, holdBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, searchAndReplace, printedSong, compare, compareRead, marks, noAudio, photoRedraw, v71cFirstBeat, v71cTimingEdits, B].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }
