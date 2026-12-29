@@ -231,11 +231,14 @@ export function fillStarts(lines, duration, beats, from = 0) {
 export const lowestFirst = ({ bpm, beats }) => -((beats - 1) * 60) / bpm;
 
 // 저장된 시각에는 잘린 앞이 없으므로 다음 자리에서 거꾸로 구한다. 자리는 마디나 줄이다.
-export function firstOf([at, next], tempo) {
+// count는 마디로 받을 때 첫 줄의 마디 수다. 첫 줄만 옮겼으면 마디 길이가 BPM과 달라 둘째, 셋째 마디에서 잰다.
+export function firstOf([at, next, third], tempo, count = 1) {
   if (at?.start == null) return null;
   const own = at.start - (at.nudge ?? 0);
   if (!tempo || at.start !== 0 || next?.start == null) return own;
-  const first = next.start - (next.nudge ?? 0) - (at.count ?? 1) * ((tempo.beats * 60) / tempo.bpm);
+  const to = third?.start ?? next.end;
+  const length = at.count == null && count > 1 && to != null ? to - next.start : (tempo.beats * 60) / tempo.bpm;
+  const first = next.start - (next.nudge ?? 0) - (at.count ?? 1) * length;
   return first < -1e-6 && first >= lowestFirst(tempo) - 1e-6 ? first : 0;
 }
 
@@ -247,15 +250,23 @@ export function firstFromTap(lines, from, tap, { bpm, beats }, offset = 0) {
   return first < lowest - 0.3 ? null : Math.max(lowest, first);
 }
 
+// 다음 줄이 올 수 있는 가장 이른 때. 첫 마디가 0초 앞이면 첫 줄의 마디들이 겹치지 않을 만큼 뒤여야 한다.
+export const lowestNext = ({ start, lead, count }, gap) => start + gap - (lead ?? 0) * (count - 1);
+
 // 첫 박과 빠르기로 모든 줄의 시작을 계산한다. nudge는 그 줄만 따로 옮긴 초다.
 export function timeLines(lines, first, { bpm, beats }) {
   const step = (beats * 60) / bpm;
   let count = 0;
+  let previous;
   return lines.map(({ bars, end, lead, ...line }, index) => {
-    const by = line.nudge ?? 0;
-    const start = first + count * step + by;
+    const at = first + count * step;
+    const raw = at + (line.nudge ?? 0);
+    // 둘째 줄부터는 앞 줄의 모든 마디보다 뒤에 둔다. 밀린 만큼은 nudge에 남겨야 끌기·다시 열기가 맞는다.
+    const start = previous ? Math.max(raw, lowestNext(previous, 0.1)) : Math.max(0, raw);
+    const moved = index && start !== raw && { nudge: start - at };
     count += line.count;
-    return { ...line, start: Math.max(0, start), ...start < 0 && { lead: start }, ...index === lines.length - 1 && { end: first + count * step + by } };
+    previous = { ...line, ...moved, start, ...!index && raw < 0 && { lead: raw } };
+    return { ...previous, ...index === lines.length - 1 && { end: (index ? start : raw) + line.count * step } };
   });
 }
 

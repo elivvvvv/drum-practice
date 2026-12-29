@@ -18,7 +18,7 @@ import { cropStaff, editScan, scorePageCanvas, staffJpegs } from './scan-ui.js';
 import { barRuns, cellsOf, expand, groupsOf, hasMarks, orderText, playedGroups, printedBars, problemOf, redrawRows, repeatPasses } from './repeats.js';
 import { boxFrom, defaultLineCount, insertLine, lineAt, MIN_LINE_HEIGHT, MIN_LINE_WIDTH, moveBox, moveLines, overlaps, paperLayout, splitFits, splitLines, paperScroll, pointAt, resizeBox, resizeLines } from './score.js';
 import { syncSongs, SyncError } from './sync.js';
-import { barsForRange, buildBars, countIn, endSec, fillBefore, fillStarts, firstFromTap, firstOf, lateBy, linesOf, lowestFirst, measuredBpm, medianBpm, nextUntimedLine, originalBpm, pageForTime, rateForSpeed, shiftLines, splitBox, stepTen, timeLines, validFirst, weakBars, weakSections } from './timing.js';
+import { barsForRange, buildBars, countIn, endSec, fillBefore, fillStarts, firstFromTap, firstOf, lateBy, linesOf, lowestFirst, lowestNext, measuredBpm, medianBpm, nextUntimedLine, originalBpm, pageForTime, rateForSpeed, shiftLines, splitBox, stepTen, timeLines, validFirst, weakBars, weakSections } from './timing.js';
 import { ANALYSIS_FPS, analyzeAudio, createWaveform } from './waveform.js';
 import { downloadBackingTrack, isDrillLink, isYouTubeLink, parseConnectionCode, searchYoutube } from './youtube.js';
 
@@ -1645,7 +1645,7 @@ function layoutLines(song) {
   }
   const timed = read(rows.map(({ count }) => count));
   song.lines = rows.map((row, i) => ({ ...row, start: timed[i].start, end: known ? timed[i].end : null, first: timed[i].first, bars: timed[i].bars }));
-  song.first = firstOf(song.bars, song.tempo);
+  song.first = firstOf(song.bars, song.tempo, song.lines[0]?.count);
   if (!song.tempo || song.first === null) return;
   // 따로 옮긴 줄은 BPM 자리와의 차이를 기억해 첫 박을 옮겨도 함께 간다.
   const grid = timeLines(song.lines, song.first, song.tempo);
@@ -3035,7 +3035,8 @@ function renderSync(followStart = false) {
     const low = tempo ? lowestFirst(tempo) : 0;
     $('#first-less').disabled = first <= low + 0.001;
     $('#first').min = low.toFixed(2);
-    $('#first-hint').textContent = first < -0.3 ? '첫 마디를 짧게 맞췄습니다' : '빨간 막대가 늦게 오면 앞당기세요';
+    $('#first-hint').textContent = first < -0.3 ? '첫 마디를 짧게 맞췄습니다'
+      : tempo ? '늦으면 앞당기기 · 막대 꾹 누르면 한 줄만' : '빨간 막대가 늦게 오면 앞당기세요';
     updateTuned();
   }
   renderSyncWave();
@@ -3085,7 +3086,7 @@ function waveLimits({ index, start }, single) {
   }
   if (cur.tempo) {
     const at = (line) => line.lead ?? line.start;
-    const min = index ? at(cur.lines[index - 1]) + 0.5 : lowestFirst(cur.tempo);
+    const min = index ? lowestNext(cur.lines[index - 1], 0.5) : lowestFirst(cur.tempo);
     const max = index + 1 < cur.lines.length ? at(cur.lines[index + 1]) - 0.5 : video.duration - 0.001;
     return min <= max ? [min, max] : [start, start];
   }
@@ -5905,7 +5906,10 @@ function renderReview() {
   $('#drill-remove').disabled = !note;
   $('#sheet-tie').hidden = !sheet; // 붙임줄은 사진 악보에만 있다.
   $('#sheet-tie').setAttribute('aria-pressed', String(Boolean(note?.tie)));
-  $('#sheet-tie').disabled = !note;
+  // 곡의 첫 음은 이을 앞 음이 없다. 이미 붙어 있으면 뺄 수 있게 둔다.
+  const opening = !order && drill.bars.slice(0, selected.bar).every(({ notes }) => !notes.length) &&
+    drillWork.list.slice(0, at).every(({ bars }) => bars.every(({ notes }) => !notes.length));
+  $('#sheet-tie').disabled = !note || (opening && !note.tie);
   for (const button of $('#drill-splits').querySelectorAll('button')) button.hidden = beatTicks(drill.meter) % button.dataset.split !== 0;
   $('#drill-drop-bar').hidden = chart || drill.bars.length === 1;
   $('#drill-undo').disabled = !undo.has(at);
@@ -6528,8 +6532,9 @@ async function saveRedrawnSheet(edit, printed, pages, decoded) {
   const written = asWritten(record.score.lines);
   const lines = perform({ written, again: Boolean(record.score.again) }).map((row, i) => ({
     ...row, start: record.draft?.lines[i]?.start ?? null,
+    ...record.draft?.lines[i]?.nudge && { nudge: record.draft.lines[i].nudge },
   }));
-  const first = firstOf(record.draft?.lines ?? bundle.bars, record.tempo);
+  const first = firstOf(record.draft?.lines ?? bundle.bars, record.tempo, record.score.lines[0]?.count);
   Object.assign(song, { song: record, title: record.title, pages: decoded, bars: bundle.bars, loop: record.loop,
     written, lines, first, tempo: record.tempo ?? null, again: Boolean(record.score.again), freshTiming: false,
     inkPast: [], manual: !record.tempo && lines.some(({ start }) => start !== null), origin: { first, tempo: record.tempo } });

@@ -333,3 +333,40 @@ test('따로 옮긴 줄의 nudge는 첫 박을 옮겨도 남고, 첫 박을 다�
   assert.equal(firstOf([{ count: 4, start: null }], tempo), null);
   assert.deepEqual(timeLines(timed, 0.5, tempo).map(({ start }) => start), [0.5, 9, 16.5]);
 });
+
+test('첫 줄만 0초 앞으로 옮긴 곡은 저장하고 다시 열기를 되풀이해도 그대로다', () => {
+  const tempo = { bpm: 120, beats: 4 };
+  for (const count of [2, 4, 1]) {
+    let lines = [line(0.1, null, count), line(0.3, null, 2), line(0.5, null, 2)];
+    lines = timeLines(lines.map((item, i) => (i ? { ...item, nudge: 1 } : item)), -1, tempo);
+    let bars = buildBars(lines, 60, 's', newId);
+    const saved = at(bars);
+    let previous;
+    for (let again = 0; again < 3; again++) {
+      const first = firstOf(bars, tempo, count);
+      if (count > 1) assert.ok(Math.abs(first + 1) < 1e-9, `${count}마디 첫 박 ${first}`);
+      else if (previous !== undefined) assert.equal(first, previous);
+      previous = first;
+      let taken = 0;
+      const read = lines.map((item) => { const start = bars[taken].start; taken += item.count; return { ...item, start, nudge: undefined }; });
+      const grid = timeLines(read, first, tempo);
+      lines = timeLines(read.map((item, i) => (item.start > 0 ? { ...item, nudge: item.start - grid[i].start } : item)), first, tempo);
+      bars = buildBars(lines, 60, 's', newId);
+      assert.deepEqual(at(bars), saved);
+    }
+  }
+});
+
+test('마디 수를 줄이거나 첫 박이 0초 앞이어도 줄 순서와 마디가 겹치지 않는다', () => {
+  const tempo = { bpm: 120, beats: 4 };
+  const moved = timeLines([line(0.1, null, 1), { ...line(0.3, null, 2), nudge: -5 }, line(0.5, null, 2)], 1, tempo);
+  assert.ok(moved[1].start > moved[0].start);
+  assert.equal(firstOf(moved, tempo), 1);
+  assert.ok(Math.abs(moved[1].nudge - (moved[1].start - 3)) < 1e-9, '밀린 만큼 남긴다');
+  for (const count of [1, 4]) {
+    const lines = timeLines([line(0.1, null, count), { ...line(0.3, null, 2), nudge: -20 }], -1.5, tempo);
+    assert.equal(lines[1].lead, undefined);
+    const starts = at(buildBars(lines, 60, 's', newId));
+    assert.ok(starts.every((start, i) => !i || start > starts[i - 1]), `${starts}`);
+  }
+});

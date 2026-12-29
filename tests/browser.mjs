@@ -6803,11 +6803,15 @@ async function printedSong() {
   assert.deepEqual(await run(`JSON.parse(localStorage.getItem('drum-practice.best'))`), best);
 
   // 붙임줄은 손으로 넣고 빼며, 다시 열어도 남는다.
-  const tied = async () => (await stored(title)).song.printed.pages[0][0].bars[0].notes[0].tie;
+  // 곡의 첫 음은 이을 앞 음이 없으므로 둘째 음에 붙인다.
+  const tied = async () => (await stored(title)).song.printed.pages[0][0].bars.flatMap(({ notes }) => notes)[1].tie;
   for (const [pressed, saved] of [['false', true], ['true', undefined]]) {
     await click('#open-fix');
     await click('#fix-chart');
     await until(`document.querySelector('#sheet-reference canvas').width > 0 && document.querySelector('#sheet-reference').checkVisibility()`);
+    assert.equal(await run(`document.querySelector('#sheet-tie').disabled`), true);
+    do await click('#drill-next-note'); // 화살표는 빈 자리도 지난다.
+    while (await run(`document.querySelector('#sheet-tie').disabled`));
     assert.equal(await run(`document.querySelector('#sheet-tie').ariaPressed`), pressed);
     await click('#sheet-tie');
     await click('#drill-save');
