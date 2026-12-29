@@ -7589,6 +7589,7 @@ async function v71cFirstBeat() {
   await click('#step-exit');
 
   await openSong(noBpm);
+  await click('#step-next'); // 작성 중인 곡은 전처럼 줄 표시에서 열리고, 맞추기에 들어가면 첫 박을 잡는다.
   await until(visible('#first'));
   near([await firstValue()], [2], .03);
   const withFirst = await stored(noBpm);

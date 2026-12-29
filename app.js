@@ -830,8 +830,7 @@ async function openSong(item, button, addAudio = false) {
       showPractice();
       if (addAudio && !cur.media) openAudio();
     } else {
-      const allPagesMarked = cur.pages.every(({ id }) => cur.written.some(({ pageId }) => pageId === id));
-      showStep(song.printed || (!problemOf(cur.written) && cur.lines.length && (cur.first !== null || cur.tempo || cur.manual || allPagesMarked)) ? 'sync' : 'lines');
+      showStep(song.printed || (!problemOf(cur.written) && cur.lines.length && (cur.first !== null || cur.tempo || cur.manual)) ? 'sync' : 'lines');
     }
   } catch {
     if (cur) void closeLoadedSong(cur);
