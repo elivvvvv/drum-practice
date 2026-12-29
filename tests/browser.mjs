@@ -7491,6 +7491,7 @@ async function v71cFirstBeat() {
   assert.equal(withFirst.song.tempo, undefined);
   await setFirst(1);
   await run(`document.querySelector('#first').blur()`);
+  await wait(400); // 초안 저장은 비동기다.
   const draftCorrection = await stored(noBpm);
   assert.equal(draftCorrection.song.draft.lines[0].start, 1);
   assert.equal(draftCorrection.song.draft.lines[1].start, null);
