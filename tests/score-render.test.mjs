@@ -159,11 +159,11 @@ test('세뇨·코다는 첫 음표 기둥의 왼쪽 위에 있고 긴 글자는 
   assert.ok(a.x + a.limit < b.x);
   for (const label of [a, b]) {
     assert.match(label.font, /bold/);
-    assert.ok(parseFloat(label.font.split(' ')[1]) >= 2.79 * S);
+    assert.equal(parseFloat(label.font.split(' ')[1]), 2.2 * S);
   }
 });
 
-test('인쇄 악보의 글자 확대, 쉼표 폭, 첫 줄 머리말과 도돌이 간격을 그리기에만 적용한다', () => {
+test('인쇄 악보의 글자 크기, 쉼표 폭, 첫 줄 머리말과 도돌이 간격을 그리기에만 적용한다', () => {
   const section = { kind: 'text', tick: 0, text: '[절A] <HH half-open>', below: false };
   const silence = row([], { symbol: 'rest', span: 8, marks: [section] });
   const playing = row([note({ hand: 'B' })], { signs: [{ kind: 'start' }, { kind: 'tocoda' }] });
@@ -174,13 +174,13 @@ test('인쇄 악보의 글자 확대, 쉼표 폭, 첫 줄 머리말과 도돌이
   const [first, second] = layout.rows;
   const label = (text) => labels.find((item) => item.text === text);
   const size = (text) => Number(label(text).font.match(/([\d.]+)px/)[1]) / S;
-  assert.ok(size(section.text) >= 3.6);
+  assert.equal(size(section.text), 2.2);
   assert.ok(label(section.text).y > layout.annotations[0].y + 2 * S);
   assert.ok(size('8') >= 2.8);
   const rest = lines.find(({ width }) => width === 0.72 * S);
   assert.ok(Math.abs((rest.x2 - rest.x1) / (first.bars[0].right - first.bars[0].left) - 0.75) < 1e-9);
-  for (const hand of ['R', 'L']) assert.ok(size(hand) >= 2.2);
-  assert.ok(label('L').y - label('R').y >= 2 * S);
+  for (const hand of ['R', 'L']) assert.equal(size(hand), 1.7);
+  assert.ok(Math.abs(label('L').y - label('R').y - 1.7 * S) < 1e-9);
   assert.ok(label('To Coda').y - second.top >= 7 * S);
   const clef = rectangles.filter(([, y, w, h]) => y === second.top + S && w === 0.5 * S && h === 2 * S);
   assert.equal(clef.length, 2);

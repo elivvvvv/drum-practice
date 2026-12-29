@@ -7964,8 +7964,8 @@ async function scoreDrawingA() {
       cropTop: Math.max(0, (layout.rows[0].y - .02) * layout.height),
     };
   })()`);
-  assert.ok(lettering.section >= .55);
-  assert.ok(lettering.hand >= .34);
+  assert.ok(lettering.section >= .33);
+  assert.ok(lettering.hand >= .25);
   assert.ok(lettering.count >= .45);
   assert.ok(lettering.titleTop >= lettering.cropTop);
   assert.ok(lettering.bpmTop >= lettering.cropTop);
