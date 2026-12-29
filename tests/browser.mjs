@@ -7400,14 +7400,19 @@ async function v71cFirstBeat() {
   await ready();
   near([await firstValue()], [10], .03);
   await setFirst(9);
-  await run(`document.querySelector('#first').blur()`);
+  assert.equal(await run(`document.activeElement.id`), 'first');
+  // 입력칸에 초점이 남은 채 저장 버튼을 눌러도 손으로 적은 값을 저장한다.
   await click('#step-next');
   await practiceReady();
+  const corrected = await stored(title);
+  assert.equal(corrected.bars[0].start, 9);
+  assert.equal(corrected.song.draft, undefined);
+  assert.deepEqual(corrected.song.tempo, { bpm: 120, beats: 4 });
   await click('#back-to-songs');
   await openSong(title);
   await practiceReady();
-  near([await first(title)], [9]);
-  const bars = (await stored(title)).bars;
+  assert.deepEqual(await stored(title), corrected);
+  const { bars } = corrected;
   for (const [i, pass] of [[0, '1/2'], [1, '1/2'], [3, '2/2'], [2, '2/2'], [1, '1/2']]) {
     await scrubTo(bars[i].start + .1);
     await until(`document.querySelector('#score-pass').textContent === '1번 마디(시작 마디) · ${pass}회째'`);
@@ -7453,6 +7458,21 @@ async function v71cFirstBeat() {
   await openSong(blank);
   await practiceReady();
   near([await first(blank)], [2], .03);
+  const blankTempo = (await stored(blank)).song.tempo;
+  await click('#toast button');
+  await ready();
+  await setFirst(1);
+  await run(`document.querySelector('#first').blur()`);
+  await click('#step-next');
+  await practiceReady();
+  const savedCorrection = await stored(blank);
+  assert.equal(savedCorrection.bars[0].start, 1);
+  assert.equal(savedCorrection.song.draft, undefined);
+  assert.deepEqual(savedCorrection.song.tempo, blankTempo);
+  await click('#back-to-songs');
+  await openSong(blank);
+  await practiceReady();
+  assert.deepEqual(await stored(blank), savedCorrection);
   await click('#back-to-songs');
   const fixed = await stored(already);
   await openSong(already);
@@ -7469,6 +7489,19 @@ async function v71cFirstBeat() {
   near([withFirst.song.draft.lines[0].start], [2], .03);
   assert.equal(withFirst.song.draft.lines[1].start, null);
   assert.equal(withFirst.song.tempo, undefined);
+  await setFirst(1);
+  await run(`document.querySelector('#first').blur()`);
+  const draftCorrection = await stored(noBpm);
+  assert.equal(draftCorrection.song.draft.lines[0].start, 1);
+  assert.equal(draftCorrection.song.draft.lines[1].start, null);
+  assert.deepEqual(draftCorrection.bars, []);
+  assert.equal(draftCorrection.song.tempo, undefined);
+  await click('#step-exit');
+  await openSong(noBpm);
+  await ready();
+  await waveReady();
+  assert.equal(await firstValue(), 1);
+  assert.deepEqual(await stored(noBpm), draftCorrection);
   await click('#step-exit');
 
   const untouched = await stored(silent);

@@ -456,6 +456,22 @@ test('기존 첫 박, 일부 맞춘 줄, 바뀐 악보·빠르기·음원은 자
   }
 });
 
+test('늦게 끝난 첫 소리 감지는 손으로 고친 초안과 마디를 덮지 않는다', async () => {
+  const tempo = { bpm: 120, beats: 4 };
+  for (const ready of [false, true]) {
+    const { old, input, repo, saved, newId } = firstSoundFixture(ready ? tempo : null);
+    const lines = [{ ...input.lines[0], start: 9 }, input.lines[1]];
+    if (ready) {
+      old.bars = buildBars(timeLines(lines, 9, tempo), 36, old.song.id, newId);
+      delete old.song.draft;
+    } else old.song.draft = draftOf(lines);
+    const corrected = structuredClone(old);
+    assert.equal(await saveDetectedFirst(repo, input, 10, 36, newId), null);
+    assert.equal(saved(), undefined);
+    assert.deepEqual(old, corrected);
+  }
+});
+
 test('회차 문구는 시작 마디에서만 바뀌고 마디 사이를 이동해도 같은 회차를 보인다', () => {
   const starts = new Map([[1, '2번 마디 · 1/2회째'], [4, '2번 마디 · 2/2회째'], [7, '8번 마디 · 1/1회째']]);
   assert.deepEqual(passLabels(starts, 9), [

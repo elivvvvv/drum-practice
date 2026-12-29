@@ -3319,6 +3319,7 @@ async function complete() {
 }
 
 async function finishSync() {
+  applyFirstInput();
   if ((cur.bars.length && !cur.changed) || await complete()) showPractice();
 }
 
@@ -3427,13 +3428,14 @@ bindReset($('#beats'), () => {
   if (beats !== count) resetSync(() => setBeats(count));
 });
 on('#first', 'focus', () => player.pause());
-on('#first', 'blur', () => {
-  if (step !== 'sync' || $('#step').hidden || cur?.first == null) return;
+function applyFirstInput() {
+  if (!inSync() || cur.first == null) return;
   const input = $('#first');
   const first = input.valueAsNumber;
   if (validFirst(first, video.duration, cur.tempo ? lowestFirst(cur.tempo) : 0) && first !== Number(cur.first.toFixed(2))) moveFirst(first);
   setNum(input, cur.first.toFixed(2));
-});
+}
+on('#first', 'blur', applyFirstInput);
 on('#first', 'keydown', (event) => {
   if (event.key !== 'Enter' || event.isComposing) return;
   event.preventDefault();
