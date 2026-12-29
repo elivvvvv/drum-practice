@@ -4332,6 +4332,91 @@ async function continuousPaper() {
   await tap('#back-to-songs');
 }
 
+async function jumpPreview() {
+  const title = '도돌이표, 세뇨, 코다, 다 카포 미리 보기';
+  await run(`(async () => {
+    const { openRepo } = await import('./db.js');
+    const { expand } = await import('./repeats.js');
+    const { buildBars, splitBox, timeLines } = await import('./timing.js');
+    const rows = [.05, .21, .37, .53, .69, .85];
+    const page = { id: crypto.randomUUID(), mime: 'image/png', blob: await makePage(6, 1800, 700, rows) };
+    const media = { id: crypto.randomUUID(), mime: 'audio/mpeg', blob: makeSound(125, false) };
+    const id = crypto.randomUUID();
+    const marks = [
+      [[0, 'segno'], [0, 'start']], [[1, 'repeat'], [2, 'tocoda']], [[3, 'ds']], [],
+      [[1, 'coda'], [3, 'dc']], [],
+    ];
+    const lines = rows.map((y, i) => {
+      const line = { pageId: page.id, x: .06, y, w: .88, h: .09, count: 4 };
+      return { ...line, cells: splitBox(line, 4), marks: marks[i].map(([bar, kind]) => ({ bar, kind })) };
+    });
+    const played = expand(lines);
+    const tempo = { bpm: 120, beats: 4 };
+    const bars = buildBars(timeLines(played, 1, tempo), 125, id, () => crypto.randomUUID());
+    const song = { id, title: ${JSON.stringify(title)}, pageIds: [page.id], mediaId: media.id, tempo, score: { lines },
+      notes: { [page.id]: [{ color: '#d3261c', points: [[420, 36, 2], [450, 36, 2]] }] },
+      loop: { a: null, b: null, rate: 1, prepSec: 0 } };
+    await (await openRepo()).addAll([{ song, assets: [page, media], bars }]);
+    window.scoreJumps = Object.fromEntries(['repeat', 'ds', 'coda', 'dc'].map((via) => {
+      const i = played.findIndex((row) => row.via === via);
+      const target = played.slice(0, i).reduce((sum, row) => sum + row.count, 0);
+      return [via, [played[i - 1].nums.at(-1), played[i].nums[0], bars[target].start]];
+    }));
+  })()`);
+  const jumps = await run('scoreJumps');
+  assert.deepEqual(jumps, { repeat: [6, 1, 13], ds: [12, 1, 37], coda: [7, 18, 51], dc: [20, 1, 57] });
+  await resize(820, 1180);
+  await open();
+  await openSong(title);
+  await practiceReady();
+  const preview = '#sheet .paper-preview';
+  const current = (num) => until(`document.querySelector('#sheet .hit-bar.now')?.dataset.num === '${num}'`);
+  const look = async (from, to, time) => {
+    await at(time - 1.8);
+    await current(from);
+    await until(`document.querySelector('${preview} [data-num="${to}"]')`, `${from}번 아래에 ${to}번 마디 미리 보기`);
+    await until(`(() => {
+      const sheet = document.querySelector('#sheet').getBoundingClientRect();
+      const now = document.querySelector('#sheet .hit-bar.now').getBoundingClientRect();
+      const next = document.querySelector('${preview} [data-num="${to}"]')?.getBoundingClientRect();
+      return next && now.top >= sheet.top - 1 && next.top >= now.bottom - 1 && next.bottom <= sheet.bottom + 1;
+    })()`, '현재 마디 아래에 목적지 마디가 함께 보인다');
+  };
+  await tap('#play-toggle');
+  await at(3.1);
+  await current(2);
+  assert.equal(await run(`Boolean(document.querySelector('${preview}'))`), false, '순서대로 읽는 줄');
+  for (const kind of ['repeat', 'ds', 'coda', 'dc']) {
+    const [from, to, time] = jumps[kind];
+    await look(from, to, time);
+    await current(to);
+    assert.equal(await run(`document.querySelectorAll('#sheet .now').length`), 1);
+    assert.equal(await run(`Boolean(document.querySelector('${preview}'))`), false, '점프 뒤 원래 줄에서 재생 위치를 표시한다');
+  }
+
+  // 가로에서 반 줄도 같은 사진과 필기 좌표를 쓰고, 누르면 다음 차례로 간다.
+  await resize(1180, 820);
+  await look(...jumps.ds);
+  assert.equal(await run(`(() => {
+    const page = document.querySelector('${preview} .page');
+    const image = page.querySelector('img').getBoundingClientRect();
+    const ink = page.querySelector('.ink path').getBoundingClientRect();
+    return page.querySelectorAll('.hit-bar').length === 2 &&
+      Math.abs((ink.left + ink.width / 2 - image.left) / image.width - .435) < .01 &&
+      Math.abs((ink.top + ink.height / 2 - image.top) / image.height - 36 / 1000 * 1800 / 700) < .01;
+  })()`), true, '반 줄 필기가 사진 위의 원래 자리에 있다');
+  const [from, to, time] = jumps.ds;
+  await look(from, to, time);
+  await tap(`${preview} [data-num="${to + 1}"]`);
+  await current(to + 1);
+  near([await mediaTime()], [time + 2], .5);
+  await look(...jumps.dc);
+  await tap('#play-toggle');
+  await until(`document.querySelector('#video').paused && !document.querySelector('${preview}')`, '멈추면 미리 보기가 사라진다');
+  await resize(width, height);
+  await tap('#back-to-songs');
+}
+
 // 재생하지 않을 때는 한 쪽씩 보고 넘긴다.
 async function sheetPages() {
   const now = () => run(`document.querySelector('#sheet .now')?.dataset.num ?? null`);
@@ -8037,7 +8122,7 @@ try {
   await resize(width, height);
   await open();
   await touchSettings();
-  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, negativeFirst, holdBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, searchAndReplace, printedSong, compare, compareRead, marks, noAudio, photoRedraw, v71cFirstBeat, v71cTimingEdits, B, B2].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, jumpPreview, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, negativeFirst, holdBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, weakParts, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, searchAndReplace, printedSong, compare, compareRead, marks, noAudio, photoRedraw, v71cFirstBeat, v71cTimingEdits, B, B2].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }
