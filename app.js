@@ -980,7 +980,7 @@ function showStep(name) {
   $('#step-redraw').hidden = !canRedraw(cur) || cur.freshTiming || cur.edit || name !== 'lines';
   $('#step-exit').classList.toggle('unseen', cur.edit || index === 0);
   $('#step-back').textContent = cur.edit ? '‹ 연습으로' : index === 0 ? '‹ 곡 목록'
-    : name === 'sync' ? cur.song?.printed ? '‹ 악보 확인' : '‹ 줄·마디 폭 고치기' : '‹ 이전';
+    : name === 'sync' && cur.song?.printed ? '‹ 악보 확인' : '‹ 이전';
   say();
   ({ pages: renderPages, music: renderMusic, lines: enterLines, sync: enterSync })[name]();
   $('#step-title').focus();

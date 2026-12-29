@@ -1634,6 +1634,7 @@ async function manualSync() {
   })()`);
   await open();
   await openSong(title);
+  await tap('#step-next');
   await ready();
   await typeBpm(120);
   await tap('#beats-less');
@@ -1965,6 +1966,7 @@ async function beatAndWaveform() {
     };
   })()`);
   await openSong(title);
+  await tap('#step-next');
   await ready();
   assert.equal(await text('#sync-wave p'), '파형을 그리는 중…');
   await tapMode();
@@ -2143,6 +2145,7 @@ async function waveDecodeFailure() {
   await open();
   await run(`OfflineAudioContext.prototype.decodeAudioData = async () => { throw new Error('시험용 디코딩 실패'); }`);
   await openSong(title);
+  await tap('#step-next');
   await ready();
   await until(`document.querySelector('#sync-wave').hidden`);
   assert.equal(await run(`document.querySelector('#wave-place-hint').checkVisibility()`), false);
@@ -2336,6 +2339,7 @@ async function wavePlace() {
   if (view === '전화') await resize(375, height);
   await open();
   await openSong(title);
+  await tap('#step-next');
   await ready();
   await waveReady();
   assert.equal(await hintVisible(), true);
@@ -4790,8 +4794,6 @@ async function barWidths() {
   })()`);
   await open();
   await openSong(draft);
-  assert.equal(await text('#step-back'), '‹ 줄·마디 폭 고치기');
-  await tap('#step-back');
   const edges = () => run(`[...document.querySelectorAll('.box u')].map(({ style }) => parseFloat(style.left))`);
   const edgeAt = (index) => run(`(() => {
     const r = document.querySelectorAll('.box u')[${index}].getBoundingClientRect();
@@ -4823,7 +4825,6 @@ async function barWidths() {
 
   await open();
   await openSong(draft);
-  await tap('#step-back');
   near(await edges(), preview, 1e-6);
   await pick();
   assert.equal(await text('#open-groups'), '똑같이 나누기');
