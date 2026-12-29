@@ -5812,7 +5812,8 @@ function drawPracticeScore(drill, selected) {
   }
   const scale = Math.max(6, Math.min(8, width / 95)) / S;
   if (chartEdit?.sheet) {
-    drillLayout = layoutDrill(drill, { chart: true, compact: comparing, comparison: comparing, printed: [drill.bars.length] });
+    drillLayout = layoutDrill(drill, { chart: true, compact: comparing, comparison: comparing, printed: [drill.bars.length],
+      ...comparing && drill.bars.length <= 2 && { width: 56 * S * drill.bars.length } });
   } else if (chartEdit) {
     const { dense } = chartEdit.original.pages[drillWork.at];
     drillLayout = layoutDrill(drill, { dense, chart: true });
@@ -6841,7 +6842,7 @@ function renderSheetReference() {
 }
 
 const compareZoom = (drill) => chartEdit.zoom ??
-  (drill.bars.length >= 3 && matchMedia('(max-width: 600px) and (orientation: portrait)').matches ? 2 : 1);
+  (drill.bars.length >= 2 && matchMedia('(max-width: 600px) and (orientation: portrait)').matches ? 2 : 1);
 
 function compareWidth(drill, zoom = compareZoom(drill)) {
   const photo = $('#sheet-reference canvas');
