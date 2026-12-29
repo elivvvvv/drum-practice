@@ -4,7 +4,7 @@ import { linesFromScore } from '../autofill.js';
 import { pack, rekey, unpack } from '../backup.js';
 import { comparePrintedSheets, finishPrintedSheet, printedSheet, readSheetBatch, replaceSheetPages, sheetBatches, sheetBundle, sheetIssues, sheetPage, sheetScore, usePrintedReading } from '../chart.js';
 import { validateBundle } from '../db.js';
-import { undoDrillEdit } from '../drill.js';
+import { setNote, undoDrillEdit } from '../drill.js';
 import { drawDrill, scoreBarAt } from '../drill-score.js';
 import { expand } from '../repeats.js';
 import { lineCrop, scorePageSize } from '../scan-ui.js';
@@ -125,7 +125,7 @@ test('그린 악보와 원본 사진을 백업·복사하고 동기화 형식에
   assert.throws(() => newBundle({ ...bundle.song.printed, extra: '가'.repeat(1_400_000) }), /악보 정보가 너무 커서/);
 });
 
-test('음표 고치기는 같은 곡·마디의 기록과 잉크를 새 PNG에 유지한다', () => {
+test('함께 고른 악기를 다시 읽을 수 있고 같은 곡·마디의 기록과 잉크가 남는다', async () => {
   const bundle = newBundle();
   let id = 0;
   bundle.bars = buildBars(timeLines(expand(bundle.song.score.lines), .2, { bpm: 120, beats: 4 }), 40, bundle.song.id, () => `bar-${++id}`);
@@ -134,14 +134,22 @@ test('음표 고치기는 같은 곡·마디의 기록과 잉크를 새 PNG에 �
   bundle.song.notes = { png1: ink };
   bundle.song.loop = { ...loop, weak: [{ page: 0, x: x + w / 2, y: y + h / 2 }] };
   const changed = structuredClone(bundle.song.printed);
-  changed.pages[0][0].bars[0].notes[0].on = ['snare'];
-  const replaced = replaceSheetPages(bundle, changed, pages.map(({ id }) => assets(id + '-new', 'image/png')));
-  validateBundle(replaced);
+  const row = changed.pages[0][0];
+  const on = ['kick', 'rim', 'hihat', 'hihat_open', 'hihat_pedal'];
+  row.bars = setNote({ bars: row.bars }, 0, 0, { on }).bars;
+  const updated = replaceSheetPages(bundle, changed, pages.map(({ id }) => assets(id + '-new', 'image/png')));
+  validateBundle(updated);
+  const [replaced] = await unpack(pack([updated]));
+  assert.deepEqual(replaced.song.printed.pages[0][0].bars[0].notes[0].on, on);
+  assert.deepEqual(bundle.song.printed.pages[0][0].bars[0].notes[0].on, ['kick']);
   assert.equal(replaced.song.id, bundle.song.id);
   assert.deepEqual(replaced.song.notes, { 'png1-new': ink });
   assert.deepEqual(replaced.bars, bundle.bars.map((bar) => ({ ...bar, pageId: bar.pageId + '-new' })));
   assert.deepEqual(replaced.song.loop, bundle.song.loop);
-  assert.deepEqual(replaced.assets.slice(2), bundle.assets.slice(2));
+  assert.deepEqual(replaced.assets.slice(2).map(({ id, mime }) => ({ id, mime })),
+    bundle.assets.slice(2).map(({ id, mime }) => ({ id, mime })));
+  assert.deepEqual(await Promise.all(replaced.assets.slice(2).map(({ blob }) => blob.text())),
+    await Promise.all(bundle.assets.slice(2).map(({ blob }) => blob.text())));
   assert.deepEqual(replaced.song.draft.lines, bundle.song.draft.lines.map((row) => ({ ...row, pageId: row.pageId + '-new' })));
 });
 
