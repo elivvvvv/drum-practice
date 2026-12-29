@@ -5731,7 +5731,12 @@ async function repeatBarTaps() {
   const bar = (num) => `#sheet .hit-bar[data-num="${num}"]`;
   const current = (num) => until(`document.querySelector('#sheet .now')?.dataset.num === '${num}'`);
   const showBar = (num) => run(`document.querySelector('${bar(num)}').scrollIntoView({ block: 'nearest', inline: 'nearest' })`);
-  const hit = async (num) => { await showBar(num); await tap(bar(num)); };
+  // 돌아갈 줄 미리 보기가 아랫줄을 덮는 동안에는 치우고 인쇄된 줄을 누른다.
+  const hit = async (num) => {
+    await run(`document.querySelector('#sheet .paper-preview')?.style.setProperty('display', 'none')`);
+    await showBar(num);
+    await tap(bar(num));
+  };
   const playState = `document.querySelector('#practice').matches('.playing-full')`;
   const pass = (end, n) => `#loop-passes [data-end="${end}"] button:nth-of-type(${n})`;
   const pressed = (end) => run(`document.querySelector('#loop-passes [data-end="${end}"] button[aria-pressed="true"]')?.textContent`);
