@@ -5,6 +5,7 @@ import { applyChartFix, chartInkHistory, comparePrintedSheets, finishPrintedShee
 import { openRepo } from './db.js';
 import { barTicks, beatsOf, beatTicks, confirmBars, drillBundle, dropBar, LEAD, readDrills, removeNote, reviewBars, setNote, splitBeat, undoDrillEdit } from './drill.js';
 import { drawDrill, layoutDrill, noteAt, PRINTED_DURATIONS, printedTies, scoreBarAt, S } from './drill-score.js';
+import { classifyStroke, pairDiagonals, pencilInstrument, pencilPosition, rubbedHeads } from './pencil.js';
 import { RATE, renderDrill, wavOf } from './drill-sound.js';
 import { PRESETS } from './drill-presets.js';
 import { addLog, dayKey, exerciseSide, logDays, logLine, passName, swipeRow } from './exercises.js';
@@ -6735,6 +6736,7 @@ const correctingScore = () => (chartEdit || (drillMore.open && drillCorrection.o
 const drumNames = (note) => note.on.map((name) => $(`#drill-drums [data-drum="${name}"] span`).textContent).join('+');
 
 function renderReview() {
+  clearPencil();
   const { at, dropped, saved, saving, undo } = drillWork;
   const drill = currentDrill();
   $('#drill-heading').textContent = drillName(drillWork, at) || '연습';
@@ -6839,14 +6841,14 @@ function renderReview() {
   $('#drill-undo').disabled = !undo.has(at);
 }
 
-// 한 번 되돌릴 수 있게 남기고 다시 그린다.
-function editDrill(change, keepUndo = true) {
-  const { list, at, saved, saving } = drillWork;
+// 악보 고치기 화면은 여러 번 되돌릴 수 있게 앞의 기록도 남긴다.
+function editDrill(change, keepUndo = true, pencil = false) {
+  const { list, at, saved, saving, selected, undo } = drillWork;
   if (!list || saved.has(at) || saving) return;
   const next = change(list[at]);
   if (next === list[at]) return renderReview();
   if (chartEdit?.sheet) chartEdit.confirmUndo = null;
-  if (keepUndo) drillWork.undo.set(at, { drill: list[at], selected: drillWork.selected });
+  if (keepUndo) undo.set(at, { drill: list[at], selected, ...(chartEdit || pencil) && { prev: undo.get(at) } });
   const sounds = next.title === list[at].title; // 이름만 바꾸면 소리는 그대로다.
   list[at] = next;
   renderReview();
@@ -7120,11 +7122,13 @@ bindNumber('#drill-bpm', { get: () => currentDrill()?.bpm ?? 80, set: changeBpm,
 on('#drill-slower', 'click', () => changeBpm(Math.max(30, currentDrill().bpm - 10)));
 on('#drill-faster', 'click', () => changeBpm(Math.min(300, currentDrill().bpm + 10)));
 on('#drill-listen', 'click', () => (preview ? stopPreview() : void playDrill()));
-on('#drill-score canvas', 'click', (event) => {
+function scorePoint(event, box = drillCanvas.getBoundingClientRect()) {
+  return { x: (event.clientX - box.left) * drillLayout.width / box.width,
+    y: (event.clientY - box.top) * drillLayout.height / box.height };
+}
+
+function selectScoreAt({ x, y }) {
   if (!drillLayout || chartEdit?.selecting || (!correctingScore() && !chartEdit?.pendingPhoto)) return;
-  const box = drillCanvas.getBoundingClientRect();
-  const x = (event.clientX - box.left) * drillLayout.width / box.width;
-  const y = (event.clientY - box.top) * drillLayout.height / box.height;
   if (chartEdit?.pendingPhoto) {
     const bar = scoreBarAt(drillLayout, x, y);
     if (bar !== null) placePhotoAt(bar);
@@ -7134,6 +7138,117 @@ on('#drill-score canvas', 'click', (event) => {
   if (!note) return;
   drillWork.selected = { bar: note.bar, tick: note.tick };
   renderReview();
+}
+
+let pencilStroke, pencilDiagonal, pencilClick, pencilTimer;
+const canPencil = () => chartEdit && correctingScore() && !chartEdit.selecting && !chartEdit.pendingPhoto && !drillWork.saving;
+function clearPencil() {
+  clearTimeout(pencilTimer);
+  pencilStroke = pencilDiagonal = null;
+}
+
+function drawInk(points) {
+  const context = drillCanvas.getContext('2d');
+  context.save();
+  context.strokeStyle = '#2675d8';
+  context.lineWidth = 2.5;
+  context.lineCap = context.lineJoin = 'round';
+  context.beginPath();
+  context.moveTo(points[0].x, points[0].y);
+  for (const { x, y } of points) context.lineTo(x, y);
+  context.stroke();
+  context.restore();
+}
+
+// started는 이번 획을 대기 시작한 때. 둘째 획을 천천히 그어도 X로 묶는다.
+function applyPencil(stroke, started, ended) {
+  let gesture = classifyStroke(stroke);
+  const previous = pencilDiagonal;
+  pencilDiagonal = null;
+  if (gesture?.kind === 'tap') return selectScoreAt(gesture.center);
+  if (gesture?.kind === 'diagonal') {
+    const pair = previous && started - previous.time <= 800 && pairDiagonals(previous.gesture, gesture);
+    if (!pair) {
+      pencilDiagonal = { gesture, time: ended, points: stroke };
+      drawInk(stroke);
+      pencilTimer = setTimeout(() => {
+        pencilDiagonal = null;
+        drawPracticeScore(currentDrill(), drillWork.selected);
+      }, 800);
+      return;
+    }
+    gesture = pair;
+  }
+  if (!gesture) return drillSay('X, ○ 또는 지그재그로 그려 주세요.', 'warning');
+  if (gesture.kind === 'scribble') {
+    const hits = rubbedHeads(drillLayout, gesture);
+    if (!hits.length) return drillSay('문지른 곳에 음표 머리가 없어요.', 'warning');
+    editDrill((drill) => hits.reduce((next, { bar, tick, names }) => {
+      const note = next.bars[bar].notes.find((item) => item.tick === tick);
+      if (!note) return next;
+      const on = note.on.filter((name) => !names.includes(name));
+      return on.length ? setNote(next, bar, tick, { on, seen: note.seen }) : removeNote(next, bar, tick);
+    }, drill), true, true);
+    drillSay('문지른 음표 머리를 지웠어요.', 'good');
+    return;
+  }
+  const drill = currentDrill();
+  const place = pencilPosition(drillLayout, drill, gesture.center);
+  if (!place) return drillSay('마디 안에 그려 주세요.', 'warning');
+  const { bar, tick, y } = place;
+  const { symbol, notes } = drill.bars[bar];
+  if (symbol) return drillSay('마디 반복이나 묶음 쉼표에는 음표를 넣을 수 없어요.', 'warning');
+  const drum = pencilInstrument(gesture.kind, y);
+  const existing = notes.find((note) => note.tick === tick);
+  const on = existing?.on ?? [];
+  if (on.includes(drum)) return drillSay(`이미 ${drumNames({ on: [drum] })} 음표가 있어요.`);
+  editDrill((current) => {
+    drillWork.selected = { bar, tick };
+    // 읽기가 불확실했던 음표의 물음표는 악기를 더해도 남긴다.
+    return setNote(current, bar, tick, { on: [...on, drum], ...existing && { seen: existing.seen } });
+  }, true, true);
+  const { at } = drillWork;
+  const number = chartEdit.sheet ? chartEdit.sheet[at].first + drill.bars.slice(0, bar).reduce((sum, item) => sum + item.span, 1)
+    : chartEdit.original.pages[at].first + bar + 1;
+  drillSay(`${number}마디 · ${drumNames({ on: [drum] })} 넣었어요`, 'good');
+}
+
+drillCanvas.addEventListener('pointerdown', (event) => {
+  pencilClick = Boolean(event.pointerType === 'pen' && canPencil());
+  if (!pencilClick || !drillLayout || pencilStroke) return;
+  clearTimeout(pencilTimer);
+  drillCanvas.setPointerCapture(event.pointerId);
+  // 긋는 도중 화면이 밀려도 처음 댄 때의 악보 자리를 끝까지 쓴다.
+  const box = drillCanvas.getBoundingClientRect();
+  pencilStroke = { id: event.pointerId, started: event.timeStamp, box, points: [scorePoint(event, box)] };
+});
+function extendPencil(event) {
+  const { points, box } = pencilStroke;
+  const events = event.getCoalescedEvents?.() ?? [];
+  const from = points.length - 1;
+  for (const point of events.length ? events : [event]) points.push(scorePoint(point, box));
+  drawInk(points.slice(from));
+}
+drillCanvas.addEventListener('pointermove', (event) => {
+  if (pencilStroke?.id === event.pointerId && canPencil()) extendPencil(event);
+});
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) drillCanvas.addEventListener(type, (event) => {
+  if (pencilStroke?.id !== event.pointerId) return;
+  const finished = type === 'pointerup' && canPencil();
+  const { points, started, box } = pencilStroke;
+  if (finished) points.push(scorePoint(event, box));
+  pencilStroke = null;
+  drawPracticeScore(currentDrill(), drillWork.selected);
+  if (finished) applyPencil(points, started, event.timeStamp);
+  else pencilDiagonal = null;
+});
+for (const type of ['touchstart', 'touchmove']) drillCanvas.addEventListener(type, (event) => {
+  if (event.cancelable && canPencil() && [...event.changedTouches].some(({ touchType }) => touchType === 'stylus')) event.preventDefault();
+}, { passive: false });
+drillCanvas.addEventListener('click', (event) => {
+  const fromPencil = pencilClick;
+  pencilClick = false;
+  if (!fromPencil && drillLayout) selectScoreAt(scorePoint(event));
 });
 function stepNote(by) {
   const { bar, tick } = drillWork.selected;
@@ -7183,11 +7298,15 @@ on('#drill-drop-bar', 'click', () => editDrill((drill) => {
 on('#drill-undo', 'click', () => {
   const back = drillWork.undo.get(drillWork.at);
   if (!back) return;
-  drillWork.undo.delete(drillWork.at);
+  if (back.prev) drillWork.undo.set(drillWork.at, back.prev);
+  else drillWork.undo.delete(drillWork.at);
   drillWork.selected = back.selected;
   editDrill((drill) => undoDrillEdit(drill, back.drill), false);
 });
-on('#drill-save', 'click', () => chartEdit?.sheet ? void saveSheetReview() : chartEdit ? void saveChartEdit() : void saveDrill());
+on('#drill-save', 'click', () => {
+  clearPencil();
+  return chartEdit?.sheet ? void saveSheetReview() : chartEdit ? void saveChartEdit() : void saveDrill();
+});
 on('#drill-new', 'click', () => {
   if (videoWork.saved.size < videoWork.list.length && !discardAsked) {
     discardAsked = true;
@@ -7235,6 +7354,7 @@ on('#fix-chart', 'click', () => cur.song.printed ? void openSavedSheet() : openC
 on('#fix-chart-photo', 'click', () => openChartEdit(true));
 
 function closeChartEdit() {
+  clearPencil();
   const { time, previousWork, previousPlaying, returnTo } = chartEdit;
   if (chartEdit.compare) setSheetCompare(false);
   chartEdit = null;
@@ -8011,12 +8131,16 @@ function showComparisonChanges(changes, pages) {
         return { ...current, bars: bars.every((value, i) => value === original[i]) ? original : bars };
       };
       showChartPage(line, selected);
-      const back = drillWork.undo.get(line);
       const restored = restore(currentDrill());
-      if (back) {
-        // 편집 화면의 되돌리기에서도 이미 뺀 판독이 살아나지 않게 한다.
+      // 편집 화면의 되돌리기에서도 이미 뺀 판독이 살아나지 않게 한다.
+      let newer = null;
+      for (let back = drillWork.undo.get(line); back; back = back.prev) {
         back.drill = restore(back.drill);
-        if (back.drill.bars.every((value, i) => value === restored.bars[i])) drillWork.undo.delete(line);
+        if (back.drill.bars.every((value, i) => value === (newer?.drill ?? restored).bars[i])) {
+          if (newer) newer.prev = back.prev;
+          else if (back.prev) drillWork.undo.set(line, back.prev);
+          else drillWork.undo.delete(line);
+        } else newer = back;
       }
       editDrill(() => restored, false);
       choose();

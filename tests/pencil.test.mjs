@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { replaceSheetPages, sheetBundle } from '../chart.js';
+import { validateBundle } from '../db.js';
+import { setNote } from '../drill.js';
+import { HEADS, layoutDrill, LEADIN, S, TAIL } from '../drill-score.js';
+import { classifyStroke, pairDiagonals, pencilInstrument, pencilPosition, rubbedHeads } from '../pencil.js';
+
+const points = (pairs) => pairs.map(([x, y]) => ({ x: x * S, y: y * S }));
+const classify = (pairs) => classifyStroke(points(pairs));
+
+test('classifies imperfect circles, diagonals, scribbles and taps', () => {
+  assert.equal(classify([[1, 0], [.7, .6], [0, .8], [-.8, .4], [-1.1, -.2], [-.5, -.8], [.3, -.7], [.95, -.2]]).kind, 'o');
+  assert.equal(classify([[-1, -1], [-.4, -.3], [.3, .2], [1, .8]]).kind, 'diagonal');
+  assert.equal(classify([[-1, -1], [1, -.7], [-1, -.3], [1, 0], [-1, .3], [1, .6]]).kind, 'scribble');
+  assert.equal(classify([[0, 0], [.15, .12], [.01, .02], [.1, .1]]).kind, 'tap');
+  assert.equal(classify([[0, 0], [1, .12], [.94, .1], [2, 0], [1.9, -.1], [3, .2]]), null);
+});
+
+test('pairs opposite diagonals at a crossing or nearby center', () => {
+  const a = classify([[-1, -1], [-.3, -.4], [1, .9]]);
+  const b = classify([[1, -1], [.1, -.2], [-1, 1]]);
+  const c = classify([[3, 1], [2, 2]]);
+  assert.equal(pairDiagonals(a, b).kind, 'x');
+  assert.equal(pairDiagonals(a, a), null);
+  assert.equal(pairDiagonals(a, c), null);
+  const near = classify([[0, 1.3], [-.9, 2.2]]);
+  assert.equal(pairDiagonals(classify([[-.9, 0], [0, .9]]), near), null);
+});
+
+test('uses head heights for circles and bands for crosses', () => {
+  for (const name of ['tom1', 'tom2', 'snare', 'floor', 'kick']) assert.equal(pencilInstrument('o', HEADS[name]), name);
+  const heights = [-3, -1.9, -.85, .7, 3];
+  assert.deepEqual(heights.map((y) => pencilInstrument('x', y)), ['crash', 'ride', 'hihat', 'rim', 'hihat_pedal']);
+});
+
+const note = (tick, ...on) => ({ tick, on });
+const drill = { meter: '4/4', bars: [
+  { notes: [note(0, 'hihat', 'kick'), note(8, 'snare'), note(28, 'snare'), note(51, 'ride')] },
+  { notes: [] },
+] };
+const layout = layoutDrill(drill, { chart: true, printed: [1, 1] });
+const pointAt = (row, tick, y) => {
+  const { left, right } = row.bars[0];
+  return { x: left + LEADIN + tick * (right - left - LEADIN - TAIL) / 96, y: row.top + y * S };
+};
+
+test('locates rows, snaps to existing notes and follows each beat subdivision', () => {
+  const [first, second] = layout.rows;
+  const tickAt = (tick) => pencilPosition(layout, drill, pointAt(first, tick, 2)).tick;
+  assert.deepEqual(pencilPosition(layout, drill, pointAt(first, .5, 3.5)), { bar: 0, tick: 0, y: 3.5 });
+  assert.equal(tickAt(15.5), 16);
+  assert.equal(tickAt(32), 32);
+  assert.equal(tickAt(56.7), 57);
+  assert.deepEqual(pencilPosition(layout, drill, pointAt(second, 19, 1.5)), { bar: 1, tick: 18, y: 1.5 });
+  assert.equal(pencilPosition(layout, drill, pointAt(second, 96, 2)).tick, 90);
+  assert.equal(pencilPosition(layout, drill, pointAt(first, 12, -6)), null);
+  assert.equal(pencilPosition(layout, drill, { x: 0, y: first.top }), null);
+});
+
+test('rubbing a head selects just that instrument of a shared tick', () => {
+  const { x, y } = pointAt(layout.rows[0], 0, HEADS.kick);
+  const zigzag = [-.6, -.2, .2, .6].map((dy, i) => ({ x: x + (i % 2 ? S : -S), y: y + dy * S }));
+  assert.deepEqual(rubbedHeads(layout, { points: zigzag }), [{ bar: 0, tick: 0, names: ['kick'] }]);
+  // 비스듬히 그은 선의 바깥 사각형 안에만 있는 머리는 남는다.
+  assert.deepEqual(rubbedHeads(layout, { points: [{ x: x - S, y: y - 12 * S }, { x: x + 30 * S, y: y + S }] }), []);
+});
+
+test('a new printed note can share a tick or follow a longer printed duration', () => {
+  const bars = [{ src: 0, span: 1, symbol: '', signs: [], notes: [{
+    tick: 0, dur: 96, on: ['hihat'], hand: 'R', accent: true, flam: false, seen: true,
+  }] }];
+  const score = { meter: '4/4', bars };
+  const where = layoutDrill(score, { chart: true, printed: [1] });
+  const place = pencilPosition(where, score, pointAt(where.rows[0], .5, HEADS.kick));
+  const merged = setNote(score, place.bar, place.tick, { on: [...bars[0].notes[0].on, 'kick'] });
+  assert.deepEqual(merged.bars[0].notes, [{ ...bars[0].notes[0], on: ['hihat', 'kick'] }]);
+  const crop = { x: .1, y: .2, w: .8, h: .1 };
+  const printed = { meter: score.meter, bpm: 120, beats: 4, sourceIds: ['source'], pages: [[{ crop, bars }]] };
+  const asset = (id) => ({ id, mime: 'image/png', blob: new Blob(['image']) });
+  const song = { id: 'song', title: 'Pencil', pageIds: ['page'], printed, loop: { a: null, b: null, rate: 1, prepSec: 0 } };
+  const before = sheetBundle({ song, pages: [asset('page')], sources: [asset('source')] });
+  const changed = setNote(merged, 0, 24, { on: ['snare'] });
+  const after = replaceSheetPages(before, { ...printed, pages: [[{ crop, bars: changed.bars }]] }, [asset('new-page')]);
+  validateBundle(after);
+  assert.equal(after.song.printed.pages[0][0].bars[0].notes[0].dur, 96);
+});
+
+// 악보가 작게 보여도 손에 편한 크기(지름 60px쯤)로 그린 것을 알아본다.
+test('크게 그린 X와 동그라미', () => {
+  const at = (x, y) => ({ x: x * S, y: y * S });
+  const circle = Array.from({ length: 25 }, (_, i) => at(5 * Math.cos(i / 24 * 2 * Math.PI), 5 * Math.sin(i / 24 * 2 * Math.PI)));
+  assert.equal(classifyStroke(circle).kind, 'o');
+  assert.equal(classifyStroke([at(0, 0), at(4, 4), at(8, 8)]).kind, 'diagonal');
+});
+
+test('흔들린 펜슬 톡은 선택이다', () => {
+  assert.equal(classify([[0, 0], [0.4, 0.2], [0.1, 0.5], [0.5, 0.4]]).kind, 'tap');
+});
+
+test('납작한 왕복 획은 동그라미가 아니라 문지르기다', () => {
+  for (const h of [0, .15, .3]) assert.equal(classify([[0, 0], [3.5, h], [0, h / 2], [3.5, h], [0, 0]]).kind, 'scribble');
+});
+
+test('X의 자리는 두 획이 만나는 곳이다', () => {
+  const x = pairDiagonals(classify([[-1, -1], [5, 5]]), classify([[-1, 1], [1, -1]]));
+  assert.ok(Math.hypot(x.center.x, x.center.y) < .01);
+});

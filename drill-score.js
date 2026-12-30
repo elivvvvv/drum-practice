@@ -4,8 +4,8 @@ import { barTicks, beatTicks } from './drill.js';
 export const S = 14;
 const WIDTH = 110 * S;
 const STAFF = 3 * S;
-const LEADIN = 2.3 * S; // 마디줄에서 첫 음표까지
-const TAIL = 0.8 * S; // 마지막 16분음표 뒤, 마디줄 앞
+export const LEADIN = 2.3 * S; // 마디줄에서 첫 음표까지
+export const TAIL = 0.8 * S; // 마지막 16분음표 뒤, 마디줄 앞
 // 첫 줄은 박자표만큼 더 들어간다.
 const starts = (row) => (row ? 1.9 : 4.9) * S;
 // 맨 윗줄에서 잰 음표 머리 높이(S)

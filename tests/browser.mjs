@@ -7002,10 +7002,34 @@ async function chartSong() {
     assert.equal(await text('#chart-page'), '2 / 2쪽');
     await until(`document.querySelector('#drill-note').textContent.startsWith('${secondPage + 1}마디')`);
     await click('#drill-drums [data-drum="rim"]');
+    // 손으로 고치기 화면에서도 펜슬 ○로 음표가 들어간다(2쪽 첫 마디 3박, 스네어).
+    const circle = await run(`(async () => {
+      for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+      const { layoutDrill, HEADS, LEADIN, S, TAIL } = await import('./drill-score.js');
+      const chart = ${JSON.stringify(saved.song.chart)};
+      const { first, count, dense } = chart.pages[1];
+      const layout = layoutDrill({ ...chart, bars: chart.bars.slice(first, first + count) }, { dense, chart: true });
+      const row = layout.rows[0];
+      const { left, right } = row.bars[0];
+      const canvas = document.querySelector('#drill-score canvas');
+      canvas.scrollIntoView({ block: 'start' });
+      const box = canvas.getBoundingClientRect();
+      return Array.from({ length: 13 }, (_, i) => [
+        box.left + (left + LEADIN + 48 * (right - left - LEADIN - TAIL) / 96 + S * Math.cos(i / 12 * 2 * Math.PI)) * box.width / layout.width,
+        box.top + (row.top + (HEADS.snare + Math.sin(i / 12 * 2 * Math.PI)) * S) * box.height / layout.height]);
+    })()`);
+    const pen = (type, [x, y]) => send('Input.dispatchMouseEvent', {
+      type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, pointerType: 'pen', force: .5,
+    });
+    await pen('mousePressed', circle[0]);
+    for (const point of circle.slice(1)) await pen('mouseMoved', point);
+    await pen('mouseReleased', circle.at(-1));
+    await until(`document.querySelector('#chart-edit-state').textContent.includes('스네어 넣었어요')`);
     await click('#drill-save');
     await practiceReady();
     const edited = await stored(title);
     assert.equal(edited.song.chart.bars[secondPage].notes[0].on.includes('rim'), true);
+    assert.deepEqual(edited.song.chart.bars[secondPage].notes.find(({ tick }) => tick === 48)?.on, ['snare']);
     assert.deepEqual(edited.bars.map(({ start }) => start), starts);
     assert.notDeepEqual(edited.song.pageIds, saved.song.pageIds);
     assert.equal(edited.song.mediaId, saved.song.mediaId);
@@ -7907,6 +7931,90 @@ async function compare() {
   const after = await stored(title);
   assert.deepEqual(after.song.printed.sourceIds, before.song.printed.sourceIds);
   assert.ok(after.song.printed.pages[0][0].bars[0].notes[0].on.includes('ride'));
+}
+
+async function pencil() {
+  const title = '펜슬 음표 편집';
+  await compareSong(title, true);
+  const before = await stored(title);
+  await beginCompare();
+  // 안내 글이 생기면 악보가 다시 그려지므로, 두 화면 프레임 뒤에 자리를 잰다.
+  const at = (bar, tick, y, offsets = [[0, 0]]) => run(`(async () => {
+    for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+    const { layoutDrill, LEADIN, S, TAIL } = await import('./drill-score.js');
+    const bars = ${JSON.stringify(before.song.printed.pages[0][0].bars)};
+    const layout = layoutDrill({ meter: '4/4', bars }, { chart: true, comparison: true, printed: [bars.length] });
+    const row = layout.rows[0];
+    const { left, right } = row.bars[${bar}];
+    const x = left + LEADIN + ${tick} * (right - left - LEADIN - TAIL) / 96;
+    const canvas = document.querySelector('#drill-score canvas');
+    const box = canvas.getBoundingClientRect();
+    return ${JSON.stringify(offsets)}.map(([dx, dy]) => [box.left + (x + dx * S) * box.width / layout.width,
+      box.top + (row.top + (${y} + dy) * S) * box.height / layout.height]);
+  })()`);
+  const write = async (points) => {
+    const pen = (type, [x, y]) => send('Input.dispatchMouseEvent', {
+      type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, pointerType: 'pen', force: .5,
+    });
+    await pen('mousePressed', points[0]);
+    for (const point of points.slice(1)) await pen('mouseMoved', point);
+    await pen('mouseReleased', points.at(-1));
+  };
+  const selected = () => text('#drill-note');
+  const drums = () => run(`[...document.querySelectorAll('#drill-drums [aria-pressed="true"]')].map(({ dataset }) => dataset.drum)`);
+  const clickNote = async (bar, tick, touch = false) => {
+    const [point] = await at(bar, tick, 2);
+    await put(touch, 'Pressed', point);
+    await put(touch, 'Released', point);
+  };
+  const diagonal = (slope) => at(0, 0, -.6, [[-1, -slope], [.2, .1 * slope], [1, slope]]).then(write);
+  const circle = () => at(0, 24, 1.5, [[1, 0], [.6, .6], [0, .8], [-.8, .4], [-1.1, -.2], [-.5, -.8], [.3, -.7], [.95, -.15]]).then(write);
+  const rubHat = () => at(0, 0, -.6, [[-1, -.5], [1, -.3], [-1, -.1], [1, .1], [-1, .3], [1, .5]]).then(write);
+
+  await clickNote(1, 0);
+  assert.match(await selected(), /2마디.*스네어/);
+  await clickNote(0, 0, true);
+  await until(`document.querySelector('#drill-note').textContent.includes('1마디')`);
+  await write(await at(1, 0, 2));
+  assert.match(await selected(), /2마디.*스네어/);
+
+  await diagonal(1);
+  await compareClick('#chart-next');
+  await compareClick('#chart-prev');
+  await diagonal(-1);
+  assert.deepEqual(await drums(), ['kick'], '줄을 옮기면 X의 첫 획을 버린다');
+  await clickNote(1, 0);
+  await diagonal(1);
+  assert.match(await selected(), /2마디.*스네어/, 'X의 첫 획은 음표를 고르지 않는다');
+  await diagonal(-1);
+  assert.deepEqual(await drums(), ['hihat', 'kick']);
+  await circle();
+  assert.match(await selected(), /1마디 · 2번째 · 스네어/);
+  await check('펜슬-넣은뒤');
+  await rubHat();
+  assert.match(await selected(), /1마디 · 2번째 · 스네어/, '문지른 뒤 클릭이 선택을 바꾸지 않는다');
+  await clickNote(0, 0);
+  assert.deepEqual(await drums(), ['kick']);
+  await compareClick('#drill-undo');
+  await clickNote(0, 0);
+  assert.deepEqual(await drums(), ['hihat', 'kick']);
+  await compareClick('#drill-undo');
+  await compareClick('#drill-next-note');
+  assert.match(await selected(), /2마디 · 1번째 · 스네어/);
+  await circle();
+
+  await compareClick('#drill-save');
+  await practiceReady();
+  const after = await stored(title);
+  const notes = after.song.printed.pages[0][0].bars[0].notes;
+  assert.deepEqual(notes.map(({ tick, on }) => [tick, on]), [[0, ['kick', 'hihat']], [24, ['snare']]]);
+  assert.equal(notes[0].dur, 96);
+  assert.deepEqual(Object.values(after.song.notes), Object.values(before.song.notes));
+  await beginCompare();
+  await clickNote(0, 24);
+  assert.match(await selected(), /1마디 · 2번째 · 스네어/);
+  await compareClick('#drill-list-back');
+  await practiceReady();
 }
 
 async function compareBackdropClick() {
@@ -8951,7 +9059,7 @@ try {
   await resize(width, height);
   await open();
   await touchSettings();
-  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, jumpPreview, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, negativeFirst, holdBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, barMenu, weakParts, weakDrag, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, chainSettings, searchAndReplace, printedSong, compare, compareRead, marks, noAudio, photoRedraw, v71cFirstBeat, v71cTimingEdits, B, B2].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, jumpPreview, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, negativeFirst, holdBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, barMenu, weakParts, weakDrag, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, chainSettings, searchAndReplace, printedSong, compare, pencil, compareRead, marks, noAudio, photoRedraw, v71cFirstBeat, v71cTimingEdits, B, B2].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }

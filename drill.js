@@ -108,7 +108,7 @@ export const setNote = (drill, bar, tick, patch) => change(drill, bar, (notes) =
   if (patch.on?.length && !notes.some((note) => note.tick === tick)) {
     return [...notes, { tick, hand: '', accent: false, flam: false, ...patch, seen: true }].sort((a, b) => a.tick - b.tick);
   }
-  return notes.map((note) => note.tick === tick ? { ...note, ...patch, seen: true } : note);
+  return notes.map((note) => note.tick === tick ? { ...note, seen: true, ...patch } : note);
 });
 export const removeNote = (drill, bar, tick) => change(drill, bar, (notes) => notes.filter((note) => note.tick !== tick));
 
