@@ -542,6 +542,7 @@ input.num[type='number'] {
 .paper-stack .page img { position: absolute; max-width: none; }
 .paper-preview { position: absolute; inset-inline: 0; background: #fff; }
 .paper-rest { overflow: hidden; }
+.paper-frame { position: absolute; inset-inline: 0; margin-inline: auto; border: 3px solid rgb(72 118 186); border-radius: 8px; pointer-events: none; }
 @media (orientation: portrait) { .paper-preview { display: none; } }
 .sheet.weak {
   --weak-gap: 12px; --weak-pad: 8px;

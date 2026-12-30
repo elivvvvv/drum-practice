@@ -4194,6 +4194,13 @@ function sizePaper(portrait) {
   return true;
 }
 
+// 돌아가는 곳을 알리는 파란 테두리
+function paperFrame(top, height, width) {
+  const frame = element('div', { className: 'paper-frame' });
+  Object.assign(frame.style, { top: `${top}px`, height: `${height}px`, width: `${width}px` });
+  return frame;
+}
+
 function showPaperPreview(next, now, resized) {
   const { preview, stack, split, strips, crops, scale, hits, rows, order, rowOf } = paperView;
   if (preview?.next === next && (!preview || !resized)) return false;
@@ -4205,7 +4212,7 @@ function showPaperPreview(next, now, resized) {
   // 돌아간 곳부터 이어 칠 두 줄을 지금 줄 뒤에 붙인다. 첫 줄은 돌아간 마디부터 보인다.
   const top = rows[order.get(rowOf(now))].bottom;
   const node = element('div', { className: 'paper-preview' });
-  let from = next, height = 0, inset = 0;
+  let from = next, height = 0, inset = 0, width = 0;
   for (let n = 0; n < 2 && cur.bars[from]; n++) {
     const strip = strips.find(({ id }) => id === rowOf(from));
     const crop = crops.find(({ id }) => id === (split ? strip.id : strip.pageId));
@@ -4229,6 +4236,7 @@ function showPaperPreview(next, now, resized) {
       if (skip > 0.08) page.style.clipPath = `inset(0 0 0 ${100 * skip - 0.5}%)`;
     }
     node.append(page);
+    width ||= box.w * scale;
     height += box.h * scale / box.ratio;
     from = after;
   }
@@ -4237,12 +4245,12 @@ function showPaperPreview(next, now, resized) {
   // 덮지 않고 끼워 넣는다: 원래 악보의 아랫부분을 붙인 줄 뒤에 다시 이어, 그만큼 밀려 내려가 보이게 한다.
   const full = stack.getBoundingClientRect().height;
   const copy = stack.cloneNode(true);
-  for (const extra of copy.querySelectorAll('.hit-bar, .group-progress')) extra.remove();
+  for (const extra of copy.querySelectorAll('.hit-bar, .group-progress, .paper-frame')) extra.remove();
   copy.style.marginTop = `${-top}px`;
-  node.append(element('div', { className: 'paper-rest' }, copy));
+  node.append(element('div', { className: 'paper-rest' }, copy), paperFrame(0, height, width));
   stack.style.paddingBottom = `${height}px`;
   stack.append(node);
-  paperView.preview = { next, node, end, inset };
+  paperView.preview = { next, node, end, inset, width };
   return true;
 }
 
@@ -4293,6 +4301,14 @@ function followPaper(now, time, portrait) {
   const landing = player.playing && !paperSeek && !resized && preview?.next === now
     ? preview.node.getBoundingClientRect().top + preview.inset : undefined;
   const previewChanged = showPaperPreview(next, now, resized);
+  // 돌아간 곳에 들어서면 테두리만 천천히 사라진다.
+  if (landing !== undefined) {
+    const at = paperView.order.get(paperView.rowOf(now));
+    const first = paperView.rows[at], last = paperView.rows[at + 1] ?? first;
+    const frame = paperFrame(first.top, last.bottom - first.top, preview.width);
+    paperView.stack.append(frame);
+    frame.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 2500, fill: 'forwards' }).finished.then(() => frame.remove(), () => {});
+  }
   const index = next === undefined && landing === undefined ? ahead.index : now;
   const row = paperView.order.get(paperView.rowOf(index));
   const changed = row !== paperView.row;
