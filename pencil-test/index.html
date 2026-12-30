@@ -21,10 +21,17 @@
 <div class="row">
   <button id="reset">처음부터</button>
   <button id="copy">기록 복사</button>
+  <label><input type="checkbox" id="big"> 악보 크게</label>
   <label><input type="checkbox" id="lock"> 악보 위 화면 밀림 막기</label>
 </div>
 <pre id="info"></pre>
 <pre id="log" aria-label="입력 기록"></pre>
+<script>
+  // 옛 앱 파일이 남아 있으면 아래 모듈이 안 열린다. 조용히 비지 않게 알린다.
+  addEventListener('error', (event) => {
+    document.getElementById('result').textContent = `옛 앱 파일이 남아 있거나 불러오지 못했어요. 새로고침해 주세요. (${event.message || '불러오기 실패'})`;
+  }, true);
+</script>
 <script type="module">
 import { removeNote, setNote } from '../drill.js';
 import { drawDrill, layoutDrill, S } from '../drill-score.js';
@@ -33,9 +40,10 @@ import { classifyStroke, pairDiagonals, pencilInstrument, pencilPosition, rubbed
 const $ = (id) => document.getElementById(id);
 const canvas = document.querySelector('canvas');
 const NAMES = { kick: '킥', snare: '스네어', rim: '림', hihat: '하이햇', hihat_pedal: '페달 하이햇', ride: '라이드', crash: '크래시', tom1: '하이 톰', tom2: '미드 톰', floor: '플로어 톰', hihat_open: '열린 하이햇' };
-const fresh = () => ({ title: '시험 악보', bpm: 80, meter: '4/4', bars: [0, 1].map((src) => ({ src, notes: [0, 24, 48, 72].map((tick) => ({ tick, on: ['snare'], hand: '', accent: false, flam: false, seen: true })) })) });
+const fresh = () => ({ title: '시험 악보', bpm: 80, meter: '4/4', bars: [0, 1, 2, 3].map((src) => ({ src, notes: [0, 24, 48, 72].map((tick) => ({ tick, on: ['snare'], hand: '', accent: false, flam: false, seen: true })) })) });
 let drill = fresh(), layout, stroke, diagonal, timer, moves = 0;
 const lines = [];
+let step = 0;
 
 const log = (text) => {
   lines.unshift(`${new Date().toTimeString().slice(0, 8)} ${text}`);
@@ -46,8 +54,9 @@ const say = (text) => { $('result').textContent = text; log(`결과: ${text}`); 
 
 function draw() {
   const width = $('score').clientWidth;
-  layout = layoutDrill(drill, { chart: true, width: 56 * S, per: 2 });
-  const zoom = width / layout.width, ratio = devicePixelRatio || 1;
+  // 기본 크기는 앱의 '악보 고치기'(원본 쪽)와 같은 배치다. 인식 기준이 칸 크기(S)에 비례한다.
+  layout = layoutDrill(drill, $('big').checked ? { chart: true, width: 56 * S, per: 2 } : { chart: true });
+  const zoom = width / layout.width; step = S * zoom; const ratio = devicePixelRatio || 1;
   canvas.style.width = `${width}px`;
   canvas.width = Math.round(width * ratio);
   canvas.height = Math.round(layout.height * zoom * ratio);
@@ -73,7 +82,8 @@ function apply(points, started, ended) {
   let gesture = classifyStroke(points);
   const previous = diagonal;
   diagonal = null;
-  log(`알아본 모양: ${gesture?.kind ?? '없음'} (점 ${points.length}개)`);
+  const span = (axis) => ((Math.max(...points.map((p) => p[axis])) - Math.min(...points.map((p) => p[axis]))) / S).toFixed(1);
+  log(`알아본 모양: ${gesture?.kind ?? '없음'} (점 ${points.length}개, 크기 ${span('x')}×${span('y')}S, 1S=${step.toFixed(1)}px)`);
   if (gesture?.kind === 'tap') return say('톡 누름 — 앱에서는 음표 고르기예요');
   if (gesture?.kind === 'diagonal') {
     const pair = previous && started - previous.time <= 800 && pairDiagonals(previous.gesture, gesture);
@@ -99,6 +109,7 @@ function apply(points, started, ended) {
   const place = pencilPosition(layout, drill, gesture.center);
   if (!place) return say('마디 밖이에요');
   const drum = pencilInstrument(gesture.kind, place.y);
+  log(`높이 ${place.y.toFixed(2)}S → ${NAMES[drum]}, 틱 ${place.tick}`);
   const on = drill.bars[place.bar].notes.find((item) => item.tick === place.tick)?.on ?? [];
   if (on.includes(drum)) return say(`이미 ${NAMES[drum]} 음표가 있어요`);
   drill = setNote(drill, place.bar, place.tick, { on: [...on, drum] });
@@ -145,6 +156,7 @@ for (const type of ['touchstart', 'touchmove']) canvas.addEventListener(type, (e
 }, { passive: false });
 
 $('lock').addEventListener('change', (event) => { canvas.style.touchAction = event.target.checked ? 'none' : ''; log(`화면 밀림 막기 ${event.target.checked ? '켬' : '끔'}`); });
+$('big').addEventListener('change', (event) => { draw(); log(`악보 크게 ${event.target.checked ? '켬' : '끔'}`); });
 $('reset').addEventListener('click', () => { clearTimeout(timer); diagonal = null; drill = fresh(); draw(); say('처음부터'); });
 $('copy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(`${$('info').textContent}\n${lines.join('\n')}`); $('copy').textContent = '복사했어요'; }
@@ -153,6 +165,6 @@ $('copy').addEventListener('click', async () => {
 addEventListener('resize', draw);
 draw();
 const keys = await globalThis.caches?.keys() ?? [];
-$('info').textContent = `앱 저장 버전: ${keys.filter((k) => k.startsWith('drum-practice:')).map((k) => k.split(':').pop()).join(', ') || '없음'}\n화면 ${innerWidth}×${innerHeight} · 터치점 ${navigator.maxTouchPoints}\n${navigator.userAgent}`;
+$('info').textContent = `이 브라우저의 저장 버전: ${keys.filter((k) => k.startsWith('drum-practice:')).map((k) => k.split(':').pop()).join(', ') || '없음'}\n화면 ${innerWidth}×${innerHeight} · 터치점 ${navigator.maxTouchPoints}\n${navigator.userAgent}`;
 </script>
 </html>
