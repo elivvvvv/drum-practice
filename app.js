@@ -4202,29 +4202,41 @@ function showPaperPreview(next, now, resized) {
   paperView.preview = null;
   if (next === undefined) return Boolean(preview);
 
-  const strip = strips.find(({ id }) => id === rowOf(next));
-  const crop = crops.find(({ id }) => id === (split ? strip.id : strip.pageId));
-  const neighbors = strips.filter((row) => row.pageId === strip.pageId && row !== strip);
-  const y = split ? crop.y : Math.max(crop.y, strip.y - 0.03,
-    ...neighbors.filter((row) => row.y + row.h <= strip.y).map((row) => row.y + row.h));
-  const bottom = split ? crop.y + crop.h : Math.min(crop.y + crop.h, strip.y + strip.h + 0.03,
-    ...neighbors.filter((row) => row.y >= strip.y + strip.h).map((row) => row.y));
-  const box = { ...crop, y, h: bottom - y };
-  let after = next + 1;
-  while (rowOf(after) === strip.id) after++;
-  const buttons = hits.get(crop.id).filter(({ row }) => row === strip.id).map((hit) => ({
-    ...hit, i: playablePositions(hit.num).find((i) => i >= next && i < after) ?? nearestBar(hit.num, next),
-  }));
-  const page = paperPage(strip.pageId, box, buttons);
-  page.style.width = `${box.w * scale}px`;
+  // 돌아간 곳부터 이어 칠 두 줄을 지금 줄 뒤에 붙인다. 첫 줄은 돌아간 마디부터 보인다.
   const top = rows[order.get(rowOf(now))].bottom;
-  const end = top + box.h * scale / box.ratio;
-  const node = element('div', { className: 'paper-preview' }, page,
-    element('span', { textContent: '다음에 칠 곳' }));
+  const node = element('div', { className: 'paper-preview' });
+  let from = next, height = 0, inset = 0;
+  for (let n = 0; n < 2 && cur.bars[from]; n++) {
+    const strip = strips.find(({ id }) => id === rowOf(from));
+    const crop = crops.find(({ id }) => id === (split ? strip.id : strip.pageId));
+    const neighbors = strips.filter((row) => row.pageId === strip.pageId && row !== strip);
+    const y = split ? crop.y : Math.max(crop.y, strip.y - 0.03,
+      ...neighbors.filter((row) => row.y + row.h <= strip.y).map((row) => row.y + row.h));
+    const bottom = split ? crop.y + crop.h : Math.min(crop.y + crop.h, strip.y + strip.h + 0.03,
+      ...neighbors.filter((row) => row.y >= strip.y + strip.h).map((row) => row.y));
+    const box = { ...crop, y, h: bottom - y };
+    let after = from + 1;
+    while (cur.bars[after] && rowOf(after) === strip.id) after++;
+    const first = from;
+    const buttons = hits.get(crop.id).filter(({ row }) => row === strip.id).map((hit) => ({
+      ...hit, i: playablePositions(hit.num).find((i) => i >= first && i < after) ?? nearestBar(hit.num, first),
+    }));
+    const page = paperPage(strip.pageId, box, buttons);
+    page.style.width = `${box.w * scale}px`;
+    const skip = (cur.bars[from].x - box.x) / box.w;
+    if (!n) {
+      inset = (strip.y - y) * scale / box.ratio;
+      if (skip > 0.08) page.style.clipPath = `inset(0 0 0 ${100 * skip - 0.5}%)`;
+    }
+    node.append(page);
+    height += box.h * scale / box.ratio;
+    from = after;
+  }
+  const end = top + height;
   node.style.top = `${top}px`;
   stack.style.paddingBottom = `${Math.max(0, end - stack.getBoundingClientRect().height)}px`;
   stack.append(node);
-  paperView.preview = { next, node, end, inset: (strip.y - y) * scale / box.ratio };
+  paperView.preview = { next, node, end, inset };
   return true;
 }
 

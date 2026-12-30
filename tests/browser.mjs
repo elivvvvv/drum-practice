@@ -4491,7 +4491,7 @@ async function jumpPreview() {
     await at(time - 1.9);
     await current(from);
     await until(`document.querySelector('${preview} [data-num="${to}"]')`, `${from}번 아래에 ${to}번 마디 미리 보기`);
-    assert.equal(await text(`${preview} span`), '다음에 칠 곳');
+    assert.equal(await run(`Boolean(document.querySelector('${preview} > span'))`), false, '라벨 없이 이어 붙인다');
     assert.ok(await mediaTime() < time - 1.25, '두 박보다 앞서 미리 보기가 뜬다');
     await until(`(() => {
       const sheet = document.querySelector('#sheet').getBoundingClientRect();

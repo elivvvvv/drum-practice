@@ -541,11 +541,6 @@ input.num[type='number'] {
 .paper-stack .page { margin-inline: auto; overflow: hidden; }
 .paper-stack .page img { position: absolute; max-width: none; }
 .paper-preview { position: absolute; inset-inline: 0; background: #fff; }
-.paper-preview::after { content: ''; position: absolute; inset: 0; border: 1px solid var(--paper-blue); pointer-events: none; }
-.paper-preview span {
-  position: absolute; z-index: 1; inset: 2px 4px auto auto; padding: 2px 6px; border-radius: 4px;
-  background: #fff; color: var(--paper-blue); font-size: 13px; font-weight: 650; pointer-events: none;
-}
 @media (orientation: portrait) { .paper-preview { display: none; } }
 .sheet.weak {
   --weak-gap: 12px; --weak-pad: 8px;
