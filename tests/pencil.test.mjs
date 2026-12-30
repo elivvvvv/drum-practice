@@ -19,7 +19,8 @@ test('classifies imperfect circles, diagonals, scribbles and taps', () => {
 
 test('uses head heights for circles and shapes for cymbals', () => {
   for (const name of ['tom1', 'tom2', 'snare', 'floor', 'kick']) assert.equal(pencilInstrument('o', HEADS[name]), name);
-  assert.deepEqual([-3, -.85, .7, 3].map((y) => pencilInstrument('slash', y)), ['hihat', 'hihat', 'rim', 'hihat_pedal']);
+  assert.deepEqual([-6, -.3, .1, .5, 2, 3.5, 4.2, 6].map((y) => pencilInstrument('slash', y)),
+    ['hihat', 'hihat', 'hihat', 'rim', 'rim', 'rim', 'hihat_pedal', 'hihat_pedal']);
   for (const y of [-3, -.6, 2]) assert.deepEqual([pencilInstrument('v', y), pencilInstrument('a', y)], ['ride', 'crash']);
 });
 
@@ -203,5 +204,19 @@ test('유노의 a는 크기가 달라지거나 조금 흔들려도 a다', () => 
       const drawn = pairs.map(([x, y], i) => [5 + w * x + .05 * Math.sin(i * 7.3), y * h + .05 * Math.cos(i * 5.1)]);
       assert.equal(classify(drawn)?.kind, kind, `${w}x${h} ${path}`);
     }
+  }
+});
+
+test('다리 길이가 다르거나 바닥이 둥글거나 끝이 삐친 v', () => {
+  const vees = [
+    [[0, 0], [.5, 1.6], [1.6, .6]], // 오른쪽이 짧다
+    [[0, 0], [.6, 1.2], [1.8, -1]], // 오른쪽이 길다
+    [[0, 0], [.4, 1], [.8, 1.2], [1.2, 1], [1.7, -.1]], // 둥근 바닥
+    [[0, 0], [.35, .8], [.8, 0]], // 작다
+    [[-.2, .1], [0, 0], [.7, 2], [1.5, .1], [1.9, .2]], // 양 끝 삐침
+  ];
+  for (const vee of vees) {
+    const drawn = vee.slice(1).flatMap((to, i) => lineTo(vee[i], to, 8).slice(i ? 1 : 0));
+    assert.equal(classify(drawn)?.kind, 'v', JSON.stringify(vee));
   }
 });

@@ -116,19 +116,25 @@ function isLetterA(points) {
   return false;
 }
 
-// v: 가장 낮은 곳에서 한 번 꺾인 곧은 두 획. 사선 끝의 되돌아온 꼬리는 벌어지지 않아 빠진다.
+// v: 가장 낮은 곳에서 갈라지는 두 획. 바닥이 둥글거나 다리 길이가 달라도, 끝이 조금 삐쳐도 받는다.
+// 사선 끝의 되돌아온 꼬리는 벌어지지 않고, ○는 두 다리가 휘어서 빠진다.
 function isVee(points) {
   const at = points.reduce((low, point, i) => point.y > points[low].y ? i : low, 0);
   const leg = (path) => {
-    const x = path.at(-1).x - path[0].x, y = path.at(-1).y - path[0].y, reach = Math.hypot(x, y);
-    let run = 0;
-    for (let i = 1; i < path.length; i++) run += distance(path[i - 1], path[i]);
-    return { x, y, reach, straight: reach >= 0.8 * S && reach / run > 0.85 };
+    const far = path.reduce((best, point, i) => distance(path[0], point) > distance(path[0], path[best]) ? i : best, 0);
+    const x = path[far].x - path[0].x, y = path[far].y - path[0].y, reach = Math.hypot(x, y);
+    let run = 0, flick = 0;
+    for (let i = 1; i < path.length; i++) {
+      const step = distance(path[i - 1], path[i]);
+      if (i <= far) run += step; else flick += step;
+    }
+    return { x, y, reach, good: reach >= 0.4 * S && reach / run > (reach < 1.2 * S ? 0.65 : 0.8) && flick <= reach * 0.35 };
   };
   const a = leg(points.slice(0, at + 1).reverse()), b = leg(points.slice(at));
-  if (!a.straight || !b.straight || Math.min(a.reach, b.reach) < 0.35 * Math.max(a.reach, b.reach)) return false;
-  const open = Math.acos((a.x * b.x + a.y * b.y) / (a.reach * b.reach)) * 180 / Math.PI;
-  return open >= 25 && open <= 120;
+  if (!a.good || !b.good) return false;
+  const ratio = Math.min(a.reach, b.reach) / Math.max(a.reach, b.reach);
+  const open = Math.acos(Math.max(-1, Math.min(1, (a.x * b.x + a.y * b.y) / (a.reach * b.reach)))) * 180 / Math.PI;
+  return ratio >= 0.25 && open <= 135 && open >= (ratio >= 0.7 ? 14 : 22);
 }
 
 // 끝에서 살짝 되돌아온 꼬리는 떼고, 가장 멀리 간 데까지를 한 획으로 본다.
@@ -182,8 +188,9 @@ export function pencilInstrument(kind, y) {
   if (kind === 'o') return y < 0.6 ? 'tom1' : y < 1.15 ? 'tom2' : y < 2.1 ? 'snare' : y < 3 ? 'floor' : 'kick';
   if (kind === 'a') return 'crash';
   if (kind === 'v') return 'ride';
-  if (y < 0.7) return 'hihat';
-  return y < 3 ? 'rim' : 'hihat_pedal';
+  // 사선은 오선 위면 하이햇, 오선 안이면 림, 오선 아래면 발 하이햇. 오선은 0~4칸이고 줄에 걸친 획은 바깥으로 본다.
+  if (y < 0.25) return 'hihat';
+  return y <= 3.75 ? 'rim' : 'hihat_pedal';
 }
 
 export function pencilPosition(layout, drill, { x, y }) {
