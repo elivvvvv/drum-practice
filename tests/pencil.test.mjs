@@ -20,7 +20,7 @@ test('classifies imperfect circles, diagonals, scribbles and taps', () => {
 test('uses head heights for circles and shapes for cymbals', () => {
   for (const name of ['tom1', 'tom2', 'snare', 'floor', 'kick']) assert.equal(pencilInstrument('o', HEADS[name]), name);
   assert.deepEqual([-3, -.85, .7, 3].map((y) => pencilInstrument('slash', y)), ['hihat', 'hihat', 'rim', 'hihat_pedal']);
-  for (const y of [-3, -.6, 2]) assert.deepEqual([pencilInstrument('v', y), pencilInstrument('whorl', y)], ['ride', 'crash']);
+  for (const y of [-3, -.6, 2]) assert.deepEqual([pencilInstrument('v', y), pencilInstrument('a', y)], ['ride', 'crash']);
 });
 
 const note = (tick, ...on) => ({ tick, on });
@@ -147,22 +147,26 @@ test('유노가 아이패드에서 그은 획', () => {
   assert.deepEqual(seen, recorded.map(([kind]) => kind));
 });
 
-// 손으로 그린 듯 흔들린 v와 골뱅이. 난수 대신 정해진 떨림을 쓴다.
+// 손으로 그린 듯 흔들린 v와 a. 난수 대신 정해진 떨림을 쓴다.
 const shaky = (pairs) => classify(pairs.map(([x, y], i) => [x + .05 * Math.sin(i * 7.3), y + .05 * Math.cos(i * 5.1)]));
 const lineTo = (from, to, n = 12) => Array.from({ length: n }, (_, i) => from.map((v, k) => v + (to[k] - v) * i / (n - 1)));
 const ring = (from, to, start, turn, n = 40) => Array.from({ length: n }, (_, i) => {
   const r = from + (to - from) * i / (n - 1), a = start + turn * i / (n - 1);
   return [r * Math.cos(a), r * Math.sin(a)];
 });
-test('v는 라이드, 골뱅이는 크래시', () => {
+test('v는 라이드, a는 크래시이고 ○와 섞이지 않는다', () => {
   for (const [w, h] of [[.6, 1.5], [1, 2], [2, 4]]) {
     assert.equal(shaky([...lineTo([0, 0], [w, h]), ...lineTo([w, h], [2.2 * w, -.1 * h])])?.kind, 'v', `${w}x${h}`);
   }
   for (const size of [1.2, 2, 4]) {
-    const a = ring(size * .4, size * .4, -.5, -2 * Math.PI, 25);
-    const whorl = [...a, ...lineTo(a.at(-1), [size * .45, size * .25], 6), ...ring(size * .5, size, .5, -1.8 * Math.PI)];
-    assert.equal(shaky(whorl)?.kind, 'whorl', `@ ${size}`);
-    assert.equal(shaky(ring(size * .2, size, 0, 3.8 * Math.PI, 60))?.kind, 'whorl', `달팽이 ${size}`);
-    assert.equal(shaky(ring(size, size * .95, 0, 2.8 * Math.PI, 60))?.kind, 'o', `겹친 동그라미 ${size}`);
+    for (const [open, foot, tail] of [[1.8, 1, 0], [2, 1.2, .3], [1.6, .9, .4]]) {
+      const loop = ring(size, size, -.7, -open * Math.PI);
+      const top = [size * .95, -size * .9], down = [size, size * foot];
+      const a = [...loop, ...lineTo(loop.at(-1), top, 5), ...lineTo(top, down), ...tail ? lineTo(down, [size * (1 + tail), size * (foot - .2)], 4) : []];
+      assert.equal(shaky(a)?.kind, 'a', `a ${size} ${open}`);
+    }
+    for (const way of [-1, 1]) for (const start of [-1.5, -.5, 1, 3]) for (const turn of [1.7, 2.2, 2.8]) {
+      assert.equal(shaky(ring(size, size * .95, start, way * turn * Math.PI, 60))?.kind, 'o', `○ ${size} ${way} ${start} ${turn}`);
+    }
   }
 });

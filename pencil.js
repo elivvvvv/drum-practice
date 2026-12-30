@@ -37,7 +37,7 @@ function turned(points, center, skip) {
     last = angle;
   }
   // 동그라미는 한쪽으로만 돈다. 지그재그는 왔다 갔다 해서 뺀다.
-  return Math.abs(total) >= swept * 0.7 ? Math.abs(total) : 0;
+  return Math.abs(total) >= swept * 0.7 ? total : 0;
 }
 
 function boxOf(points) {
@@ -48,20 +48,30 @@ function boxOf(points) {
     top = Math.min(top, y);
     bottom = Math.max(bottom, y);
   }
-  return { size: Math.hypot(right - left, bottom - top), center: { x: (left + right) / 2, y: (top + bottom) / 2 } };
+  return { width: right - left, height: bottom - top, center: { x: (left + right) / 2, y: (top + bottom) / 2 } };
 }
 
-// 골뱅이: 안쪽 작은 고리를 가운데 두고 한 바퀴 반 넘게 돈다. 겹쳐 그린 ○는 안쪽 고리가 전체만큼 커서 빠진다.
-function isWhorl(points, size) {
-  for (const path of [points, [...points].reverse()]) {
-    for (let share = 0.15; share < 0.65; share += 0.05) {
-      const part = path.slice(0, Math.max(3, Math.round(path.length * share)));
-      const inner = boxOf(part);
-      if (inner.size > size * 0.7) break;
-      // 안쪽 조각만으로도 거의 한 바퀴여야 한다. ○의 일부는 반 바퀴쯤이다.
-      if (turned(part, inner.center, size * 0.05) >= 1.6 * Math.PI &&
-          turned(points, inner.center, size * 0.05) >= 3 * Math.PI) return true;
-    }
+const areaOf = (points) => Math.abs(points.reduce((sum, { x, y }, i) => {
+  const next = points[(i + 1) % points.length];
+  return sum + x * next.y - next.x * y;
+}, 0)) / 2;
+
+// 한 획 소문자 a: 왼쪽으로 돌아 고리를 만들고, 오른쪽 위에서 되돌아 아래로 내린다.
+// 왼쪽으로 겹쳐 그린 ○는 오른쪽에서 올라가기만 하고, 오른쪽으로 돈 ○는 도는 방향이 달라 빠진다.
+function isLetterA(points) {
+  for (let i = Math.round(points.length * 0.4); i < points.length - 1; i++) {
+    const top = points[i];
+    if (top.y > points[i - 1].y || top.y > points[i + 1].y) continue;
+    const loop = points.slice(0, i + 1), { center, width, height } = boxOf(loop);
+    if (top.x < center.x + width * 0.15 || turned(loop, center, Math.hypot(width, height) * 0.1) > -1.2 * Math.PI) continue;
+    // 지그재그는 돌아도 안쪽이 비지 않는다.
+    if (areaOf(loop) < width * height * 0.5) continue;
+    const rest = points.slice(i);
+    const foot = rest.reduce((low, point) => point.y > low.y ? point : low, top);
+    const drop = foot.y - top.y;
+    const stem = rest.slice(0, rest.indexOf(foot) + 1);
+    if (drop >= Math.max(0.5 * S, height * 0.5) && Math.abs(foot.x - top.x) <= drop * 0.8 &&
+        stem.every(({ x }) => x >= center.x)) return true;
   }
   return false;
 }
@@ -101,10 +111,10 @@ export function classifyStroke(points) {
   // 펜슬로 톡 치면 몇 px 흔들린다. 가장 먼저 본다.
   if (size < S) return { kind: 'tap', center };
   const reach = distance(start, end);
-  if (size <= 16 * S && isWhorl(points, size)) return { kind: 'whorl', center };
+  if (size <= 16 * S && isLetterA(points)) return { kind: 'a', center };
   if (size <= 16 * S && isVee(points)) return { kind: 'v', center };
   // 실기의 작은 동그라미는 납작하고(2.8×1.1칸) 끝이 덜 만난다.
-  const round = Math.min(width, height) >= 0.4 * S && size <= 16 * S ? turned(points, center, size * 0.1) : 0;
+  const round = Math.min(width, height) >= 0.4 * S && size <= 16 * S ? Math.abs(turned(points, center, size * 0.1)) : 0;
   if (round >= 2 * Math.PI || (round >= 1.5 * Math.PI && reach <= size * 0.75)) return { kind: 'o', center };
   // 두 번 이상 되돌아오면 문지르기다. 사선은 되돌아오지 않는다.
   if (reversals(points) >= 2) return { kind: 'scribble', points };
@@ -123,7 +133,7 @@ export function classifyStroke(points) {
 export function pencilInstrument(kind, y) {
   // 손으로 그리면 몇 px 빗나가므로 자주 쓰는 스네어·하이햇 자리를 넓게 잡는다.
   if (kind === 'o') return y < 0.6 ? 'tom1' : y < 1.15 ? 'tom2' : y < 2.1 ? 'snare' : y < 3 ? 'floor' : 'kick';
-  if (kind === 'whorl') return 'crash';
+  if (kind === 'a') return 'crash';
   if (kind === 'v') return 'ride';
   if (y < 0.7) return 'hihat';
   return y < 3 ? 'rim' : 'hihat_pedal';
