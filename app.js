@@ -5841,6 +5841,16 @@ const chainSelection = () => chainPicked.length ? chainPicked.map((key) => chain
   : chainChoices.filter((choice) => !choice.basic);
 
 // 메트로놈만 칠 때는 고른 빠르기로 마디와 악보를 같은 박에 맞춘다.
+// 마디 표시를 얹을 수 있게 악보를 감싼다. boxes 는 악보에 대한 비율이다.
+function chainMarks(node, boxes) {
+  const paper = element('div', { className: 'whole' }, node);
+  return { paper, marks: boxes.map((box) => {
+    const mark = element('span', { className: 'chain-bar' });
+    Object.assign(mark.style, { left: `${100 * box.x}%`, top: `${100 * box.y}%`, width: `${100 * box.w}%`, height: `${100 * box.h}%` });
+    return { paper, mark };
+  }) };
+}
+
 const chainGrid = (bars, from, span) => bars.map(({ pageId }, i) => ({ pageId, start: from + i * span }));
 
 async function chainParts(group, run) {
@@ -5863,8 +5873,9 @@ async function chainParts(group, run) {
     const beats = beatsOf(drill.meter);
     const span = beats * 60 / bpm;
     const bars = chainGrid(drill.bars, LEAD, span);
+    const whole = chainMarks(paper, layout.rows.flatMap(({ cells }) => cells));
     return [{ ...choice, bpm, beats, bars, buffer, from: LEAD, end: LEAD + bars.length * span, rate: 1,
-      papers: new Map([[undefined, paper]]) }];
+      marks: whole.marks, papers: new Map([[undefined, whole.paper]]) }];
   }
   const { song, assets, bars: savedBars } = await repo.load(choice.item.song.id);
   if (chain !== run) return [];
@@ -5893,6 +5904,14 @@ async function chainParts(group, run) {
     pages.push(page);
     page.image.alt = '연습 악보';
     papers.set(page.id, page.image);
+  }
+  const wholes = new Map();
+  if (!choice.weak) {
+    for (const [id, image] of papers) {
+      const whole = chainMarks(image, savedBars.filter(({ pageId }) => pageId === id));
+      papers.set(id, whole.paper);
+      wholes.set(id, whole.marks);
+    }
   }
   const decoded = new WeakMap();
   const parts = [];
@@ -5946,10 +5965,12 @@ async function chainParts(group, run) {
       if (choice.weak) bars[bars.length - 1] = { ...bars.at(-1), end };
     }
     if (!(Number.isFinite(end) && end > from && Number.isFinite(rate) && rate > 0)) throw new Error('연습 길이를 읽을 수 없습니다');
+    const marks = choice.weak ? null : savedBars.slice(first, last + 1).map((bar) =>
+      wholes.get(bar.pageId)[savedBars.filter(({ pageId }) => pageId === bar.pageId).indexOf(bar)]);
     const tempo = mode !== 'click' && first === 0 ? song.tempo : null;
     const weakName = choice.weak ? rangeName(range, numbers) : '';
     const pass = choice.weak ? passName(numbers, first) : '';
-    parts.push({ ...choice, bpm, beats, bars, from, end, rate, tempo, looper, papers, weakRows, weakPapers, weakName, pass });
+    parts.push({ ...choice, bpm, beats, bars, from, end, rate, tempo, looper, papers, weakRows, weakPapers, weakName, pass, marks });
   }
   return parts;
 }
@@ -6194,6 +6215,9 @@ function showChain(run) {
     } else next = Math.min(next, turn);
   }
   if (shown === part && now >= group.start) {
+    const after = part.bars[bar + 1];
+    const turns = after && part.start + (after.start - part.from) / part.rate;
+    if (turns > now) next = Math.min(next, turns);
     for (let i = bar + 1; i < part.bars.length; i++) {
       if (!part.weakPapers && part.bars[i].pageId === part.bars[i - 1].pageId) continue;
       const at = part.start + (part.bars[i].start - part.from) / part.rate;
@@ -6217,7 +6241,8 @@ function showChain(run) {
   const weak = shown.weakPapers?.[shownBar];
   const paper = weak ? shown.weakRows[weak.row] : shown.papers.get(shown.bars[shownBar].pageId);
   const sheet = $('#chain-paper');
-  const mark = !upcoming && !counting ? weak?.mark : undefined;
+  const current = weak ?? (shown.marks?.[bar]?.paper === paper ? shown.marks[bar] : undefined);
+  const mark = !upcoming && !counting ? current?.mark : undefined;
   const previousMark = sheet.querySelector('.chain-bar');
   if (previousMark !== mark) previousMark?.remove();
   if (paper !== sheet.firstElementChild) {
@@ -6230,7 +6255,10 @@ function showChain(run) {
     sheet.replaceChildren(...rows);
     sheet.scrollTop = 0;
   }
-  if (mark && mark !== previousMark) paper.append(mark);
+  if (mark && mark !== previousMark) {
+    paper.append(mark);
+    mark.scrollIntoView({ block: 'nearest' });
+  }
   run.timer = setTimeout(() => showChain(run), Math.max(4, (next - now) * 1000) + 10);
 }
 
@@ -6484,8 +6512,30 @@ const editNote = (patch, add = false) => editDrill((drill) => {
 function stopPreview() {
   preview?.stop();
   preview = null;
+  drillStrip.querySelector('.chain-bar')?.remove();
   previewRequest++;
   $('#drill-listen').textContent = '재생';
+}
+
+function followPreview(source, started, span) {
+  const mark = element('span', { className: 'chain-bar' });
+  let shown;
+  const step = () => {
+    if (preview !== source) return;
+    const cells = drillLayout.rows.flatMap(({ cells }) => cells);
+    const at = heardAt() - started - 0.05;
+    const index = Math.floor(at / span) % cells.length;
+    const cell = cells[index];
+    if (cell && !chartEdit) {
+      const { offsetLeft: x, offsetTop: y, offsetWidth: w, offsetHeight: h } = drillCanvas;
+      Object.assign(mark.style, { left: `${x + cell.x * w}px`, top: `${y + cell.y * h}px`, width: `${cell.w * w}px`, height: `${cell.h * h}px` });
+      if (!mark.isConnected) drillStrip.append(mark);
+      if (shown !== index) mark.scrollIntoView({ block: 'nearest' });
+      shown = index;
+    } else mark.remove();
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
 }
 
 // 첫 박부터 드릴 끝까지를 되풀이한다.
@@ -6511,6 +6561,7 @@ async function playDrill() {
   preview.loopEnd = pcm.length / RATE - 1;
   preview.connect(audioOutput(context));
   preview.start(0, LEAD - 0.05); // 첫 박의 꾸밈음부터
+  followPreview(preview, context.currentTime, beatsOf(drill.meter) * 60 / drill.bpm);
   $('#drill-listen').textContent = '멈추기';
 }
 

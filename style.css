@@ -6,7 +6,7 @@
   --red: #ff8185; --blue: #82b2ff; --warn: #ffbf66; --ok: #a0b3ca;
   /* 악보 위 표시는 밝은 종이에 맞춘 색을 쓴다. */
   --paper-blue: #1b5fc4; --paper-red: #c8261c; --paper-ink: #14181f;
-  --bar-now: rgb(176 137 74 / 42%);
+  --bar-now: rgb(222 146 40 / 46%); --bar-edge: rgb(170 96 8);
   --inset-top: max(16px, env(safe-area-inset-top));
   --inset-right: max(20px, env(safe-area-inset-right));
   --inset-bottom: max(16px, env(safe-area-inset-bottom));
@@ -171,7 +171,10 @@ fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 #chain-paper > .crop { width: min(100%, 100cqh * var(--ratio)); }
 #chain-paper:has(> .crop:nth-child(2)) { justify-content: start; }
 #chain-paper:has(> .crop:nth-child(2)) > .crop { width: min(100%, 100cqh * var(--chain-pair-ratio)); }
-.chain-bar { position: absolute; border-radius: 4px; background: var(--bar-now); mix-blend-mode: multiply; }
+.chain-bar { position: absolute; border-radius: 4px; background: var(--bar-now); box-shadow: inset 0 0 0 3px var(--bar-edge); mix-blend-mode: multiply; pointer-events: none; }
+.whole { position: relative; }
+.whole > :first-child { display: block; width: 100%; height: auto; }
+#drill-score { position: relative; }
 #log-list h2 { padding: 8px 12px; font-size: 17px; }
 #log-list ul { margin: 0; padding: 0; list-style: none; }
 #log-list li { display: grid; padding: 8px 12px; border-top: 1px solid var(--line); font-size: 14px; overflow-wrap: anywhere; }
@@ -557,7 +560,7 @@ input.num[type='number'] {
 .page img { display: block; width: 100%; height: 100%; }
 .hit-bar { position: absolute; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: 4px; background: none; }
 .hit-bar.in:not(.now) { background: rgb(27 95 196 / 20%); }
-.hit-bar.now { background-image: linear-gradient(var(--bar-now), var(--bar-now)); mix-blend-mode: multiply; }
+.hit-bar.now { background-image: linear-gradient(var(--bar-now), var(--bar-now)); box-shadow: inset 0 0 0 3px var(--bar-edge); mix-blend-mode: multiply; }
 .group-progress {
   position: absolute; z-index: 1; transform: translateX(-50%); pointer-events: none; white-space: nowrap;
   padding-inline: 4px; border-radius: 4px; background: #fff; color: var(--paper-blue); font: 650 12px/16px system-ui, sans-serif;
