@@ -40,6 +40,47 @@ function turned(points, center, skip) {
   return Math.abs(total) >= swept * 0.7 ? Math.abs(total) : 0;
 }
 
+function boxOf(points) {
+  let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+  for (const { x, y } of points) {
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y);
+  }
+  return { size: Math.hypot(right - left, bottom - top), center: { x: (left + right) / 2, y: (top + bottom) / 2 } };
+}
+
+// 골뱅이: 안쪽 작은 고리를 가운데 두고 한 바퀴 반 넘게 돈다. 겹쳐 그린 ○는 안쪽 고리가 전체만큼 커서 빠진다.
+function isWhorl(points, size) {
+  for (const path of [points, [...points].reverse()]) {
+    for (let share = 0.15; share < 0.65; share += 0.05) {
+      const part = path.slice(0, Math.max(3, Math.round(path.length * share)));
+      const inner = boxOf(part);
+      if (inner.size > size * 0.7) break;
+      // 안쪽 조각만으로도 거의 한 바퀴여야 한다. ○의 일부는 반 바퀴쯤이다.
+      if (turned(part, inner.center, size * 0.05) >= 1.6 * Math.PI &&
+          turned(points, inner.center, size * 0.05) >= 3 * Math.PI) return true;
+    }
+  }
+  return false;
+}
+
+// v: 가장 낮은 곳에서 한 번 꺾인 곧은 두 획. 사선 끝의 되돌아온 꼬리는 벌어지지 않아 빠진다.
+function isVee(points) {
+  const at = points.reduce((low, point, i) => point.y > points[low].y ? i : low, 0);
+  const leg = (path) => {
+    const x = path.at(-1).x - path[0].x, y = path.at(-1).y - path[0].y, reach = Math.hypot(x, y);
+    let run = 0;
+    for (let i = 1; i < path.length; i++) run += distance(path[i - 1], path[i]);
+    return { x, y, reach, straight: reach >= 0.8 * S && reach / run > 0.85 };
+  };
+  const a = leg(points.slice(0, at + 1).reverse()), b = leg(points.slice(at));
+  if (!a.straight || !b.straight || Math.min(a.reach, b.reach) < 0.35 * Math.max(a.reach, b.reach)) return false;
+  const open = Math.acos((a.x * b.x + a.y * b.y) / (a.reach * b.reach)) * 180 / Math.PI;
+  return open >= 25 && open <= 120;
+}
+
 export function classifyStroke(points) {
   const start = points[0];
   if (!start) return null;
@@ -60,9 +101,11 @@ export function classifyStroke(points) {
   // 펜슬로 톡 치면 몇 px 흔들린다. 가장 먼저 본다.
   if (size < S) return { kind: 'tap', center };
   const reach = distance(start, end);
+  if (size <= 16 * S && isWhorl(points, size)) return { kind: 'whorl', center };
+  if (size <= 16 * S && isVee(points)) return { kind: 'v', center };
   // 실기의 작은 동그라미는 납작하고(2.8×1.1칸) 끝이 덜 만난다.
-  if (Math.min(width, height) >= 0.4 * S && size <= 16 * S && reach <= size * 0.75 &&
-      turned(points, center, size * 0.1) >= 1.5 * Math.PI) return { kind: 'o', center };
+  const round = Math.min(width, height) >= 0.4 * S && size <= 16 * S ? turned(points, center, size * 0.1) : 0;
+  if (round >= 2 * Math.PI || (round >= 1.5 * Math.PI && reach <= size * 0.75)) return { kind: 'o', center };
   // 두 번 이상 되돌아오면 문지르기다. 사선은 되돌아오지 않는다.
   if (reversals(points) >= 2) return { kind: 'scribble', points };
   // 끝에서 살짝 되돌아온 꼬리는 떼고, 가장 멀리 간 데까지를 한 획으로 본다.
@@ -71,9 +114,8 @@ export function classifyStroke(points) {
   let run = 0;
   for (let i = 1; i <= points.indexOf(tip); i++) run += distance(points[i - 1], points[i]);
   const angle = Math.atan2(Math.abs(tip.y - start.y), Math.abs(tip.x - start.x)) * 180 / Math.PI;
-  if (straight / run > 0.65 && length - run <= straight * 0.7 && angle >= 15 && angle <= 80 && straight >= S && straight <= 16 * S) {
-    // 짧은 사선은 하이햇·심벌, 음표를 길게 가로지른 한 줄은 지우기다.
-    return straight < 4 * S ? { kind: 'slash', center } : { kind: 'scribble', points };
+  if (straight / run > 0.65 && length - run <= straight * 0.7 && angle >= 15 && angle <= 80 && straight >= S && straight < 4 * S) {
+    return { kind: 'slash', center };
   }
   return null;
 }
@@ -81,8 +123,8 @@ export function classifyStroke(points) {
 export function pencilInstrument(kind, y) {
   // 손으로 그리면 몇 px 빗나가므로 자주 쓰는 스네어·하이햇 자리를 넓게 잡는다.
   if (kind === 'o') return y < 0.6 ? 'tom1' : y < 1.15 ? 'tom2' : y < 2.1 ? 'snare' : y < 3 ? 'floor' : 'kick';
-  if (y < -2.4) return 'crash';
-  if (y < -1.05) return 'ride';
+  if (kind === 'whorl') return 'crash';
+  if (kind === 'v') return 'ride';
   if (y < 0.7) return 'hihat';
   return y < 3 ? 'rim' : 'hihat_pedal';
 }

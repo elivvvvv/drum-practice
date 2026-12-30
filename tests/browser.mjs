@@ -8089,10 +8089,17 @@ async function pencil() {
   await compareClick('#drill-undo');
   await clickNote(0, 0);
   assert.deepEqual(await drums(), ['hihat', 'kick']);
-  // 길게 한 줄 그으면 바로 지운다.
+  // 긴 한 줄은 지우지 않는다. v는 라이드, 골뱅이는 크래시.
   await at(0, 0, -.6, [[2.2, -2], [1.1, -1], [0, 0], [-1.1, 1], [-2.2, 2]]).then(write);
-  await clickNote(0, 0);
-  assert.deepEqual(await drums(), ['kick'], '긴 한 줄은 지우기다');
+  assert.deepEqual(await drums(), ['hihat', 'kick']);
+  await at(0, 0, -.6, [[-.8, -1], [-.4, 0], [0, 1], [.4, 0], [.8, -1]]).then(write);
+  assert.equal((await drums()).includes('ride'), true);
+  await compareClick('#drill-undo');
+  await at(0, 0, -.6, Array.from({ length: 40 }, (_, i) => {
+    const a = i / 39 * 3.8 * Math.PI, r = .3 + 1.2 * i / 39;
+    return [r * Math.cos(a), r * Math.sin(a)];
+  })).then(write);
+  assert.equal((await drums()).includes('crash'), true);
   await compareClick('#drill-undo');
   await clickNote(0, 0);
   assert.deepEqual(await drums(), ['hihat', 'kick']);

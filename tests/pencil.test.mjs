@@ -17,10 +17,10 @@ test('classifies imperfect circles, diagonals, scribbles and taps', () => {
   assert.equal(classify([[0, 0], [1, .12], [.94, .1], [2, 0], [1.9, -.1], [3, .2]]), null);
 });
 
-test('uses head heights for circles and bands for crosses', () => {
+test('uses head heights for circles and shapes for cymbals', () => {
   for (const name of ['tom1', 'tom2', 'snare', 'floor', 'kick']) assert.equal(pencilInstrument('o', HEADS[name]), name);
-  const heights = [-3, -1.9, -.85, .7, 3];
-  assert.deepEqual(heights.map((y) => pencilInstrument('slash', y)), ['crash', 'ride', 'hihat', 'rim', 'hihat_pedal']);
+  assert.deepEqual([-3, -.85, .7, 3].map((y) => pencilInstrument('slash', y)), ['hihat', 'hihat', 'rim', 'hihat_pedal']);
+  for (const y of [-3, -.6, 2]) assert.deepEqual([pencilInstrument('v', y), pencilInstrument('whorl', y)], ['ride', 'crash']);
 });
 
 const note = (tick, ...on) => ({ tick, on });
@@ -80,7 +80,7 @@ test('크게 그린 동그라미와 길게 그은 줄', () => {
   const at = (x, y) => ({ x: x * S, y: y * S });
   const circle = Array.from({ length: 25 }, (_, i) => at(5 * Math.cos(i / 24 * 2 * Math.PI), 5 * Math.sin(i / 24 * 2 * Math.PI)));
   assert.equal(classifyStroke(circle).kind, 'o');
-  assert.equal(classifyStroke([at(0, 0), at(4, 4), at(8, 8)]).kind, 'scribble');
+  assert.equal(classifyStroke([at(0, 0), at(4, 4), at(8, 8)]), null, '긴 한 줄은 아무것도 하지 않는다');
 });
 
 test('흔들린 펜슬 톡은 선택이다', () => {
@@ -118,10 +118,10 @@ test('비스듬히 나아가는 지그재그도 문지르기다', () => {
 // 2026-12-31 08:00 유노의 아이패드 시험 기록 그대로(칸 단위). 바꾸지 않는다.
 const recorded = [
   ['scribble', '0.0,0.0 -0.1,-0.5 -0.5,-0.2 -1.8,1.1 -3.4,2.6 -4.2,3.1 -3.4,2.8 -1.9,1.9 -0.6,1.1 -0.5,1.0 -1.6,1.8 -2.9,2.7 -3.5,3.2 -2.6,3.0 -1.3,2.4 -0.8,2.1 -1.4,2.7 -2.7,3.6 -3.4,4.2 -2.9,4.1 -1.0,3.4 -0.1,3.0'],
-  ['scribble', '0.0,0.0 -0.3,-0.1 -0.5,-0.1 -0.8,0.0 -1.1,0.3 -1.6,0.6 -2.1,1.2 -2.9,2.1 -4.0,3.2 -4.9,4.1 -5.9,5.1 -6.7,5.9 -7.1,6.3 -7.3,6.6 -7.3,6.7 -7.4,6.7'],
-  ['scribble', '0.0,0.0 -0.3,-0.1 -0.3,-0.1 -0.3,-0.1 -0.4,0.0 -0.5,0.2 -0.8,0.5 -1.1,1.0 -1.4,1.6 -2.0,2.3 -2.5,3.2 -3.1,4.0 -3.6,4.7 -4.0,5.3 -4.1,5.6 -4.3,5.9 -4.3,6.1 -4.4,6.4 -4.5,6.6 -4.6,6.7'],
-  ['scribble', '0.0,0.0 0.0,-0.1 0.0,-0.2 -0.1,-0.2 -0.2,-0.2 -0.5,-0.1 -0.8,0.1 -1.2,0.4 -1.8,0.8 -2.5,1.3 -3.2,1.9 -4.0,2.7 -4.7,3.2 -5.3,3.6 -5.6,3.9 -5.7,3.9 -5.7,3.9 -5.6,3.9 -5.4,3.8'],
-  ['scribble', '0.0,0.0 -0.1,-0.1 -0.4,-0.1 -0.5,-0.1 -0.7,0.1 -0.9,0.3 -1.0,0.5 -1.3,1.0 -1.6,1.5 -2.1,2.2 -2.6,3.0 -3.2,3.7 -4.0,4.5 -4.7,5.2 -5.1,5.7 -5.4,6.0 -5.5,6.2 -5.5,6.3 -5.4,6.3 -5.3,6.3 -5.1,6.2'],
+  [undefined, '0.0,0.0 -0.3,-0.1 -0.5,-0.1 -0.8,0.0 -1.1,0.3 -1.6,0.6 -2.1,1.2 -2.9,2.1 -4.0,3.2 -4.9,4.1 -5.9,5.1 -6.7,5.9 -7.1,6.3 -7.3,6.6 -7.3,6.7 -7.4,6.7'],
+  [undefined, '0.0,0.0 -0.3,-0.1 -0.3,-0.1 -0.3,-0.1 -0.4,0.0 -0.5,0.2 -0.8,0.5 -1.1,1.0 -1.4,1.6 -2.0,2.3 -2.5,3.2 -3.1,4.0 -3.6,4.7 -4.0,5.3 -4.1,5.6 -4.3,5.9 -4.3,6.1 -4.4,6.4 -4.5,6.6 -4.6,6.7'],
+  [undefined, '0.0,0.0 0.0,-0.1 0.0,-0.2 -0.1,-0.2 -0.2,-0.2 -0.5,-0.1 -0.8,0.1 -1.2,0.4 -1.8,0.8 -2.5,1.3 -3.2,1.9 -4.0,2.7 -4.7,3.2 -5.3,3.6 -5.6,3.9 -5.7,3.9 -5.7,3.9 -5.6,3.9 -5.4,3.8'],
+  [undefined, '0.0,0.0 -0.1,-0.1 -0.4,-0.1 -0.5,-0.1 -0.7,0.1 -0.9,0.3 -1.0,0.5 -1.3,1.0 -1.6,1.5 -2.1,2.2 -2.6,3.0 -3.2,3.7 -4.0,4.5 -4.7,5.2 -5.1,5.7 -5.4,6.0 -5.5,6.2 -5.5,6.3 -5.4,6.3 -5.3,6.3 -5.1,6.2'],
   ['slash', '0.0,0.0 -0.1,0.1 -0.1,0.1 -0.1,0.1 -0.1,0.1 -0.3,0.3 -0.3,0.3 -0.5,0.5 -0.5,0.5 -0.8,0.9 -0.8,0.9 -1.0,1.2 -1.0,1.2 -1.0,1.4 -1.0,1.4 -1.2,1.5 -1.2,1.5 -1.2,1.5 -1.2,1.5 -1.0,1.4 -1.0,1.4 -1.0,1.2'],
   ['slash', '0.0,0.0 0.0,0.1 0.0,0.4 0.0,0.4 0.3,0.8 0.3,0.8 0.5,1.0 0.5,1.0 0.8,1.2 0.8,1.2 1.0,1.2 1.0,1.2 1.2,1.3 1.2,1.3 1.3,1.4 1.3,1.4 1.4,1.4'],
   ['slash', '0.0,0.0 -0.4,0.1 -0.5,0.2 -0.8,0.4 -1.1,0.7 -1.4,1.0 -1.6,1.3 -1.9,1.4 -1.9,1.6 -1.9,1.6 -1.8,1.4 -1.6,1.3 -1.5,1.2 -1.4,1.0 -1.3,0.8 -1.2,0.6'],
@@ -145,4 +145,24 @@ const recorded = [
 test('유노가 아이패드에서 그은 획', () => {
   const seen = recorded.map(([, path]) => classify(path.split(' ').map((pair) => pair.split(',').map(Number)))?.kind);
   assert.deepEqual(seen, recorded.map(([kind]) => kind));
+});
+
+// 손으로 그린 듯 흔들린 v와 골뱅이. 난수 대신 정해진 떨림을 쓴다.
+const shaky = (pairs) => classify(pairs.map(([x, y], i) => [x + .05 * Math.sin(i * 7.3), y + .05 * Math.cos(i * 5.1)]));
+const lineTo = (from, to, n = 12) => Array.from({ length: n }, (_, i) => from.map((v, k) => v + (to[k] - v) * i / (n - 1)));
+const ring = (from, to, start, turn, n = 40) => Array.from({ length: n }, (_, i) => {
+  const r = from + (to - from) * i / (n - 1), a = start + turn * i / (n - 1);
+  return [r * Math.cos(a), r * Math.sin(a)];
+});
+test('v는 라이드, 골뱅이는 크래시', () => {
+  for (const [w, h] of [[.6, 1.5], [1, 2], [2, 4]]) {
+    assert.equal(shaky([...lineTo([0, 0], [w, h]), ...lineTo([w, h], [2.2 * w, -.1 * h])])?.kind, 'v', `${w}x${h}`);
+  }
+  for (const size of [1.2, 2, 4]) {
+    const a = ring(size * .4, size * .4, -.5, -2 * Math.PI, 25);
+    const whorl = [...a, ...lineTo(a.at(-1), [size * .45, size * .25], 6), ...ring(size * .5, size, .5, -1.8 * Math.PI)];
+    assert.equal(shaky(whorl)?.kind, 'whorl', `@ ${size}`);
+    assert.equal(shaky(ring(size * .2, size, 0, 3.8 * Math.PI, 60))?.kind, 'whorl', `달팽이 ${size}`);
+    assert.equal(shaky(ring(size, size * .95, 0, 2.8 * Math.PI, 60))?.kind, 'o', `겹친 동그라미 ${size}`);
+  }
 });
