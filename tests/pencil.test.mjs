@@ -24,13 +24,13 @@ test('pairs opposite diagonals at a crossing or nearby center', () => {
   assert.equal(pairDiagonals(a, b).kind, 'x');
   assert.equal(pairDiagonals(a, a), null);
   assert.equal(pairDiagonals(a, c), null);
-  const short = classify([[0, .6], [-.4, 1]]);
-  assert.equal(pairDiagonals(classify([[-.4, 0], [0, .4]]), short).kind, 'x');
+  const near = classify([[0, 1.3], [-.9, 2.2]]);
+  assert.equal(pairDiagonals(classify([[-.9, 0], [0, .9]]), near), null);
 });
 
 test('uses head heights for circles and bands for crosses', () => {
   for (const name of ['tom1', 'tom2', 'snare', 'floor', 'kick']) assert.equal(pencilInstrument('o', HEADS[name]), name);
-  const heights = [-2, -1.9, -.85, .5, 3];
+  const heights = [-3, -1.9, -.85, .7, 3];
   assert.deepEqual(heights.map((y) => pencilInstrument('x', y)), ['crash', 'ride', 'hihat', 'rim', 'hihat_pedal']);
 });
 
@@ -90,4 +90,8 @@ test('크게 그린 X와 동그라미', () => {
   const circle = Array.from({ length: 25 }, (_, i) => at(5 * Math.cos(i / 24 * 2 * Math.PI), 5 * Math.sin(i / 24 * 2 * Math.PI)));
   assert.equal(classifyStroke(circle).kind, 'o');
   assert.equal(classifyStroke([at(0, 0), at(4, 4), at(8, 8)]).kind, 'diagonal');
+});
+
+test('흔들린 펜슬 톡은 선택이다', () => {
+  assert.equal(classify([[0, 0], [0.4, 0.2], [0.1, 0.5], [0.5, 0.4]]).kind, 'tap');
 });

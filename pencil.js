@@ -1,5 +1,5 @@
 import { barTicks, beatTicks } from './drill.js';
-import { HEADS, LEADIN, S, TAIL } from './drill-score.js';
+import { LEADIN, S, TAIL } from './drill-score.js';
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
@@ -37,15 +37,17 @@ export function classifyStroke(points) {
   const width = right - left, height = bottom - top;
   const size = Math.hypot(width, height);
   const center = { x: (left + right) / 2, y: (top + bottom) / 2 };
+  // 펜슬로 톡 치면 몇 px 흔들린다. 가장 먼저 본다.
+  if (size < S) return { kind: 'tap', center };
   if (Math.max(reversals(points, 'x'), reversals(points, 'y')) >= 3 &&
       Math.abs(area) / 2 < width * height * 0.35) return { kind: 'scribble', left, right, top, bottom };
   const reach = distance(start, end);
-  if (size >= 0.5 * S && size <= 16 * S && reach <= size * 0.4 && length > size * 2) return { kind: 'o', center };
+  if (size <= 16 * S && reach <= size * 0.4 && length > size * 2) return { kind: 'o', center };
   const angle = Math.atan2(Math.abs(end.y - start.y), Math.abs(end.x - start.x)) * 180 / Math.PI;
-  if (reach / length > 0.8 && angle >= 20 && angle <= 75 && length >= 0.5 * S && length <= 14 * S) {
+  if (reach / length > 0.8 && angle >= 20 && angle <= 75 && length >= S && length <= 14 * S) {
     return { kind: 'diagonal', start, end, center, slope: Math.sign((end.x - start.x) * (end.y - start.y)) };
   }
-  return size < 0.4 * S ? { kind: 'tap', center } : null;
+  return null;
 }
 
 export function pairDiagonals(a, b) {
@@ -57,13 +59,12 @@ export function pairDiagonals(a, b) {
   return { kind: 'x', center: { x: (a.center.x + b.center.x) / 2, y: (a.center.y + b.center.y) / 2 } };
 }
 
-const DRUMS = ['tom1', 'tom2', 'snare', 'floor', 'kick'];
-
 export function pencilInstrument(kind, y) {
-  if (kind === 'o') return DRUMS.reduce((best, name) => Math.abs(y - HEADS[name]) < Math.abs(y - HEADS[best]) ? name : best);
-  if (y < -1.9) return 'crash';
-  if (y < -0.85) return 'ride';
-  if (y < 0.5) return 'hihat';
+  // 손으로 그리면 몇 px 빗나가므로 자주 쓰는 스네어·하이햇 자리를 넓게 잡는다.
+  if (kind === 'o') return y < 0.6 ? 'tom1' : y < 1.15 ? 'tom2' : y < 2.1 ? 'snare' : y < 3 ? 'floor' : 'kick';
+  if (y < -2.4) return 'crash';
+  if (y < -1.05) return 'ride';
+  if (y < 0.7) return 'hihat';
   return y < 3 ? 'rim' : 'hihat_pedal';
 }
 

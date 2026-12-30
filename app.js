@@ -6539,14 +6539,14 @@ function renderReview() {
   $('#drill-undo').disabled = !undo.has(at);
 }
 
-// 펜슬 편집은 앞의 되돌리기 기록도 남긴다.
+// 악보 고치기 화면은 여러 번 되돌릴 수 있게 앞의 기록도 남긴다.
 function editDrill(change, keepUndo = true, pencil = false) {
   const { list, at, saved, saving, selected, undo } = drillWork;
   if (!list || saved.has(at) || saving) return;
   const next = change(list[at]);
   if (next === list[at]) return renderReview();
   if (chartEdit?.sheet) chartEdit.confirmUndo = null;
-  if (keepUndo) undo.set(at, { drill: list[at], selected, ...pencil && { prev: undo.get(at) } });
+  if (keepUndo) undo.set(at, { drill: list[at], selected, ...(chartEdit || pencil) && { prev: undo.get(at) } });
   const sounds = next.title === list[at].title; // 이름만 바꾸면 소리는 그대로다.
   list[at] = next;
   renderReview();
@@ -6914,11 +6914,12 @@ drillCanvas.addEventListener('pointerdown', (event) => {
   if (!pencilClick || !drillLayout || pencilStroke) return;
   clearTimeout(pencilTimer);
   drillCanvas.setPointerCapture(event.pointerId);
-  pencilStroke = { id: event.pointerId, started: event.timeStamp, points: [scorePoint(event)] };
+  // 긋는 도중 화면이 밀려도 처음 댄 때의 악보 자리를 끝까지 쓴다.
+  const box = drillCanvas.getBoundingClientRect();
+  pencilStroke = { id: event.pointerId, started: event.timeStamp, box, points: [scorePoint(event, box)] };
 });
 function extendPencil(event) {
-  const { points } = pencilStroke;
-  const box = drillCanvas.getBoundingClientRect();
+  const { points, box } = pencilStroke;
   const events = event.getCoalescedEvents?.() ?? [];
   const from = points.length - 1;
   for (const point of events.length ? events : [event]) points.push(scorePoint(point, box));
@@ -6930,8 +6931,8 @@ drillCanvas.addEventListener('pointermove', (event) => {
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) drillCanvas.addEventListener(type, (event) => {
   if (pencilStroke?.id !== event.pointerId) return;
   const finished = type === 'pointerup' && canPencil();
-  const { points, started } = pencilStroke;
-  if (finished) points.push(scorePoint(event));
+  const { points, started, box } = pencilStroke;
+  if (finished) points.push(scorePoint(event, box));
   pencilStroke = null;
   drawPracticeScore(currentDrill(), drillWork.selected);
   if (finished) applyPencil(points, started, event.timeStamp);

@@ -6606,10 +6606,34 @@ async function chartSong() {
     assert.equal(await text('#chart-page'), '2 / 2쪽');
     await until(`document.querySelector('#drill-note').textContent.startsWith('${secondPage + 1}마디')`);
     await click('#drill-drums [data-drum="rim"]');
+    // 손으로 고치기 화면에서도 펜슬 ○로 음표가 들어간다(2쪽 첫 마디 3박, 스네어).
+    const circle = await run(`(async () => {
+      for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+      const { layoutDrill, HEADS, LEADIN, S, TAIL } = await import('./drill-score.js');
+      const chart = ${JSON.stringify(saved.song.chart)};
+      const { first, count, dense } = chart.pages[1];
+      const layout = layoutDrill({ ...chart, bars: chart.bars.slice(first, first + count) }, { dense, chart: true });
+      const row = layout.rows[0];
+      const { left, right } = row.bars[0];
+      const canvas = document.querySelector('#drill-score canvas');
+      canvas.scrollIntoView({ block: 'start' });
+      const box = canvas.getBoundingClientRect();
+      return Array.from({ length: 13 }, (_, i) => [
+        box.left + (left + LEADIN + 48 * (right - left - LEADIN - TAIL) / 96 + S * Math.cos(i / 12 * 2 * Math.PI)) * box.width / layout.width,
+        box.top + (row.top + (HEADS.snare + Math.sin(i / 12 * 2 * Math.PI)) * S) * box.height / layout.height]);
+    })()`);
+    const pen = (type, [x, y]) => send('Input.dispatchMouseEvent', {
+      type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, pointerType: 'pen', force: .5,
+    });
+    await pen('mousePressed', circle[0]);
+    for (const point of circle.slice(1)) await pen('mouseMoved', point);
+    await pen('mouseReleased', circle.at(-1));
+    await until(`document.querySelector('#chart-edit-state').textContent.includes('스네어 넣었어요')`);
     await click('#drill-save');
     await practiceReady();
     const edited = await stored(title);
     assert.equal(edited.song.chart.bars[secondPage].notes[0].on.includes('rim'), true);
+    assert.deepEqual(edited.song.chart.bars[secondPage].notes.find(({ tick }) => tick === 48)?.on, ['snare']);
     assert.deepEqual(edited.bars.map(({ start }) => start), starts);
     assert.notDeepEqual(edited.song.pageIds, saved.song.pageIds);
     assert.equal(edited.song.mediaId, saved.song.mediaId);
