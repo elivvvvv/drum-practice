@@ -35,7 +35,7 @@
 <script type="module">
 import { removeNote, setNote } from '../drill.js';
 import { drawDrill, layoutDrill, S } from '../drill-score.js';
-import { classifyStroke, pencilInstrument, pencilPosition, rubbedHeads } from '../pencil.js?v=88';
+import { classifyStroke, pencilInstrument, pencilPosition, rubbedHeads } from '../pencil.js?v=89';
 
 const $ = (id) => document.getElementById(id);
 const canvas = document.querySelector('canvas');
@@ -157,6 +157,6 @@ $('copy').addEventListener('click', async () => {
 addEventListener('resize', draw);
 draw();
 const keys = await globalThis.caches?.keys() ?? [];
-$('info').textContent = `시험 페이지 v88 · 이 브라우저의 저장 버전: ${keys.filter((k) => k.startsWith('drum-practice:')).map((k) => k.split(':').pop()).join(', ') || '없음'}\n화면 ${innerWidth}×${innerHeight} · 터치점 ${navigator.maxTouchPoints}\n${navigator.userAgent}`;
+$('info').textContent = `시험 페이지 v89 · 이 브라우저의 저장 버전: ${keys.filter((k) => k.startsWith('drum-practice:')).map((k) => k.split(':').pop()).join(', ') || '없음'}\n화면 ${innerWidth}×${innerHeight} · 터치점 ${navigator.maxTouchPoints}\n${navigator.userAgent}`;
 </script>
 </html>
