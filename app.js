@@ -5,7 +5,7 @@ import { applyChartFix, chartInkHistory, comparePrintedSheets, finishPrintedShee
 import { MissingSourceError, openRepo } from './db.js';
 import { barTicks, beatsOf, beatTicks, confirmBars, drillBundle, dropBar, LEAD, readDrills, removeNote, reviewBars, setNote, splitBeat, undoDrillEdit } from './drill.js';
 import { drawDrill, layoutDrill, noteAt, PRINTED_DURATIONS, printedTies, scoreBarAt, S } from './drill-score.js';
-import { classifyStroke, isSlash, pairDiagonals, pencilInstrument, pencilPosition, rubbedHeads } from './pencil.js';
+import { classifyStroke, pencilInstrument, pencilPosition, rubbedHeads } from './pencil.js';
 import { RATE, renderDrill, wavOf } from './drill-sound.js';
 import { PRESETS } from './drill-presets.js';
 import { addLog, dayKey, exerciseSide, logDays, logLine, passName, swipeRow } from './exercises.js';
@@ -7151,11 +7151,10 @@ function selectScoreAt({ x, y }) {
   renderReview();
 }
 
-let pencilStroke, pencilDiagonal, pencilClick, pencilTimer;
+let pencilStroke, pencilClick;
 const canPencil = () => chartEdit && correctingScore() && !chartEdit.selecting && !chartEdit.pendingPhoto && !drillWork.saving;
 function clearPencil() {
-  clearTimeout(pencilTimer);
-  pencilStroke = pencilDiagonal = null;
+  pencilStroke = null;
 }
 
 function drawInk(points) {
@@ -7183,29 +7182,10 @@ function erasePencil(gesture) {
   drillSay('문지른 음표 머리를 지웠어요.', 'good');
 }
 
-// started는 이번 획을 대기 시작한 때. 둘째 획을 천천히 그어도 X로 묶는다.
-function applyPencil(stroke, started, ended) {
-  let gesture = classifyStroke(stroke);
-  const previous = pencilDiagonal;
-  pencilDiagonal = null;
-  const pair = gesture?.kind === 'diagonal' && previous && started - previous.time <= 1500 && pairDiagonals(previous.gesture, gesture);
-  // 앞서 길게 그은 줄이 X가 되지 않았으면 지우기였다.
-  if (!pair && isSlash(previous?.gesture)) erasePencil(previous.gesture);
+function applyPencil(stroke) {
+  const gesture = classifyStroke(stroke);
   if (gesture?.kind === 'tap') return selectScoreAt(gesture.center);
-  if (gesture?.kind === 'diagonal') {
-    if (!pair) {
-      pencilDiagonal = { gesture, time: ended, points: stroke };
-      drawInk(stroke);
-      pencilTimer = setTimeout(() => {
-        pencilDiagonal = null;
-        drawPracticeScore(currentDrill(), drillWork.selected);
-        if (isSlash(gesture) && canPencil()) erasePencil(gesture);
-      }, isSlash(gesture) ? 600 : 1500);
-      return;
-    }
-    gesture = pair;
-  }
-  if (!gesture) return drillSay('X, ○ 또는 지그재그로 그려 주세요.', 'warning');
+  if (!gesture) return drillSay('짧은 사선(/), ○ 또는 지그재그로 그려 주세요.', 'warning');
   if (gesture.kind === 'scribble') {
     erasePencil(gesture);
     return;
@@ -7234,11 +7214,10 @@ function applyPencil(stroke, started, ended) {
 drillCanvas.addEventListener('pointerdown', (event) => {
   pencilClick = Boolean(event.pointerType === 'pen' && canPencil());
   if (!pencilClick || !drillLayout || pencilStroke) return;
-  clearTimeout(pencilTimer);
   drillCanvas.setPointerCapture(event.pointerId);
   // 긋는 도중 화면이 밀려도 처음 댄 때의 악보 자리를 끝까지 쓴다.
   const box = drillCanvas.getBoundingClientRect();
-  pencilStroke = { id: event.pointerId, started: event.timeStamp, box, points: [scorePoint(event, box)] };
+  pencilStroke = { id: event.pointerId, box, points: [scorePoint(event, box)] };
 });
 function extendPencil(event) {
   const { points, box } = pencilStroke;
@@ -7252,12 +7231,11 @@ drillCanvas.addEventListener('pointermove', (event) => {
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) drillCanvas.addEventListener(type, (event) => {
   if (pencilStroke?.id !== event.pointerId) return;
   const finished = type === 'pointerup' && canPencil();
-  const { points, started, box } = pencilStroke;
+  const { points, box } = pencilStroke;
   if (finished) points.push(scorePoint(event, box));
   pencilStroke = null;
   drawPracticeScore(currentDrill(), drillWork.selected);
-  if (finished) applyPencil(points, started, event.timeStamp);
-  else pencilDiagonal = null;
+  if (finished) applyPencil(points);
 });
 for (const type of ['touchstart', 'touchmove']) drillCanvas.addEventListener(type, (event) => {
   if (event.cancelable && canPencil() && [...event.changedTouches].some(({ touchType }) => touchType === 'stylus')) event.preventDefault();

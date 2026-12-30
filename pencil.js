@@ -63,7 +63,7 @@ export function classifyStroke(points) {
   // 실기의 작은 동그라미는 납작하고(2.8×1.1칸) 끝이 덜 만난다.
   if (Math.min(width, height) >= 0.4 * S && size <= 16 * S && reach <= size * 0.75 &&
       turned(points, center, size * 0.1) >= 1.5 * Math.PI) return { kind: 'o', center };
-  // 두 번 이상 되돌아오면 문지르기다. X의 한 획은 되돌아오지 않는다.
+  // 두 번 이상 되돌아오면 문지르기다. 사선은 되돌아오지 않는다.
   if (reversals(points) >= 2) return { kind: 'scribble', points };
   // 끝에서 살짝 되돌아온 꼬리는 떼고, 가장 멀리 간 데까지를 한 획으로 본다.
   const tip = points.reduce((best, point) => distance(start, point) > distance(start, best) ? point : best, start);
@@ -72,26 +72,10 @@ export function classifyStroke(points) {
   for (let i = 1; i <= points.indexOf(tip); i++) run += distance(points[i - 1], points[i]);
   const angle = Math.atan2(Math.abs(tip.y - start.y), Math.abs(tip.x - start.x)) * 180 / Math.PI;
   if (straight / run > 0.65 && length - run <= straight * 0.7 && angle >= 15 && angle <= 80 && straight >= S && straight <= 16 * S) {
-    return { kind: 'diagonal', start, end: tip, center, slope: Math.sign((tip.x - start.x) * (tip.y - start.y)), points };
+    // 짧은 사선은 하이햇·심벌, 음표를 길게 가로지른 한 줄은 지우기다.
+    return straight < 4 * S ? { kind: 'slash', center } : { kind: 'scribble', points };
   }
   return null;
-}
-
-// 음표를 길게 가로지른 한 줄. 짝이 되는 획이 없으면 X가 아니라 지우기로 본다.
-export const isSlash = (gesture) => gesture?.kind === 'diagonal' && distance(gesture.start, gesture.end) >= 4 * S;
-
-export function pairDiagonals(a, b) {
-  if (!a || a.slope === b.slope) return null;
-  const side = ({ start, end }, point) =>
-    (end.x - start.x) * (point.y - start.y) - (end.y - start.y) * (point.x - start.x);
-  const crosses = side(a, b.start) * side(a, b.end) <= 0 && side(b, a.start) * side(b, a.end) <= 0;
-  if (!crosses && distance(a.center, b.center) >= 0.8 * S) return null;
-  // 획 길이가 달라도 눈에 보이는 교차점에 넣는다. 안 만났으면 두 중심의 가운데.
-  const from = side(b, a.start), to = side(b, a.end);
-  const t = from / (from - to);
-  return { kind: 'x', center: crosses && Number.isFinite(t)
-    ? { x: a.start.x + (a.end.x - a.start.x) * t, y: a.start.y + (a.end.y - a.start.y) * t }
-    : { x: (a.center.x + b.center.x) / 2, y: (a.center.y + b.center.y) / 2 } };
 }
 
 export function pencilInstrument(kind, y) {

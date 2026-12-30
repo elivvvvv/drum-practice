@@ -8065,7 +8065,7 @@ async function pencil() {
     await put(touch, 'Pressed', point);
     await put(touch, 'Released', point);
   };
-  const diagonal = (slope) => at(0, 0, -.6, [[-1, -slope], [.2, .1 * slope], [1, slope]]).then(write);
+  const slash = () => at(0, 0, -.6, [[1, -1], [.1, .1], [-1, 1], [-.9, .8]]).then(write);
   const circle = () => at(0, 24, 1.5, [[1, 0], [.6, .6], [0, .8], [-.8, .4], [-1.1, -.2], [-.5, -.8], [.3, -.7], [.95, -.15]]).then(write);
   const rubHat = () => at(0, 0, -.6, [[-1, -.5], [1, -.3], [-1, -.1], [1, .1], [-1, .3], [1, .5]]).then(write);
 
@@ -8076,15 +8076,8 @@ async function pencil() {
   await write(await at(1, 0, 2));
   assert.match(await selected(), /2마디.*스네어/);
 
-  await diagonal(1);
-  await compareClick('#chart-next');
-  await compareClick('#chart-prev');
-  await diagonal(-1);
-  assert.deepEqual(await drums(), ['kick'], '줄을 옮기면 X의 첫 획을 버린다');
-  await clickNote(1, 0);
-  await diagonal(1);
-  assert.match(await selected(), /2마디.*스네어/, 'X의 첫 획은 음표를 고르지 않는다');
-  await diagonal(-1);
+  await slash();
+  assert.match(await selected(), /1마디 · 1번째/, '사선은 긋는 즉시 들어간다');
   assert.deepEqual(await drums(), ['hihat', 'kick']);
   await circle();
   assert.match(await selected(), /1마디 · 2번째 · 스네어/);
@@ -8096,9 +8089,8 @@ async function pencil() {
   await compareClick('#drill-undo');
   await clickNote(0, 0);
   assert.deepEqual(await drums(), ['hihat', 'kick']);
-  // 길게 한 줄만 그으면 잠시 뒤 지운다.
+  // 길게 한 줄 그으면 바로 지운다.
   await at(0, 0, -.6, [[2.2, -2], [1.1, -1], [0, 0], [-1.1, 1], [-2.2, 2]]).then(write);
-  await run('new Promise((done) => setTimeout(done, 800))');
   await clickNote(0, 0);
   assert.deepEqual(await drums(), ['kick'], '긴 한 줄은 지우기다');
   await compareClick('#drill-undo');
