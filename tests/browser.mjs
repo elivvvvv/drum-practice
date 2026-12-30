@@ -410,7 +410,7 @@ window.makePage = (rows = 5, w = 1000, h = 1400, positions, title) => {
   }
   return new Promise((r) => c.toBlob(r, 'image/png'));
 };
-window.makeSound = (sec, clicks = true, bpm = 120) => {
+window.makeSound = (sec, clicks = true, bpm = 120, beatUntil = sec) => {
   const rate = 8000, data = new DataView(new ArrayBuffer(44 + sec * rate));
   const str = (o, s) => [...s].forEach((ch, i) => data.setUint8(o + i, ch.charCodeAt()));
   str(0, 'RIFF'); data.setUint32(4, 36 + sec * rate, true); str(8, 'WAVEfmt '); data.setUint32(16, 16, true); data.setUint16(20, 1, true); data.setUint16(22, 1, true);
@@ -421,7 +421,7 @@ window.makeSound = (sec, clicks = true, bpm = 120) => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     const noise = (seed / 2 ** 32 - .5) * 4;
     // 박을 추정하는 시험용 신호. 짧은 펄스는 첫 소리로 확정하지 않는다.
-    const click = clicks && i % beat < 64 ? 60 * Math.sin(i * .5) : 0;
+    const click = clicks && i < beatUntil * rate && i % beat < 64 ? 60 * Math.sin(i * .5) : 0;
     data.setUint8(44 + i, 128 + noise + click);
   }
   return new Blob([data.buffer], { type: 'audio/mpeg' });
@@ -1917,11 +1917,11 @@ async function manualSync() {
   await tap('#back-to-songs');
 }
 
-async function seedWaveSong(title) {
+async function seedWaveSong(title, beatUntil = 40) {
   await run(`(async () => {
     const repo = await (await import('./db.js')).openRepo();
     const page = { id: crypto.randomUUID(), mime: 'image/png', blob: await makePage(8) };
-    const media = { id: crypto.randomUUID(), mime: 'audio/mpeg', blob: makeSound(40) };
+    const media = { id: crypto.randomUUID(), mime: 'audio/mpeg', blob: makeSound(40, true, 120, ${beatUntil}) };
     const lines = Array.from({ length: 8 }, (_, i) => ({
       pageId: page.id, x: .05, y: .10 + i * .11, w: .9, h: .06, count: 2, start: null,
     }));
@@ -1957,7 +1957,7 @@ async function beatAndWaveform() {
   const draft = async () => (await stored(title)).song.draft.lines.map(({ start }) => start);
   const hit = async (start) => { await at(start); await tap('#pad'); };
   const expected = [3, 7, 11, 15, 19, 23, 27, 31];
-  await seedWaveSong(title);
+  await seedWaveSong(title, 20);
   await open();
   await run(`(() => {
     const proto = OfflineAudioContext.prototype;
@@ -2001,6 +2001,10 @@ async function beatAndWaveform() {
   const filled = await draft();
   assert.deepEqual(filled.slice(0, 2), tapped.slice(0, 2));
   near(filled, expected, 0.25);
+  const redo = await text('#sync-redo-line');
+  assert.equal(redo, '이 줄부터 다시 치기');
+  assert.match(await waveToast(), /빠르기가 바뀌는 것 같습니다/);
+  assert.ok((await waveToast()).includes(`[${redo}]`));
   assert.equal(await text('#step-help'), '파형의 번호표를 옮기거나 [이 줄부터 다시 치기]를 누르세요.');
   await syncReviewLayout(true);
 
@@ -3835,6 +3839,21 @@ async function seedClickSong(title, length = 7) {
   })()`);
 }
 
+async function seedShineTiming(title, starts, weak = []) {
+  return run(`(async () => {
+    const repo = await (await import('./db.js')).openRepo();
+    const page = { id: crypto.randomUUID(), mime: 'image/png', blob: await makePage(1) };
+    const media = { id: crypto.randomUUID(), mime: 'audio/mpeg', blob: makeSound(8, false) };
+    const id = crypto.randomUUID();
+    const bars = ${JSON.stringify(starts)}.map((start, i) => ({ id: crypto.randomUUID(), songId: id, pageId: page.id,
+      x: .06 + i * .22, y: .42, w: .22, h: .13, start, end: null, joinsNext: true }));
+    const weak = ${JSON.stringify(weak)}.map((i) => ({ page: 0, x: bars[i].x + .1, y: .48 }));
+    await repo.addAll([{ song: { id, title: ${JSON.stringify(title)}, pageIds: [page.id], mediaId: media.id,
+      tempo: { bpm: 116, beats: 4 }, loop: { a: null, b: null, rate: 1, prepSec: 0, weak } }, assets: [page, media], bars }]);
+    return id;
+  })()`);
+}
+
 async function masterVolume() {
   const title = '전체 음량 곡';
   const key = 'drum-practice.master-volume';
@@ -4607,8 +4626,7 @@ async function splitPaper() {
   await tap('#back-to-songs');
 }
 
-async function continuousPaper() {
-  const title = '이어 보는 두 쪽';
+async function seedTwoPageSong(title) {
   await run(`(async () => {
     const { openRepo } = await import('./db.js');
     const { expand } = await import('./repeats.js');
@@ -4629,6 +4647,11 @@ async function continuousPaper() {
       score: { lines }, loop: { a: null, b: null, rate: 1, prepSec: 0, view: 'page' } };
     await repo.addAll([{ song, assets: [...pages, media], bars }]);
   })()`);
+}
+
+async function continuousPaper() {
+  const title = '이어 보는 두 쪽';
+  await seedTwoPageSong(title);
   await open();
   await openSong(title);
   await until(`!document.querySelector('#play-toggle').disabled`);
@@ -5775,7 +5798,8 @@ async function oldSongs() {
 // 펜으로만 써지고, 곡마다 남는다.
 async function penNotes() {
   await run(`localStorage.setItem('drum-practice.click', '{"lead":false}')`);
-  const title = '이어 보는 두 쪽';
+  const title = '필기하는 두 쪽';
+  await seedTwoPageSong(title);
   await open();
   await openSong(title);
   await practiceReady();
@@ -6004,6 +6028,26 @@ async function leadBar() {
   near([await run(`sounds.find(({ loops }) => loops).when`)], [(await clicks())[0] + 1], 0.002);
   await tap('#play-toggle');
   await tap('#loop-toggle');
+
+  const intro = 'Shine 전주 시험곡';
+  await seedShineTiming(intro, [.298, 2.367, 4.436]);
+  await open();
+  await run(spySounds);
+  await openSong(intro);
+  await practiceReady();
+  await chooseClick('click');
+  await tap('#close-click');
+  for (const entry of ['처음', '첫 마디', '첫 마디 반복']) {
+    await scrubTo(0);
+    if (entry === '첫 마디 반복') await tap('#loop-toggle');
+    if (entry !== '처음') await tap('#sheet [data-bar="0"]');
+    if (entry === '첫 마디 반복') await tap('#loop-toggle');
+    await run('sounds.length = 0');
+    await tap('#play-toggle');
+    await until(`sounds.filter(({ short, on }) => short && on).length >= 5`, entry);
+    steady((await clicks()).slice(0, 5), .51725);
+    await tap('#play-toggle');
+  }
 
   // 소리를 못 읽으면 세지 않고 바로 들어간다.
   await open();
@@ -7480,6 +7524,59 @@ async function chainSettings() {
     }
     await until(`!document.querySelector('#chain-pick').hidden`);
     await tap('#close-chain');
+
+    const pickup = [0, 1.36, 3.429, 5.498];
+    const ranges = [
+      { name: '못갖춘마디만', weak: [0], from: 0, end: 1.36, clicks: [.3255, .84275] },
+      { name: '첫 두 마디', weak: [0, 1], from: 0, end: 3.429, clicks: [.3255, .84275, 1.36, 1.87725, 2.3945, 2.91175] },
+      { name: '둘째 마디만', weak: [1], from: 1.36, end: 3.429, clicks: [0, .51725, 1.0345, 1.55175] },
+    ];
+    for (const { name, weak } of ranges) extra.push(await seedShineTiming(name, pickup, weak));
+    await open();
+    await tap('#open-drill');
+    await tap('#side [data-side="kit"]');
+    await tap('#chain-open');
+    await run(`(() => {
+      const start = AudioBufferSourceNode.prototype.start;
+      window.chainStarts = [];
+      window.restoreChainAudio = () => { AudioBufferSourceNode.prototype.start = start; };
+      AudioBufferSourceNode.prototype.start = function (...args) {
+        chainStarts.push(args);
+        return start.apply(this, args);
+      };
+    })()`);
+    for (const mode of ['music', 'mixed', 'click']) {
+      await press('#chain-sound');
+      await press(`#click-mode [data-mode=${mode}]`);
+      await closeSound();
+      for (const speed of ['saved', 'fixed']) {
+        await press(`#chain-speed-mode [data-bpm=${speed}]`);
+        const bpm = speed === 'saved' ? 116 : 87;
+        if (speed === 'fixed') await set('#chain-bpm', bpm);
+        for (const range of ranges) {
+          await pickChoice(range.name);
+          await run('chainStarts.length = 0');
+          await press('#chain-start');
+          await until(`document.querySelector('#chain-status').textContent.includes('연습을 마쳤습니다.')`, range.name);
+          const starts = await run('chainStarts');
+          const beat = mode === 'click' ? 60 / bpm : .51725 * 116 / bpm;
+          const count = [0, beat, 2 * beat, 3 * beat];
+          const main = mode === 'mixed' ? range.clicks.map((time) => ((range.from === 0 ? 1.7435 : 2.069) + time) * 116 / bpm)
+            : mode === 'click' ? Array.from({ length: 4 * range.weak.length }, (_, i) => (4 + i) * beat) : [];
+          const ticks = starts.filter((args) => args.length === 1).map(([at]) => at).sort((a, b) => a - b);
+          near(ticks.map((at) => at - ticks[0]), [...count, ...main], .002);
+          const audio = starts.filter((args) => args.length === 3);
+          assert.equal(audio.length > 0, mode !== 'click');
+          if (mode !== 'click' && speed === 'saved') {
+            assert.equal(audio.length, 1);
+            const [[at, from, duration]] = audio;
+            near([at - ticks[0], from, from + duration], [range.from === 0 ? 1.7435 : 2.069, range.from, range.end], .002);
+          }
+          await pickChoice(range.name);
+        }
+      }
+    }
+    await tap('#close-chain');
   } finally {
     await resize(width, height);
     await run(`(async () => {
@@ -8528,7 +8625,7 @@ async function v71cFirstBeat() {
   await practiceReady();
   near([await first(title)], [10], .03);
   assert.match(await text('#toast span'), /첫 박 10\.0[01]초/);
-  assert.equal(await text('#toast button'), '고치기');
+  assert.equal(await text('#toast button'), '첫 박 고치기');
   await click('#toast button');
   await ready();
   near([await firstValue()], [10], .03);

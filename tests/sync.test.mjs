@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { chartBundle, finishPrintedSheet, layoutChart, printedSheet, readChart, readSheetBatch, replaceChartPages, replaceSheetPages, sheetBundle, sheetScore } from '../chart.js';
-import { validateBundle } from '../db.js';
+import { MissingSourceError, validateBundle } from '../db.js';
 import { wavOf } from '../drill-sound.js';
 import { describeSong, syncSongs, SyncError } from '../sync.js';
 
@@ -89,9 +89,7 @@ function makeDevice() {
 const setRate = (rate) => ({ song }) => { song.loop.rate = rate; };
 const setStart = (start) => ({ bars }) => { bars[0].start = start; };
 
-test('사진 원본도 두 기기에 맞추고 음표를 고칠 때는 바뀐 PNG만 보낸다', async (t) => {
-  const { mac, ipad, id: oldId, server } = await pair(t);
-  const old = await ipad.repo.load(oldId);
+function printedBundle() {
   const file = (mime) => ({ id: randomUUID(), mime, blob: new Blob(['file'], { type: mime }) });
   const [source, page, media] = [file('image/jpeg'), file('image/png'), file('audio/mpeg')];
   const raw = { meter: '4/4', lines: [{ page: 1, top: .2, bottom: .3, measures: [{ left: .1, right: .9, bars: 1 }] }] };
@@ -102,7 +100,16 @@ test('사진 원본도 두 기기에 맞추고 음표를 고칠 때는 바뀐 PN
   const printed = finishPrintedSheet(structure, read.meter, read.rows, [source.id]);
   const song = { id: randomUUID(), title: '그린 악보', pageIds: [page.id], mediaId: media.id,
     loop: { a: null, b: null, rate: 1, prepSec: 0 }, printed, score: sheetScore(printed, '그린 악보', [page.id]) };
-  const first = sheetBundle({ song, pages: [page], sources: [source], media });
+  return sheetBundle({ song, pages: [page], sources: [source], media });
+}
+
+test('사진 원본도 두 기기에 맞추고 음표를 고칠 때는 바뀐 PNG만 보낸다', async (t) => {
+  const { mac, ipad, id: oldId, server } = await pair(t);
+  const old = await ipad.repo.load(oldId);
+  const first = printedBundle();
+  const { song } = first;
+  const { printed, mediaId } = song;
+  const sourceId = printed.sourceIds[0];
   await mac.repo.addAll([first]);
   await mac.sync();
   await ipad.sync();
@@ -112,15 +119,44 @@ test('사진 원본도 두 기기에 맞추고 음표를 고칠 때는 바뀐 PN
   const count = server.uploads;
   const changed = structuredClone(printed);
   changed.pages[0][0].bars[0].notes[0].on = ['snare'];
-  const newPage = file('image/png');
+  const newPage = { ...first.assets[0], id: randomUUID() };
   await mac.repo.saveSong(replaceSheetPages(first, changed, [newPage]));
   await mac.sync();
   await ipad.sync();
   const after = await ipad.repo.load(song.id);
   assert.equal(server.uploads, count + 1);
   assert.deepEqual(after.song.printed, changed);
-  assert.deepEqual(after.assets.map(({ id }) => id), [newPage.id, media.id, source.id]);
+  assert.deepEqual(after.assets.map(({ id }) => id), [newPage.id, mediaId, sourceId]);
   assert.deepEqual(await ipad.repo.load(oldId), old);
+});
+
+test('원본 사진이 없는 곡은 안내하고 그 곡의 서버 원본과 동기화 기준은 보존한다', async (t) => {
+  const { mac, ipad, server } = await pair(t);
+  const bundle = printedBundle();
+  const { id, printed } = bundle.song;
+  await mac.repo.addAll([bundle]);
+  await mac.sync();
+  await ipad.sync();
+  const sourceId = printed.sourceIds[0];
+  const source = server.files.get(sourceId);
+  const remote = server.songs.get(id);
+  const base = structuredClone(ipad.state.base[id]);
+  // IndexedDB에서 원본 사진을 찾지 못하면 해당 파일 자리에 undefined가 온다.
+  const local = ipad.songs.get(id);
+  local.assets = local.assets.map((asset) => asset.id === sourceId ? undefined : asset);
+  ipad.edit(id, ({ song }) => { song.title = '음표를 고친 악보'; });
+  const healthy = await ipad.add('원본이 있는 다른 곡');
+  const { failure } = await ipad.once();
+  assert.ok(failure instanceof MissingSourceError);
+  assert.equal(failure.message, '「음표를 고친 악보」 곡의 원본 사진 파일이 없습니다.');
+  assert.deepEqual(ipad.state.base[id], base);
+  assert.equal(server.songs.get(id), remote);
+  assert.equal(server.files.get(sourceId), source);
+  assert.deepEqual((await ipad.repo.load(id)).assets, local.assets);
+  await mac.sync();
+  const copied = await mac.repo.load(healthy);
+  assert.equal(copied.song.title, '원본이 있는 다른 곡');
+  assert.equal(await copied.assets[0].blob.text(), '원본이 있는 다른 곡 page');
 });
 
 async function pair(t) {

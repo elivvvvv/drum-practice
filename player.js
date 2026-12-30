@@ -1,5 +1,5 @@
 import { audio, audioOutput, getMasterVolume, heardAt, leadOf, wake } from './sound.js';
-import { endSec, validCountIn } from './timing.js';
+import { beatSnapFraction, endSec, validCountIn } from './timing.js';
 
 const defaultLoop = { a: null, b: null, rate: 1, prepSec: 0 };
 const READY = 3; // 틈 없는 반복이 준비되기를 기다리는 가장 긴 시간(초)
@@ -29,7 +29,7 @@ export function beatMap(bars, beats, duration, tempo = false) {
       const i = Math.max(0, spans.findLastIndex(({ start }) => start <= time + 1e-6));
       const beat = (i + Math.min(1, Math.max(0, (time - spans[i].start) / spans[i].length))) * beats;
       // Safari가 멈춘 자리를 조금 다르게 알려 줘도 그 박을 빠뜨리지 않는다.
-      return Math.abs(beat - Math.round(beat)) < 0.03 ? Math.round(beat) : beat;
+      return Math.abs(beat - Math.round(beat)) < beatSnapFraction ? Math.round(beat) : beat;
     },
   };
 }
@@ -49,9 +49,13 @@ export function clickTimes(bars, beats, duration, split = 1, tempo = false) {
     // 0초에서 잘린 짧은 첫 마디는 다음 마디의 박 간격으로 뒤에서부터 센다.
     // BPM을 적은 곡은 첫 박을 조금만 당겨도 잘린 것이다.
     const length = end - start < (tempo ? next - 1e-6 : next * 0.9) ? next : end - start;
-    return Array.from({ length: count }, (_, n) => ({
-      time: end - length * (count - n) / count, beat: Math.floor(n / split), part: n % split, split, bar: i,
-    })).filter(({ time }) => time >= start - 1e-6);
+    const tolerance = Math.max(0.02, length / beats * beatSnapFraction);
+    return Array.from({ length: count }, (_, n) => {
+      const time = end - length * (count - n) / count;
+      const part = n % split;
+      const snap = part === 0 && time < start && start - time < tolerance;
+      return { time: snap ? start : time, beat: Math.floor(n / split), part, split, bar: i };
+    }).filter(({ time }) => time >= start - 1e-6);
   }));
 }
 
@@ -587,8 +591,9 @@ export function createPlayer(video, { onTime, onCount, onLead, onRate, onStart, 
     const last = plan && !mixed ? beatMap(plan.bars, plan.beats, video.duration).end : video.duration;
     const nearEnd = !hasRange() && video.currentTime > last - 0.05;
     const from = fromA ? loop.a : (plan ? nearEnd : video.ended) ? 0 : video.currentTime;
+    const leadFrom = nearEnd ? 0 : from;
     const lead = countIn && createMetronome && Number.isFinite(video.duration)
-      ? countIn(nearEnd ? 0 : from) : null;
+      ? countIn(plan && !mixed ? Math.max(leadFrom, plan.bars[0].start) : leadFrom) : null;
     const required = loop.requireLead && !continuing;
     if (required && getMasterVolume() === 0) return fail(leadVolumeHelp);
     if (required && !createMetronome) return fail(leadHelp);

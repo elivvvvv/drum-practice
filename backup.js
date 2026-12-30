@@ -1,4 +1,4 @@
-import { validateBundle } from './db.js';
+import { requireSourcePhotos, validateBundle } from './db.js';
 
 const MAGIC = 0x4452554d; // DRUM
 const VERSION = 1;
@@ -23,6 +23,7 @@ function validateBundles(bundles) {
 }
 
 export function pack(bundles) {
+  for (const bundle of bundles) requireSourcePhotos(bundle);
   validateBundles(bundles);
   const parts = [];
   let offset = 0;

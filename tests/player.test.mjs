@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { beatMap, clickTimes, createPlayer, mixVolumes } from '../player.js';
 import { audio, setMasterVolume } from '../sound.js';
+import { countIn, requiredCountIn } from '../timing.js';
 
 class FakeVideo extends EventTarget {
   duration = 20;
@@ -483,6 +484,44 @@ test('필수 카운트인을 못 치면 음악과 반복 기록을 시작하지 
   } finally {
     setMasterVolume(1);
   }
+});
+
+test('전주가 있는 곡은 메트로놈만 들을 때 0초·첫 마디·반복 모두 한 박 뒤에 들어간다', async (t) => {
+  loopParts(t);
+  const tempo = { bpm: 116, beats: 4 };
+  const bars = [{ start: 0.298, joinsNext: true }, { start: 2.367, end: 4.436 }];
+  const countsOff = [];
+  const starts = [];
+  const { player, video, timers, fireTimer, errors } = setup(t, undefined, {
+    createMetronome: () => ({
+      beat: 0,
+      setVolume() {}, setLoop() {}, stop() {},
+      follow({ clicks, anchor }) { countsOff.push({ clicks, anchor }); return true; },
+      start(options) { starts.push(options); return true; },
+    }),
+  });
+  player.setMetronome({ bars, ...tempo, split: 1, mixed: false, tempo: true });
+  for (const [from, range, required] of [[0, false, false], [0.298, false, false], [0, true, false], [0, false, true]]) {
+    player.setLoop({ a: range ? 0.298 : null, b: range ? 2.367 : null, rate: 1, prepSec: 0, requireLead: required });
+    video.current = from;
+    const playing = player.play((time) => required ? requiredCountIn(bars, time, video.duration, tempo)
+      : countIn(bars, tempo.beats, time, video.duration, tempo));
+    await flushEvents();
+    for (let i = 0; i < 10 && timers.size; i++) {
+      fireTimer();
+      await flushEvents();
+    }
+    await playing;
+    const { clicks, anchor } = countsOff.at(-1);
+    const first = starts.at(-1);
+    assert.equal(clicks.length, 4);
+    assert.equal(first.from, 0);
+    assert.ok(Math.abs(first.at - anchor.at - clicks.at(-1).time - 0.51725) < 1e-9);
+    player.pause();
+  }
+  assert.equal(countsOff.length, 4);
+  assert.equal(starts.length, 4);
+  assert.deepEqual(errors, []);
 });
 
 test('필수 카운트인은 음악만 모드에서도 재생할 때마다 한 번 치고 각 반복에서는 한 번도 치지 않는다', async (t) => {

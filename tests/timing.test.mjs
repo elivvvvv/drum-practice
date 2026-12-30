@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { barForPoint, countIn, barsForRange, buildBars, draftOf, endOf, endSec, fillStarts, firstFromTap, firstOf, lateBy, linesOf, measuredBpm, medianBpm, originalBpm, rampBarRange, rateForSpeed, requiredCountIn, saveDetectedFirst, shiftLines, stepTen, timeLines, validFirst, weakBars, weakSections } from '../timing.js';
 import { validateBundle } from '../db.js';
-import { clickTimes } from '../player.js';
+import { beatMap, clickTimes } from '../player.js';
 
 test('입력한 BPM은 반올림 전 원본을 기준으로 빠르기를 계산한다', () => {
   assert.equal(rateForSpeed(105, 120.4), 105 / 120.4);
@@ -207,8 +207,87 @@ test('못갖춘마디는 첫 마디만 짧고 나머지는 BPM 간격을 지킨�
   assert.equal(count.from, 0);
   const beats = (count.length + 1.46) / (step / 4);
   assert.ok(Math.abs(beats - Math.round(beats)) < 1e-9, '센 박이 둘째 마디 첫 박까지 이어진다');
+  near([count.length + clicks[0].time - count.times.at(-1)], [step / 4]);
   assert.equal(firstOf([{ start: 0 }, { start: step }], tempo), 0);
   assert.equal(firstOf([{ start: 0 }, { start: 1 }], null), 0);
+});
+
+test('Shine의 못갖춘마디와 정박에서 네 번 세고 바로 첫 본박을 친다', () => {
+  const tempo = { bpm: 116, beats: 4 };
+  const step = 0.51725;
+  const whole = step * 4;
+  for (const [start, length, firstClick, countLength] of [
+    [0, 1.36, 0.3255, 1.7435],
+    [0, 2 * step, 0, whole],
+    [0, whole, 0, whole],
+    [0, 2 * step + 0.01, 0.01, whole],
+    [0, 2 * step - 0.0005, 0, whole],
+    [0, whole - 0.05, step - 0.05, 3 * step + 0.05],
+    [0.298, whole, 0.298, 1.771],
+  ]) {
+    const duration = start + length + whole;
+    const bars = [{ start, joinsNext: true }, { start: start + length, end: duration }];
+    const lead = countIn(bars, 4, 0, duration, tempo);
+    const [click] = clickTimes(bars, 4, duration, 1, true);
+    assert.deepEqual(requiredCountIn(bars, 0, duration, tempo), lead);
+    assert.equal(lead.times.length, 4);
+    const actual = [...lead.times, lead.length, click.time, lead.length + click.time];
+    const expected = [0, step, 2 * step, 3 * step, countLength, firstClick, countLength + firstClick];
+    actual.forEach((time, i) => assert.ok(Math.abs(time - expected[i]) < 1e-9, `${time} / ${expected[i]}`));
+  }
+});
+
+test('0초 직전에 정박이 있으면 네 박을 다 세고 0초에 그 정박을 친다', () => {
+  const tempo = { bpm: 116, beats: 4 };
+  const step = 60 / tempo.bpm;
+  const duration = 10;
+  const lines = [line(0.1, null, 1), line(0.25, null, 1)];
+  for (const [first, beat] of [[-0.001, 0], [-0.01, 0], [-0.015, 0], [-step - 0.01, 1]]) {
+    const bars = buildBars(timeLines(lines, first, tempo), duration, 's', newId);
+    const lead = countIn(bars, tempo.beats, 0, duration, tempo);
+    const map = beatMap(bars, tempo.beats, duration, true);
+    assert.equal(lead.from, 0);
+    assert.equal(lead.times.length, tempo.beats);
+    assert.ok(Math.abs(lead.length - lead.times.at(-1) - step) < 1e-9, `첫 박 ${first}초`);
+    assert.equal(map.beat(0), beat);
+    assert.equal(map.time(beat), 0);
+    for (const split of [1, 2]) {
+      const [click] = clickTimes(bars, tempo.beats, duration, split, true);
+      assert.deepEqual([click.time, click.beat, click.part], [0, beat, 0]);
+    }
+  }
+});
+
+test('0초 직전에 쪼갠 박이 있어도 함께 듣는 첫 클릭은 다음 정박이다', () => {
+  const tempo = { bpm: 116, beats: 4 };
+  const step = 60 / tempo.bpm;
+  const duration = 10;
+  const lines = [line(0.1, null, 1), line(0.25, null, 1)];
+  const bars = buildBars(timeLines(lines, -step / 2 - 0.01, tempo), duration, 's', newId);
+  const [click] = clickTimes(bars, tempo.beats, duration, 2, true);
+  assert.deepEqual([click.beat, click.part], [1, 0]);
+  assert.ok(Math.abs(click.time - (step / 2 - 0.01)) < 1e-9);
+});
+
+test('0초 뒤에 시작하는 첫 마디는 둘째 줄을 당겨도 네 박을 다 센다', () => {
+  const tempo = { bpm: 116, beats: 4 };
+  const whole = 60 * tempo.beats / tempo.bpm;
+  const start = 0.298;
+  const duration = 10;
+  for (const shift of [0.01, 0.1]) {
+    const lines = [line(0.1, null, 1), { ...line(0.25, null, 1), nudge: -shift }, line(0.4, null, 1)];
+    const bars = buildBars(timeLines(lines, start, tempo), duration, 's', newId);
+    const lead = countIn(bars, tempo.beats, start, duration, tempo);
+    const step = (whole + shift) / tempo.beats;
+    assert.equal(lead.from, start);
+    assert.equal(lead.times.length, tempo.beats);
+    assert.ok(Math.abs(lead.length - lead.times.at(-1) - step) < 1e-9, `둘째 줄을 ${shift}초 당김`);
+    const map = beatMap(bars, tempo.beats, duration, true);
+    const click = clickTimes(bars, tempo.beats, duration, 1, true).find(({ bar }) => bar === 0);
+    assert.equal(map.beat(start), 0);
+    assert.equal(map.time(0), start);
+    assert.ok(Math.abs(click.time - start) < 1e-9);
+  }
 });
 
 test('8마디 쉼표 뒤 4마디씩 치면 자동으로 채운 줄도 120 BPM에서 한 마디가 2초다', () => {

@@ -24,6 +24,16 @@ function isLineCount(count) {
 const sourceIdsOf = (song) => song.printed?.sourceIds ?? [];
 const assetIdsOf = (song) => [...song.pageIds, ...song.mediaId == null ? [] : [song.mediaId], ...sourceIdsOf(song)];
 
+export class MissingSourceError extends Error {}
+
+export function requireSourcePhotos(bundle) {
+  const { song, assets } = bundle ?? {};
+  const ids = song?.printed?.sourceIds;
+  if (Array.isArray(ids) && Array.isArray(assets) && ids.some((id) => !assets.some((asset) => asset?.id === id))) {
+    throw new MissingSourceError(`「${song.title}」 곡의 원본 사진 파일이 없습니다.`);
+  }
+}
+
 function validatePrinted(song, assets, missingSources) {
   if (song.printed == null) return;
   const { sourceIds, pages, meter, bpm, beats } = song.printed;

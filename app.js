@@ -2,7 +2,7 @@ import { cancelDrill, cancelJob, drillSound, linesFromScore, runJob } from './au
 import { pack, rekey, unpack } from './backup.js';
 import { follow, steadyBpm } from './beat.js';
 import { applyChartFix, chartInkHistory, comparePrintedSheets, finishPrintedSheet, printedSheet, readSheetBatch, reflowChart, renderChartPages, renderSheetPages, replaceChartPages, replaceSheetPages, samePrintedNote, sheetBatches, sheetBundle, sheetIssues, sheetPageImages, sheetScore, undoChartFix, usePrintedReading } from './chart.js';
-import { openRepo } from './db.js';
+import { MissingSourceError, openRepo } from './db.js';
 import { barTicks, beatsOf, beatTicks, confirmBars, drillBundle, dropBar, LEAD, readDrills, removeNote, reviewBars, setNote, splitBeat, undoDrillEdit } from './drill.js';
 import { drawDrill, layoutDrill, noteAt, PRINTED_DURATIONS, printedTies, scoreBarAt, S } from './drill-score.js';
 import { classifyStroke, pairDiagonals, pencilInstrument, pencilPosition, rubbedHeads } from './pencil.js';
@@ -551,7 +551,10 @@ async function syncNow() {
         if (result.changed) await loadSongs();
       }
       if (result.failure) {
-        showSync(result.failure.name === 'QuotaExceededError' ? quotaMessage : '맞추지 못한 곡이 있습니다. 잠시 뒤 다시 시도합니다.', 'error');
+        const { failure } = result;
+        const message = failure instanceof MissingSourceError ? failure.message : failure.name === 'QuotaExceededError'
+          ? quotaMessage : '맞추지 못한 곡이 있습니다. 잠시 뒤 다시 시도합니다.';
+        showSync(message, 'error');
       } else showSync('✓ 연결한 기기에서 모두 같은 곡이 보입니다.', 'good');
     });
   } catch (error) {
@@ -2689,7 +2692,7 @@ async function applyDetectedFirst(first) {
       fillFrom = 0;
       if (saved.bars.length) {
         showPractice();
-        toast(message, () => startEdit('sync'), null, '고치기');
+        toast(message, () => startEdit('sync'), null, '첫 박 고치기');
       }
     }
   } catch (error) {
@@ -3614,7 +3617,7 @@ on('#sync-fill', 'click', async () => {
     ];
     cur.first = cur.lines[0].start;
     const weak = weakTail(found);
-    if (weak >= 0) toast(`${rest[weak].no}번째 줄부터 빠르기가 바뀌는 것 같습니다. 그 줄에서 [여기부터 다시 치기]를 누르세요.`);
+    if (weak >= 0) toast(`${rest[weak].no}번째 줄부터 빠르기가 바뀌는 것 같습니다. 그 줄에서 [${$('#sync-redo-line').textContent}]를 누르세요.`);
   } else {
     fillManualStarts();
     toast('박이 뚜렷하지 않아 친 빠르기로 채웠습니다.');
@@ -5822,8 +5825,8 @@ on('#prepare-backup', 'click', async () => {
     backupFile = new File([blob], '드럼-연습-백업.drum', { type: blob.type });
     $('#share-backup').hidden = false;
     showStatus(backupState, `곡 ${bundles.length}개를 담았습니다. [백업 파일 저장하기]를 눌러 주세요.`);
-  } catch {
-    showStatus(backupState, '백업을 만들지 못했습니다. 다시 시도해 주세요.', 'error');
+  } catch (error) {
+    showStatus(backupState, error instanceof MissingSourceError ? error.message : '백업을 만들지 못했습니다. 다시 시도해 주세요.', 'error');
   } finally {
     setBackupBusy(false);
   }
@@ -6289,6 +6292,7 @@ async function chainParts(group, run) {
       return { row: weakRows.length - 1, mark };
     }) : null;
     let from = 0, end, rate = 1, looper;
+    let timingBars, timingEnd;
     let bpm = target ?? song.tempo?.bpm;
     if (mode === 'click') {
       if (bpm == null) {
@@ -6315,6 +6319,11 @@ async function chainParts(group, run) {
       from = bars[0].start;
       end = endSec(savedBars, last, duration);
       if (choice.weak) bars[bars.length - 1] = { ...bars.at(-1), end };
+      if (last === 0 && from === 0 && savedBars[1]?.start === end) {
+        // 첫 마디만 재생해도 못갖춘마디의 박 간격은 다음 마디에서 잰다.
+        timingEnd = endSec(savedBars, 1, duration);
+        timingBars = [bars[0], { ...savedBars[1], end: timingEnd }];
+      }
     }
     if (!(Number.isFinite(end) && end > from && Number.isFinite(rate) && rate > 0)) throw new Error('연습 길이를 읽을 수 없습니다');
     const marks = choice.weak ? null : savedBars.slice(first, last + 1).map((bar) =>
@@ -6322,7 +6331,7 @@ async function chainParts(group, run) {
     const tempo = mode !== 'click' && first === 0 ? song.tempo : null;
     const weakName = choice.weak ? rangeName(range, numbers) : '';
     const pass = choice.weak ? passName(numbers, first) : '';
-    parts.push({ ...choice, bpm, beats, bars, from, end, rate, tempo, looper, papers, weakRows, weakPapers, weakName, pass, marks });
+    parts.push({ ...choice, bpm, beats, bars, from, end, rate, tempo, timingBars, timingEnd, looper, papers, weakRows, weakPapers, weakName, pass, marks });
   }
   return parts;
 }
@@ -6431,7 +6440,8 @@ function scheduleChainGroup(run, group, previous) {
   const first = group.parts[0];
   let when = Math.max(previous?.until ?? 0, context.currentTime + Math.max(0.3, leadOf(context)));
   if (!run.started) {
-    const { length, times } = countIn(first.bars, first.beats, first.from, first.end, first.tempo);
+    const { timingBars = first.bars, timingEnd = first.end } = first;
+    const { length, times } = countIn(timingBars, first.beats, first.from, timingEnd, first.tempo);
     run.count = times.length;
     const clicks = times.map((time, beat) => ({ time, beat, part: 0, split: 1 }));
     void run.counter.follow({ clicks, anchor: { at: when, a: 0, b: length, rate: first.rate, loop: false } })
@@ -6447,7 +6457,8 @@ function scheduleChainGroup(run, group, previous) {
     part.start = when;
     part.until = when += (part.end - part.from) / part.rate;
     if (group.metronome) {
-      for (const beat of clickTimes(part.bars, part.beats, part.end, click.split, Boolean(part.tempo))) {
+      const { timingBars = part.bars, timingEnd = part.end } = part;
+      for (const beat of clickTimes(timingBars, part.beats, timingEnd, click.split, Boolean(part.tempo))) {
         if (beat.time < part.from - 1e-6 || beat.time >= part.end - 1e-6) continue;
         clicks.push({ ...beat, time: part.start - group.start + (beat.time - part.from) / part.rate, bar: barOffset + beat.bar });
       }

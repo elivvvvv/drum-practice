@@ -1,5 +1,5 @@
 import { rekey } from './backup.js';
-import { validateBundle } from './db.js';
+import { requireSourcePhotos, validateBundle } from './db.js';
 
 // 모든 기기의 곡을 맥에 있는 서버와 맞춘다. 이 기기의 저장소가 늘 작업용 원본이고,
 // 곡마다 마지막으로 맞춘 내용(base)을 기억해 어느 쪽이 바뀌었는지 가린다.
@@ -20,6 +20,7 @@ async function hash(text) {
 
 // 빠르기와 반복 범위는 content에서 빼고, 약한 마디 위치는 악보 메모처럼 보존한다.
 export async function describeSong({ song, assets, bars }) {
+  requireSourcePhotos({ song, assets });
   const files = assets.map(({ id, mime, blob, size = blob.size }) => ({ id, mime, size }));
   const ordered = bars.toSorted((a, b) => (a.id < b.id ? -1 : 1));
   const { loop, ...rest } = song;
@@ -142,19 +143,20 @@ export async function syncSongs({ repo, connection, state, saveState, lock, skip
   }
 
   async function syncSong(id) {
+    const removing = state.removed.includes(id);
+    const bundle = !removing && local.has(id) ? await repo.load(id) : null;
+    const mine = bundle && await describeSong(bundle);
     // 저장은 됐는데 답만 못 받았던 곡
     if (remote[id] && state.sent[id]?.rev === remote[id]) setBase(id, state.sent[id]);
-    if (state.removed.includes(id)) return remove(id);
+    if (removing) return remove(id);
     const theirRev = remote[id];
-    if (!local.has(id)) {
+    if (!bundle) {
       // 직접 지운 기록이 없으면 이 기기에서 사라진 것이므로 다시 받는다.
       if (theirRev && theirRev !== deletedRev) return pull(id, await fetchSong(id));
       if (state.base[id]) setBase(id, null);
       return;
     }
     const base = state.base[id];
-    const bundle = await repo.load(id);
-    const mine = await describeSong(bundle);
     if (theirRev === mine.rev) {
       if (base?.rev !== mine.rev || base.content !== mine.content) setBase(id, mine);
       return;

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { pack, rekey, unpack } from '../backup.js';
+import { MissingSourceError } from '../db.js';
 import { wavOf } from '../drill-sound.js';
 
 test('WAV 드릴과 기존 곡을 함께 백업해 형식과 원본 소리를 복원한다', async () => {
@@ -81,6 +82,25 @@ test('DRUM 헤더와 한글 곡명, 악보 순서, 마디, 반복 설정, 원본
     }
   }
   assert.deepEqual(await unpack(pack([])), []);
+});
+
+test('원본 사진이 빠지면 곡 이름과 이유를 안내하고 전체 백업을 중단한다', async () => {
+  const healthy = bundle();
+  let id = 0;
+  const [missing] = rekey([healthy], () => `추가 ${++id}`);
+  missing.song.title = '원본이 없는 악보';
+  const sourceIds = ['source-a', 'source-b'];
+  const row = { crop: { x: 0, y: 0, w: 1, h: 0.2 }, bars: [{ src: 0, span: 1, symbol: '', signs: [], notes: [] }] };
+  missing.song.printed = { sourceIds, meter: '4/4', bpm: 120, beats: 4, pages: [[row], [row]] };
+  const sources = sourceIds.map((id) => ({ id, mime: 'image/jpeg', blob: new Blob(['사진'], { type: 'image/jpeg' }) }));
+  missing.assets.push(sources[0], undefined);
+  const snapshot = structuredClone(missing);
+  assert.throws(() => pack([healthy, missing]), {
+    constructor: MissingSourceError, message: '「원본이 없는 악보」 곡의 원본 사진 파일이 없습니다.',
+  });
+  assert.deepEqual(missing, snapshot);
+  missing.assets[missing.assets.length - 1] = sources[1];
+  assert.deepEqual((await unpack(pack([healthy, missing])))[1].song, missing.song);
 });
 
 test('원본은 읽지 않고 헤더와 JSON 조각만 읽는다', async () => {

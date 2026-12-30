@@ -36,6 +36,8 @@ export function endSec(bars, index, duration) {
   return endOf(bars, index, duration)?.sec ?? bars[index + 1]?.start ?? duration;
 }
 
+export const beatSnapFraction = 0.03;
+
 // 들어가기 전에 칠 한 마디. from에서 재생을 누르면 어디서(from), 얼마 동안(length), 언제(times) 치는지 곡 시각으로 준다.
 // 마디 가운데면 그 마디 처음부터 들어간다. 전주에서는 박이 이어지게 다음 박까지 남은 만큼 짧게 센다.
 export function countIn(bars, beats, from, duration, tempo = null) {
@@ -46,9 +48,12 @@ export function countIn(bars, beats, from, duration, tempo = null) {
   const whole = at === 0 && tempo && bars[1] ? endSec(bars, 1, duration) - bars[1].start : length;
   const step = Math.max(length, whole) / beats;
   if (!(step > 0)) return null;
-  if (at === 0 && length < whole - 1e-6) {
-    const wait = (step - length % step) % step;
-    return { from: from < start + length ? start : from, length: step * beats + (step - wait < 0.02 ? 0 : wait),
+  if (at === 0 && start === 0 && length < whole - 1e-6) {
+    let left = length % step;
+    if (left < 0.02 || step - left < Math.max(0.02, step * beatSnapFraction)) left = 0;
+    // 마지막 예비 박은 예약 구간이 끝나기 1ms보다 앞에 있어야 한다.
+    const leadLength = Math.max(step * beats - left, step * (beats - 1) + 0.002);
+    return { from: from < start + length ? start : from, length: leadLength,
       times: Array.from({ length: beats }, (_, i) => i * step) };
   }
   let left = at < 0 ? (start - from) % step : 0;
