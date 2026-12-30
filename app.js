@@ -4261,13 +4261,14 @@ function followPaper(now, time, portrait) {
   const { preview, rowOf, order } = paperView;
   let next;
   if (!portrait && player.playing && !hasLoop() && !picking && !choosing && time >= cur.bars[now].start) {
-    let last = now;
-    while (cur.bars[last + 1] && rowOf(last + 1) === rowOf(now)) last++;
-    const step = order.get(rowOf(last + 1)) - order.get(rowOf(now));
-    if ((step < 0 || step > 1) && hasBarTime(last + 1)) {
-      const end = endSec(cur.bars, last, video.duration);
-      const beat = (end - cur.bars[last].start) / (cur.tempo?.beats ?? 4);
-      if (end - time <= 4 * beat) next = last + 1;
+    // 돌아가기 두 마디 전부터 붙여 둔다. 갈 줄이 이미 다 보이면 붙이지 않는다.
+    for (let last = now; last <= now + 1 && cur.bars[last + 1]; last++) {
+      const step = order.get(rowOf(last + 1)) - order.get(rowOf(last));
+      if ((step < 0 || step > 1) && hasBarTime(last + 1)) {
+        const row = paperView.rows[order.get(rowOf(last + 1))];
+        if (preview?.next === last + 1 || row.top < sheet.scrollTop - 0.5 || row.bottom > sheet.scrollTop + paperView.height + 0.5) next = last + 1;
+        break;
+      }
     }
   }
   // 점프할 때 원본 줄은 방금까지 복사본이 있던 자리에서 올라온다.
