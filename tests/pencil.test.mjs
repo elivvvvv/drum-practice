@@ -60,8 +60,10 @@ test('locates rows, snaps to existing notes and follows each beat subdivision', 
 
 test('rubbing a head selects just that instrument of a shared tick', () => {
   const { x, y } = pointAt(layout.rows[0], 0, HEADS.kick);
-  assert.deepEqual(rubbedHeads(layout, { left: x - S, right: x + S, top: y - S, bottom: y + S }),
-    [{ bar: 0, tick: 0, names: ['kick'] }]);
+  const zigzag = [-.6, -.2, .2, .6].map((dy, i) => ({ x: x + (i % 2 ? S : -S), y: y + dy * S }));
+  assert.deepEqual(rubbedHeads(layout, { points: zigzag }), [{ bar: 0, tick: 0, names: ['kick'] }]);
+  // 비스듬히 그은 선의 바깥 사각형 안에만 있는 머리는 남는다.
+  assert.deepEqual(rubbedHeads(layout, { points: [{ x: x - S, y: y - 12 * S }, { x: x + 30 * S, y: y + S }] }), []);
 });
 
 test('a new printed note can share a tick or follow a longer printed duration', () => {
@@ -94,4 +96,13 @@ test('크게 그린 X와 동그라미', () => {
 
 test('흔들린 펜슬 톡은 선택이다', () => {
   assert.equal(classify([[0, 0], [0.4, 0.2], [0.1, 0.5], [0.5, 0.4]]).kind, 'tap');
+});
+
+test('납작한 왕복 획은 동그라미가 아니라 문지르기다', () => {
+  for (const h of [0, .15, .3]) assert.equal(classify([[0, 0], [3.5, h], [0, h / 2], [3.5, h], [0, 0]]).kind, 'scribble');
+});
+
+test('X의 자리는 두 획이 만나는 곳이다', () => {
+  const x = pairDiagonals(classify([[-1, -1], [5, 5]]), classify([[-1, 1], [1, -1]]));
+  assert.ok(Math.hypot(x.center.x, x.center.y) < .01);
 });

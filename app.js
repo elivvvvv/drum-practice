@@ -6897,11 +6897,13 @@ function applyPencil(stroke, started, ended) {
   const { symbol, notes } = drill.bars[bar];
   if (symbol) return drillSay('마디 반복이나 묶음 쉼표에는 음표를 넣을 수 없어요.', 'warning');
   const drum = pencilInstrument(gesture.kind, y);
-  const on = notes.find((note) => note.tick === tick)?.on ?? [];
+  const existing = notes.find((note) => note.tick === tick);
+  const on = existing?.on ?? [];
   if (on.includes(drum)) return drillSay(`이미 ${drumNames({ on: [drum] })} 음표가 있어요.`);
   editDrill((current) => {
     drillWork.selected = { bar, tick };
-    return setNote(current, bar, tick, { on: [...on, drum] });
+    // 읽기가 불확실했던 음표의 물음표는 악기를 더해도 남긴다.
+    return setNote(current, bar, tick, { on: [...on, drum], ...existing && { seen: existing.seen } });
   }, true, true);
   const { at } = drillWork;
   const number = chartEdit.sheet ? chartEdit.sheet[at].first + drill.bars.slice(0, bar).reduce((sum, item) => sum + item.span, 1)

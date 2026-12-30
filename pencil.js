@@ -39,10 +39,12 @@ export function classifyStroke(points) {
   const center = { x: (left + right) / 2, y: (top + bottom) / 2 };
   // 펜슬로 톡 치면 몇 px 흔들린다. 가장 먼저 본다.
   if (size < S) return { kind: 'tap', center };
+  // 납작한 획은 동그라미가 아니다. 왕복이면 문지르기다.
+  const flat = Math.min(width, height) < Math.max(0.6 * S, 0.35 * Math.max(width, height));
   if (Math.max(reversals(points, 'x'), reversals(points, 'y')) >= 3 &&
-      Math.abs(area) / 2 < width * height * 0.35) return { kind: 'scribble', left, right, top, bottom };
+      (flat || Math.abs(area) / 2 < width * height * 0.35)) return { kind: 'scribble', points };
   const reach = distance(start, end);
-  if (size <= 16 * S && reach <= size * 0.4 && length > size * 2) return { kind: 'o', center };
+  if (!flat && size <= 16 * S && reach <= size * 0.4 && length > size * 2) return { kind: 'o', center };
   const angle = Math.atan2(Math.abs(end.y - start.y), Math.abs(end.x - start.x)) * 180 / Math.PI;
   if (reach / length > 0.8 && angle >= 20 && angle <= 75 && length >= S && length <= 14 * S) {
     return { kind: 'diagonal', start, end, center, slope: Math.sign((end.x - start.x) * (end.y - start.y)) };
@@ -56,7 +58,12 @@ export function pairDiagonals(a, b) {
     (end.x - start.x) * (point.y - start.y) - (end.y - start.y) * (point.x - start.x);
   const crosses = side(a, b.start) * side(a, b.end) <= 0 && side(b, a.start) * side(b, a.end) <= 0;
   if (!crosses && distance(a.center, b.center) >= 0.8 * S) return null;
-  return { kind: 'x', center: { x: (a.center.x + b.center.x) / 2, y: (a.center.y + b.center.y) / 2 } };
+  // 획 길이가 달라도 눈에 보이는 교차점에 넣는다. 안 만났으면 두 중심의 가운데.
+  const from = side(b, a.start), to = side(b, a.end);
+  const t = from / (from - to);
+  return { kind: 'x', center: crosses && Number.isFinite(t)
+    ? { x: a.start.x + (a.end.x - a.start.x) * t, y: a.start.y + (a.end.y - a.start.y) * t }
+    : { x: (a.center.x + b.center.x) / 2, y: (a.center.y + b.center.y) / 2 } };
 }
 
 export function pencilInstrument(kind, y) {
@@ -92,11 +99,16 @@ export function pencilPosition(layout, drill, { x, y }) {
   return { bar, tick, y: (y - row.top) / S };
 }
 
-export function rubbedHeads(layout, { left, right, top, bottom }) {
-  const pad = 0.5 * S;
+// 펜슬이 실제로 지나간 선에서 가까운 머리만 지운다.
+export function rubbedHeads(layout, { points }) {
+  const near = (x, y) => points.some((b, i) => {
+    const a = points[Math.max(0, i - 1)];
+    const size = (b.x - a.x) ** 2 + (b.y - a.y) ** 2;
+    const t = size ? Math.min(1, Math.max(0, ((x - a.x) * (b.x - a.x) + (y - a.y) * (b.y - a.y)) / size)) : 0;
+    return Math.hypot(a.x + (b.x - a.x) * t - x, a.y + (b.y - a.y) * t - y) <= 0.8 * S;
+  });
   return layout.notes.flatMap(({ bar, tick, x, heads }) => {
-    if (x < left - pad || x > right + pad) return [];
-    const names = heads.filter(({ y }) => y >= top - pad && y <= bottom + pad).map(({ name }) => name);
+    const names = heads.filter(({ y }) => near(x, y)).map(({ name }) => name);
     return names.length ? [{ bar, tick, names }] : [];
   });
 }
