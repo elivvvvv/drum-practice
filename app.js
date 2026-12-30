@@ -4194,6 +4194,20 @@ function sizePaper(portrait) {
   return true;
 }
 
+// 돌아간 곳으로 넘어갈 때 화면이 휙 바뀌지 않게, 방금 보던 모습을 위에 얹고 천천히 걷는다.
+function dissolvePaper() {
+  if (reducedMotion?.matches) return;
+  const view = sheet.getBoundingClientRect(), at = paperView.stack.getBoundingClientRect();
+  const copy = paperView.stack.cloneNode(true);
+  for (const extra of copy.querySelectorAll('.hit-bar, .group-progress')) extra.remove();
+  Object.assign(copy.style, { position: 'absolute', left: `${at.left - view.left}px`, top: `${at.top - view.top}px`, width: `${at.width}px` });
+  const ghost = element('div', { className: 'paper-ghost' }, copy);
+  Object.assign(ghost.style, { left: `${view.left}px`, top: `${view.top}px`, width: `${view.width}px`, height: `${view.height}px` });
+  sheet.after(ghost);
+  ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 700, easing: 'ease-in-out', fill: 'forwards' })
+    .finished.then(() => ghost.remove(), () => ghost.remove());
+}
+
 // 돌아가는 곳을 알리는 파란 테두리
 function paperFrame(top, height, width) {
   const frame = element('div', { className: 'paper-frame' });
@@ -4264,10 +4278,10 @@ function paperAhead(index, time) {
   return { index: !paperSeek && cur.bars[next] && time >= cur.bars[index].start && left <= lead ? next : index, lead };
 }
 
-function scrollPaper(top, lead, from) {
+function scrollPaper(top, lead) {
   const animate = lead > 0;
-  if (animate && from === undefined && Math.abs(top - sheet.scrollTop) < 0.5) return;
-  const before = from ?? paperView.stack.getBoundingClientRect().top;
+  if (animate && Math.abs(top - sheet.scrollTop) < 0.5) return;
+  const before = paperView.stack.getBoundingClientRect().top;
   paperView.motion?.cancel();
   sheet.scrollTop = top;
   paperView.scrollTop = sheet.scrollTop;
@@ -4297,9 +4311,9 @@ function followPaper(now, time, portrait) {
       }
     }
   }
-  // 점프할 때 원본 줄은 방금까지 복사본이 있던 자리에서 올라온다.
-  const landing = player.playing && !paperSeek && !resized && preview?.next === now
-    ? preview.node.getBoundingClientRect().top + preview.inset : undefined;
+  // 붙여 둔 줄에서 원래 자리로 넘어가는 순간
+  const landing = player.playing && !paperSeek && !resized && preview?.next === now ? true : undefined;
+  if (landing !== undefined) dissolvePaper();
   const previewChanged = showPaperPreview(next, now, resized);
   // 돌아간 곳에 들어서면 테두리만 천천히 사라진다.
   if (landing !== undefined) {
@@ -4335,7 +4349,7 @@ function followPaper(now, time, portrait) {
     top, height: paperView.height, max, loop,
   });
   if (paperView.preview) target = Math.min(max, Math.max(target, Math.min(shownRow.top, paperView.preview.end - paperView.height)));
-  scrollPaper(target, resized || paperSeek ? 0 : ahead.lead, landing === undefined ? undefined : landing - shownRow.top);
+  scrollPaper(target, resized || paperSeek || landing !== undefined ? 0 : ahead.lead);
 }
 
 // 멈춰 있을 때 보이는 부분: 줄과 마디, 펜으로 쓴 것이 들어가는 만큼. 사진의 빈 여백은 뺀다.

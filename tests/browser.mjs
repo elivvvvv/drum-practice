@@ -4263,7 +4263,7 @@ async function continuousPaper() {
   const sheet = `document.querySelector('#sheet')`;
   const stack = `document.querySelector('.paper-stack')`;
   const scroll = () => run(`${sheet}.scrollTop`);
-  const animations = () => run(`${sheet}.getAnimations({ subtree: true }).length`);
+  const animations = () => run(`${stack}.getAnimations().length`); // 악보 움직임만. 테두리가 사라지는 것은 빼고 센다.
   const seen = () => run(`(() => {
     const s = ${sheet}.getBoundingClientRect();
     return [...${stack}.querySelectorAll('.hit-bar')].filter((n) => +n.dataset.num % 2 &&
@@ -4357,7 +4357,7 @@ async function continuousPaper() {
   await current(1);
   await still();
   assert.ok(Math.abs(await lineTop(1) - 10) <= 1, '도돌이표에서 원래 첫 줄로 돌아간다');
-  assert.equal(await run(`paperMotions.length`), 3);
+  assert.equal(await run(`paperMotions.length`), 2, '붙여 둔 줄에서 돌아갈 때는 밀지 않고 겹쳐서 바꾼다');
 
   await at(29.8);
   await current(3);
