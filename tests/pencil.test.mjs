@@ -127,3 +127,9 @@ test('흔들리거나 휘어진 X 획은 문지르기가 아니라 사선이다'
     if (shake < .2) assert.equal(classifyStroke(line).kind, 'diagonal');
   }
 });
+
+test('비스듬히 나아가는 지그재그도 문지르기다', () => {
+  // 오른쪽 위에서 왼쪽 아래로 세 번만 오간 획
+  const pass = [[0, 0], [-3, .5], [-1, 2.5], [-4, 3], [-2, 5]];
+  for (const n of [4, 5]) assert.equal(classify(pass.slice(0, n)).kind, 'scribble');
+});

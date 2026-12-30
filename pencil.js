@@ -3,19 +3,24 @@ import { LEADIN, S, TAIL } from './drill-score.js';
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
-function reversals(points, axis) {
-  let extreme = points[0][axis];
-  let direction = 0;
-  let count = 0;
-  for (const point of points) {
-    const delta = point[axis] - extreme;
-    if (Math.abs(delta) >= 0.7 * S && Math.sign(delta) !== direction) {
-      if (direction) count++;
-      direction = Math.sign(delta);
-      extreme = point[axis];
-    } else if (delta * direction > 0) extreme = point[axis];
+// 어느 방향으로 문질러도 잡히게 여덟 방향에서 오간 횟수를 재어 가장 큰 값을 쓴다.
+function reversals(points) {
+  let most = 0;
+  for (let k = 0; k < 8; k++) {
+    const cos = Math.cos(k * Math.PI / 8), sin = Math.sin(k * Math.PI / 8);
+    let extreme = points[0].x * cos + points[0].y * sin;
+    let direction = 0, count = 0;
+    for (const { x, y } of points) {
+      const at = x * cos + y * sin, delta = at - extreme;
+      if (Math.abs(delta) >= 0.7 * S && Math.sign(delta) !== direction) {
+        if (direction) count++;
+        direction = Math.sign(delta);
+        extreme = at;
+      } else if (delta * direction > 0) extreme = at;
+    }
+    most = Math.max(most, count);
   }
-  return count;
+  return most;
 }
 
 // 바깥 사각형 가운데를 중심으로 획이 돈 각도. 덜 닫히거나 겹쳐 그린 동그라미도 한 바퀴 가깝게 나온다.
@@ -35,16 +40,14 @@ export function classifyStroke(points) {
   if (!start) return null;
   const end = points.at(-1);
   let left = start.x, right = start.x, top = start.y, bottom = start.y;
-  let length = 0, area = 0;
+  let length = 0;
   for (let i = 1; i < points.length; i++) {
     const { x, y } = points[i];
     left = Math.min(left, x);
     right = Math.max(right, x);
     top = Math.min(top, y);
     bottom = Math.max(bottom, y);
-    const previous = points[i - 1];
-    length += distance(previous, points[i]);
-    area += (previous.x - start.x) * (y - start.y) - (previous.y - start.y) * (x - start.x);
+    length += distance(points[i - 1], points[i]);
   }
   const width = right - left, height = bottom - top;
   const size = Math.hypot(width, height);
@@ -55,10 +58,8 @@ export function classifyStroke(points) {
   // 실기의 작은 동그라미는 납작하고(2.8×1.1칸) 끝이 덜 만난다.
   if (Math.min(width, height) >= 0.4 * S && size <= 16 * S && reach <= size * 0.75 &&
       turned(points, center, size * 0.1) >= 1.5 * Math.PI) return { kind: 'o', center };
-  // 왕복이면 문지르기다. 흔들린 곧은 획은 길이가 짧아 빠진다.
-  const flat = Math.min(width, height) < Math.max(0.6 * S, 0.35 * Math.max(width, height));
-  if (Math.max(reversals(points, 'x'), reversals(points, 'y')) >= 3 && length > size * 2 &&
-      (flat || Math.abs(area) / 2 < width * height * 0.35)) return { kind: 'scribble', points };
+  // 두 번 이상 되돌아오면 문지르기다. X의 한 획은 되돌아오지 않는다.
+  if (reversals(points) >= 2) return { kind: 'scribble', points };
   const angle = Math.atan2(Math.abs(end.y - start.y), Math.abs(end.x - start.x)) * 180 / Math.PI;
   if (reach / length > 0.65 && angle >= 15 && angle <= 80 && reach >= S && reach <= 16 * S) {
     return { kind: 'diagonal', start, end, center, slope: Math.sign((end.x - start.x) * (end.y - start.y)) };
