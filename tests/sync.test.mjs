@@ -244,6 +244,29 @@ test('옛 동기화 기준이 남아 있어도 다른 기기에서 지운 약한
   }
 });
 
+test('v78 기준의 손대지 않은 곡은 다른 기기의 약한 마디 변경을 사본이나 재전송 없이 받는다', async (t) => {
+  const { server, mac, ipad, id } = await pair(t);
+  const mark = (x) => ({ song }) => { song.loop.weak = [{ page: 0, x, y: 0.05 }]; };
+  mac.edit(id, mark(0.25));
+  await mac.sync();
+  await ipad.sync();
+
+  const { rev, legacyContent } = await describeSong(await mac.repo.load(id));
+  for (const device of [mac, ipad]) device.state.base[id] = { rev, content: legacyContent };
+
+  mac.edit(id, mark(0.75));
+  await mac.sync();
+  const uploaded = server.songs.get(id);
+  assert.deepEqual(JSON.parse(uploaded).song.loop.weak, [{ page: 0, x: 0.75, y: 0.05 }]);
+  const fetch = t.mock.method(globalThis, 'fetch');
+  await ipad.sync();
+
+  assert.equal((await describeSong(await ipad.repo.load(id))).text, uploaded);
+  assert.deepEqual([...ipad.songs.keys()], [id]);
+  assert.deepEqual([...server.songs], [[id, uploaded]]);
+  assert.equal(fetch.mock.calls.some(({ arguments: [, { method }] }) => method === 'PUT'), false);
+});
+
 test('기기 저장소가 비워져도 지운 것으로 보지 않고 다시 받는다', async (t) => {
   const { mac, ipad, id } = await pair(t);
   ipad.songs.clear();
