@@ -8089,10 +8089,10 @@ async function pencil() {
   await compareClick('#drill-undo');
   await clickNote(0, 0);
   assert.deepEqual(await drums(), ['hihat', 'kick']);
-  // 이미 하이햇이 있으면 긴 사선도 그대로 둔다. v는 라이드, a는 크래시.
+  // 이미 하이햇이 있으면 긴 사선은 음표를 바꾸지 않는다. 가로줄은 라이드, a는 크래시.
   await at(0, 0, -.6, [[2.2, -2], [1.1, -1], [0, 0], [-1.1, 1], [-2.2, 2]]).then(write);
   assert.deepEqual(await drums(), ['hihat', 'kick']);
-  await at(0, 0, -.6, [[-.8, -1], [-.4, 0], [0, 1], [.4, 0], [.8, -1]]).then(write);
+  await at(0, 0, -.6, [[-1, 0], [0, 0], [1, 0]]).then(write);
   assert.equal((await drums()).includes('ride'), true);
   await compareClick('#drill-undo');
   await at(0, 0, -.6, [...Array.from({ length: 30 }, (_, i) => {

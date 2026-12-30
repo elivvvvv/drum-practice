@@ -116,29 +116,9 @@ function isLetterA(points) {
   return false;
 }
 
-// v: 가장 낮은 곳에서 갈라지는 두 획. 바닥이 둥글거나 다리 길이가 달라도, 끝이 조금 삐쳐도 받는다.
-// 사선 끝의 되돌아온 꼬리는 벌어지지 않고, ○는 두 다리가 휘어서 빠진다.
-function isVee(points) {
-  const at = points.reduce((low, point, i) => point.y > points[low].y ? i : low, 0);
-  const leg = (path) => {
-    const far = path.reduce((best, point, i) => distance(path[0], point) > distance(path[0], path[best]) ? i : best, 0);
-    const x = path[far].x - path[0].x, y = path[far].y - path[0].y, reach = Math.hypot(x, y);
-    let run = 0, flick = 0;
-    for (let i = 1; i < path.length; i++) {
-      const step = distance(path[i - 1], path[i]);
-      if (i <= far) run += step; else flick += step;
-    }
-    return { x, y, reach, good: reach >= 0.4 * S && reach / run > (reach < 1.2 * S ? 0.65 : 0.8) && flick <= reach * 0.35 };
-  };
-  const a = leg(points.slice(0, at + 1).reverse()), b = leg(points.slice(at));
-  if (!a.good || !b.good) return false;
-  const ratio = Math.min(a.reach, b.reach) / Math.max(a.reach, b.reach);
-  const open = Math.acos(Math.max(-1, Math.min(1, (a.x * b.x + a.y * b.y) / (a.reach * b.reach)))) * 180 / Math.PI;
-  return ratio >= 0.25 && open <= 135 && open >= (ratio >= 0.7 ? 14 : 22);
-}
-
 // 끝에서 살짝 되돌아온 꼬리는 떼고, 가장 멀리 간 데까지를 한 획으로 본다.
-function isSlash(points) {
+// 기울면 사선, 누우면 가로줄. 긋는 방향은 상관없고, 그 사이와 선 획은 고르지 않는다(유노의 사선은 29도 이상).
+function lineKind(points) {
   const start = points[0];
   const tip = points.reduce((best, point) => distance(start, point) > distance(start, best) ? point : best, start);
   const reach = distance(start, tip), last = points.indexOf(tip);
@@ -148,8 +128,9 @@ function isSlash(points) {
     if (i <= last) run += step; else tail += step;
   }
   const angle = Math.atan2(Math.abs(tip.y - start.y), Math.abs(tip.x - start.x)) * 180 / Math.PI;
-  return reach >= 0.5 * S && reach <= 16 * S && angle >= 15 && angle <= 80 &&
-    reach / run > (reach < S ? 0.85 : 0.65) && tail <= reach * 0.7;
+  if (reach < 0.5 * S || reach > 16 * S || angle > 75 || (angle > 18 && angle < 23) ||
+    reach / run <= (reach < S ? 0.85 : 0.65) || tail > reach * 0.7) return null;
+  return angle <= 18 ? 'dash' : 'slash';
 }
 
 export function classifyStroke(points) {
@@ -170,24 +151,25 @@ export function classifyStroke(points) {
   const size = Math.hypot(width, height);
   const center = { x: (left + right) / 2, y: (top + bottom) / 2 };
   // 펜슬로 톡 치면 몇 px 흔들린다. 반 칸 넘게 곧게 그었으면 작은 사선이다.
-  if (size < S) return { kind: isSlash(points) ? 'slash' : 'tap', center };
+  if (size < S) return { kind: lineKind(points) ?? 'tap', center };
   const reach = distance(start, end);
   // 꼬리가 길게 나가도 음표 자리는 앞쪽 고리로 잡는다.
   if (size <= 16 * S && (isMyA(points) || isLetterA(points))) return { kind: 'a', center: boxOf(points.slice(0, Math.ceil(points.length * 0.6))).center };
-  if (size <= 16 * S && isVee(points)) return { kind: 'v', center };
   // 실기의 작은 동그라미는 납작하고(2.8×1.1칸) 끝이 덜 만난다.
   const round = Math.min(width, height) >= 0.4 * S && size <= 16 * S ? Math.abs(turned(points, center, size * 0.1)) : 0;
-  if (round >= 2 * Math.PI || (round >= 1.5 * Math.PI && reach <= size * 0.75)) return { kind: 'o', center };
+  // v처럼 뾰족한 획은 안쪽 넓이가 사각형의 절반뿐이다.
+  if ((round >= 2 * Math.PI || (round >= 1.5 * Math.PI && reach <= size * 0.75)) && areaOf(points) >= width * height * 0.6) return { kind: 'o', center };
   // 두 번 이상 되돌아오면 문지르기다. 사선은 되돌아오지 않는다.
   if (reversals(points) >= 2) return { kind: 'scribble', points };
-  return isSlash(points) ? { kind: 'slash', center } : null;
+  const kind = lineKind(points);
+  return kind && { kind, center };
 }
 
 export function pencilInstrument(kind, y) {
   // 손으로 그리면 몇 px 빗나가므로 자주 쓰는 스네어·하이햇 자리를 넓게 잡는다.
   if (kind === 'o') return y < 0.6 ? 'tom1' : y < 1.15 ? 'tom2' : y < 2.1 ? 'snare' : y < 3 ? 'floor' : 'kick';
   if (kind === 'a') return 'crash';
-  if (kind === 'v') return 'ride';
+  if (kind === 'dash') return 'ride';
   // 사선은 오선 위면 하이햇, 오선 안이면 림, 오선 아래면 발 하이햇. 오선은 0~4칸이고 줄에 걸친 획은 바깥으로 본다.
   if (y < 0.25) return 'hihat';
   return y <= 3.75 ? 'rim' : 'hihat_pedal';

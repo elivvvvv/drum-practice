@@ -7185,7 +7185,7 @@ function erasePencil(gesture) {
 function applyPencil(stroke) {
   const gesture = classifyStroke(stroke);
   if (gesture?.kind === 'tap') return selectScoreAt(gesture.center);
-  if (!gesture) return drillSay('사선(/), v, ɑ, ○ 또는 지그재그로 그려 주세요.', 'warning');
+  if (!gesture) return drillSay('/, ―, ɑ, ○ 또는 지그재그로 그려 주세요.', 'warning');
   if (gesture.kind === 'scribble') {
     erasePencil(gesture);
     return;

@@ -14,14 +14,14 @@ test('classifies imperfect circles, diagonals, scribbles and taps', () => {
   assert.equal(classify([[-1, -1], [-.4, -.3], [.3, .2], [1, .8]]).kind, 'slash');
   assert.equal(classify([[-1, -1], [1, -.7], [-1, -.3], [1, 0], [-1, .3], [1, .6]]).kind, 'scribble');
   assert.equal(classify([[0, 0], [.15, .12], [.01, .02], [.1, .1]]).kind, 'tap');
-  assert.equal(classify([[0, 0], [1, .12], [.94, .1], [2, 0], [1.9, -.1], [3, .2]]), null);
+  assert.equal(classify([[0, 0], [1, .12], [.94, .1], [2, 0], [1.9, -.1], [3, .2]]).kind, 'dash');
 });
 
 test('uses head heights for circles and shapes for cymbals', () => {
   for (const name of ['tom1', 'tom2', 'snare', 'floor', 'kick']) assert.equal(pencilInstrument('o', HEADS[name]), name);
   assert.deepEqual([-6, -.3, .1, .5, 2, 3.5, 4.2, 6].map((y) => pencilInstrument('slash', y)),
     ['hihat', 'hihat', 'hihat', 'rim', 'rim', 'rim', 'hihat_pedal', 'hihat_pedal']);
-  for (const y of [-3, -.6, 2]) assert.deepEqual([pencilInstrument('v', y), pencilInstrument('a', y)], ['ride', 'crash']);
+  for (const y of [-3, -.6, 2]) assert.deepEqual([pencilInstrument('dash', y), pencilInstrument('a', y)], ['ride', 'crash']);
 });
 
 const note = (tick, ...on) => ({ tick, on });
@@ -173,17 +173,14 @@ test('유노가 아이패드에서 그은 획', () => {
   assert.deepEqual(seen, recorded.map(([kind]) => kind));
 });
 
-// 손으로 그린 듯 흔들린 v와 a. 난수 대신 정해진 떨림을 쓴다.
+// 손으로 그린 듯 흔들린 a. 난수 대신 정해진 떨림을 쓴다.
 const shaky = (pairs) => classify(pairs.map(([x, y], i) => [x + .05 * Math.sin(i * 7.3), y + .05 * Math.cos(i * 5.1)]));
 const lineTo = (from, to, n = 12) => Array.from({ length: n }, (_, i) => from.map((v, k) => v + (to[k] - v) * i / (n - 1)));
 const ring = (from, to, start, turn, n = 40) => Array.from({ length: n }, (_, i) => {
   const r = from + (to - from) * i / (n - 1), a = start + turn * i / (n - 1);
   return [r * Math.cos(a), r * Math.sin(a)];
 });
-test('v는 라이드, a는 크래시이고 ○와 섞이지 않는다', () => {
-  for (const [w, h] of [[.6, 1.5], [1, 2], [2, 4]]) {
-    assert.equal(shaky([...lineTo([0, 0], [w, h]), ...lineTo([w, h], [2.2 * w, -.1 * h])])?.kind, 'v', `${w}x${h}`);
-  }
+test('a는 크래시이고 ○와 섞이지 않는다', () => {
   for (const size of [1.2, 2, 4]) {
     for (const [open, foot, tail] of [[1.8, 1, 0], [2, 1.2, .3], [1.6, .9, .4]]) {
       const loop = ring(size, size, -.7, -open * Math.PI);
@@ -207,16 +204,13 @@ test('유노의 a는 크기가 달라지거나 조금 흔들려도 a다', () => 
   }
 });
 
-test('다리 길이가 다르거나 바닥이 둥글거나 끝이 삐친 v', () => {
-  const vees = [
-    [[0, 0], [.5, 1.6], [1.6, .6]], // 오른쪽이 짧다
-    [[0, 0], [.6, 1.2], [1.8, -1]], // 오른쪽이 길다
-    [[0, 0], [.4, 1], [.8, 1.2], [1.2, 1], [1.7, -.1]], // 둥근 바닥
-    [[0, 0], [.35, .8], [.8, 0]], // 작다
-    [[-.2, .1], [0, 0], [.7, 2], [1.5, .1], [1.9, .2]], // 양 끝 삐침
-  ];
-  for (const vee of vees) {
-    const drawn = vee.slice(1).flatMap((to, i) => lineTo(vee[i], to, 8).slice(i ? 1 : 0));
-    assert.equal(classify(drawn)?.kind, 'v', JSON.stringify(vee));
+test('가로줄은 라이드, 어중간하거나 선 획과 v는 음표가 아니다', () => {
+  const at = (degrees, length) => shaky(lineTo([0, 0], [length * Math.cos(degrees * Math.PI / 180), length * Math.sin(degrees * Math.PI / 180)]))?.kind;
+  for (const length of [1.2, 3, 8]) {
+    for (const degrees of [0, 6, 174, 180, 186, 354]) assert.equal(at(degrees, length), 'dash', `${degrees}도 ${length}칸`);
+    for (const degrees of [30, 45, 60, 120, 150, 210, 240, 300, 330]) assert.equal(at(degrees, length), 'slash', `${degrees}도 ${length}칸`);
+    for (const degrees of [82, 90, 98, 270]) assert.equal(at(degrees, length), undefined, `${degrees}도 ${length}칸`);
   }
+  assert.equal(at(20.5, 8), undefined);
+  assert.equal(shaky([...lineTo([0, 0], [1, 2]), ...lineTo([1, 2], [2.2, 0])]), null);
 });
