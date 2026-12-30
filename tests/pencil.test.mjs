@@ -83,3 +83,11 @@ test('a new printed note can share a tick or follow a longer printed duration', 
   validateBundle(after);
   assert.equal(after.song.printed.pages[0][0].bars[0].notes[0].dur, 96);
 });
+
+// 악보가 작게 보여도 손에 편한 크기(지름 60px쯤)로 그린 것을 알아본다.
+test('크게 그린 X와 동그라미', () => {
+  const at = (x, y) => ({ x: x * S, y: y * S });
+  const circle = Array.from({ length: 25 }, (_, i) => at(5 * Math.cos(i / 24 * 2 * Math.PI), 5 * Math.sin(i / 24 * 2 * Math.PI)));
+  assert.equal(classifyStroke(circle).kind, 'o');
+  assert.equal(classifyStroke([at(0, 0), at(4, 4), at(8, 8)]).kind, 'diagonal');
+});

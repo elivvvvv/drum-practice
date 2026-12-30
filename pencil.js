@@ -9,7 +9,7 @@ function reversals(points, axis) {
   let count = 0;
   for (const point of points) {
     const delta = point[axis] - extreme;
-    if (Math.abs(delta) >= 0.3 * S && Math.sign(delta) !== direction) {
+    if (Math.abs(delta) >= 0.4 * S && Math.sign(delta) !== direction) {
       if (direction) count++;
       direction = Math.sign(delta);
       extreme = point[axis];
@@ -40,9 +40,9 @@ export function classifyStroke(points) {
   if (Math.max(reversals(points, 'x'), reversals(points, 'y')) >= 3 &&
       Math.abs(area) / 2 < width * height * 0.35) return { kind: 'scribble', left, right, top, bottom };
   const reach = distance(start, end);
-  if (size >= 0.5 * S && size <= 7 * S && reach <= size * 0.4 && length > size * 2) return { kind: 'o', center };
+  if (size >= 0.5 * S && size <= 16 * S && reach <= size * 0.4 && length > size * 2) return { kind: 'o', center };
   const angle = Math.atan2(Math.abs(end.y - start.y), Math.abs(end.x - start.x)) * 180 / Math.PI;
-  if (reach / length > 0.8 && angle >= 20 && angle <= 75 && length >= 0.5 * S && length <= 6 * S) {
+  if (reach / length > 0.8 && angle >= 20 && angle <= 75 && length >= 0.5 * S && length <= 14 * S) {
     return { kind: 'diagonal', start, end, center, slope: Math.sign((end.x - start.x) * (end.y - start.y)) };
   }
   return size < 0.4 * S ? { kind: 'tap', center } : null;
