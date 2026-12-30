@@ -91,6 +91,21 @@ function isVee(points) {
   return open >= 25 && open <= 120;
 }
 
+// 끝에서 살짝 되돌아온 꼬리는 떼고, 가장 멀리 간 데까지를 한 획으로 본다.
+function isSlash(points) {
+  const start = points[0];
+  const tip = points.reduce((best, point) => distance(start, point) > distance(start, best) ? point : best, start);
+  const reach = distance(start, tip), last = points.indexOf(tip);
+  let run = 0, tail = 0;
+  for (let i = 1; i < points.length; i++) {
+    const step = distance(points[i - 1], points[i]);
+    if (i <= last) run += step; else tail += step;
+  }
+  const angle = Math.atan2(Math.abs(tip.y - start.y), Math.abs(tip.x - start.x)) * 180 / Math.PI;
+  return reach >= 0.5 * S && reach <= 16 * S && angle >= 15 && angle <= 80 &&
+    reach / run > (reach < S ? 0.85 : 0.65) && tail <= reach * 0.7;
+}
+
 export function classifyStroke(points) {
   const start = points[0];
   if (!start) return null;
@@ -108,8 +123,8 @@ export function classifyStroke(points) {
   const width = right - left, height = bottom - top;
   const size = Math.hypot(width, height);
   const center = { x: (left + right) / 2, y: (top + bottom) / 2 };
-  // 펜슬로 톡 치면 몇 px 흔들린다. 가장 먼저 본다.
-  if (size < S) return { kind: 'tap', center };
+  // 펜슬로 톡 치면 몇 px 흔들린다. 반 칸 넘게 곧게 그었으면 작은 사선이다.
+  if (size < S) return { kind: isSlash(points) ? 'slash' : 'tap', center };
   const reach = distance(start, end);
   if (size <= 16 * S && isLetterA(points)) return { kind: 'a', center };
   if (size <= 16 * S && isVee(points)) return { kind: 'v', center };
@@ -118,16 +133,7 @@ export function classifyStroke(points) {
   if (round >= 2 * Math.PI || (round >= 1.5 * Math.PI && reach <= size * 0.75)) return { kind: 'o', center };
   // 두 번 이상 되돌아오면 문지르기다. 사선은 되돌아오지 않는다.
   if (reversals(points) >= 2) return { kind: 'scribble', points };
-  // 끝에서 살짝 되돌아온 꼬리는 떼고, 가장 멀리 간 데까지를 한 획으로 본다.
-  const tip = points.reduce((best, point) => distance(start, point) > distance(start, best) ? point : best, start);
-  const straight = distance(start, tip);
-  let run = 0;
-  for (let i = 1; i <= points.indexOf(tip); i++) run += distance(points[i - 1], points[i]);
-  const angle = Math.atan2(Math.abs(tip.y - start.y), Math.abs(tip.x - start.x)) * 180 / Math.PI;
-  if (straight / run > 0.65 && length - run <= straight * 0.7 && angle >= 15 && angle <= 80 && straight >= S && straight < 4 * S) {
-    return { kind: 'slash', center };
-  }
-  return null;
+  return isSlash(points) ? { kind: 'slash', center } : null;
 }
 
 export function pencilInstrument(kind, y) {
