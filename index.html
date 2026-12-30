@@ -222,10 +222,7 @@
           <h2 id="practice-title" tabindex="-1"></h2>
           <small class="best" id="practice-best" hidden></small>
         </div>
-        <div class="seg" role="group" aria-label="보기">
-          <button type="button" id="view-page">악보</button>
-          <button type="button" id="view-weak">약한 부분</button>
-        </div>
+        <button type="button" id="weak-only">약한 마디만 치기</button>
         <button type="button" id="add-audio" aria-haspopup="dialog" hidden>음원 넣기</button>
         <button type="button" id="open-fix" aria-haspopup="dialog">고치기</button>
       </header>
@@ -525,6 +522,26 @@
   <video id="video" playsinline preload="metadata" aria-label="곡 영상" hidden></video>
   <div id="toast" role="status" hidden><span></span><button type="button" hidden>되돌리기</button></div>
 
+  <dialog class="ask" id="bar-menu" aria-labelledby="bar-menu-heading">
+    <header class="ask-head">
+      <button type="button" class="ask-close" id="close-bar-menu" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+      <h2 id="bar-menu-heading" tabindex="-1" autofocus></h2>
+    </header>
+    <div class="stack" id="bar-actions">
+      <p id="bar-memo-view" hidden></p>
+      <button type="button" id="bar-weak">약한 마디로 지정</button>
+      <button type="button" id="bar-loop">이 마디 반복</button>
+      <button type="button" id="bar-loop-off" hidden>반복 끄기</button>
+      <button type="button" id="bar-memo">메모</button>
+      <button type="button" id="bar-ramp">점점 빠르게 반복<small></small></button>
+    </div>
+    <form class="stack" id="bar-memo-form" hidden>
+      <label for="bar-memo-text">마디 메모</label>
+      <textarea id="bar-memo-text" rows="3" maxlength="200"></textarea>
+      <button type="submit" id="bar-memo-save">저장</button>
+      <p id="bar-memo-state" class="error" role="status"></p>
+    </form>
+  </dialog>
   <dialog class="ask" id="fix-dialog" aria-labelledby="fix-heading">
     <header class="ask-head">
       <button type="button" class="ask-close" id="close-fix" aria-label="닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>

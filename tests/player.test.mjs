@@ -453,6 +453,77 @@ test('쉬는 마디 설정은 재생용 메트로놈에만 가고 들어가기 �
   await playing;
 });
 
+test('필수 카운트인을 못 치면 음악과 반복 기록을 시작하지 않는다', async (t) => {
+  loopParts(t);
+  let starts = 0;
+  const priming = [];
+  const { player, video, errors, counts, timers, fireTimer } = setup(t, undefined, {
+    onStart: () => starts++,
+    createMetronome: () => ({ setVolume() {}, stop() {}, follow: () => false }),
+  });
+  t.mock.method(video, 'play', async () => { priming.push(video.muted); });
+  player.setLoop({ ...loop, requireLead: true });
+  await player.play();
+  assert.match(errors.at(-1), /마디 길이/);
+  const lead = () => ({ from: 2, length: 1, times: [0, 0.25, 0.5, 0.75] });
+  const playing = player.play(lead);
+  await flushEvents();
+  if ([...timers.values()].some(({ ms }) => ms === 10)) fireTimer();
+  await playing;
+  assert.match(errors.at(-1), /메트로놈 소리/);
+  assert.deepEqual(priming, [true]);
+  assert.equal(player.playing, false);
+  assert.equal(starts, 0);
+  assert.ok(counts.every((count) => count === 0));
+  setMasterVolume(0);
+  try {
+    await player.play(lead);
+    assert.match(errors.at(-1), /전체 음량이 0/);
+    assert.deepEqual(priming, [true]);
+  } finally {
+    setMasterVolume(1);
+  }
+});
+
+test('필수 카운트인은 음악만 모드에서도 재생할 때마다 한 번 치고 각 반복에서는 한 번도 치지 않는다', async (t) => {
+  loopParts(t);
+  const countsOff = [];
+  let volume;
+  const { player, video, frame, counts, errors, timers, fireTimer } = setup(t, undefined, {
+    createMetronome: () => ({
+      setVolume(loud) { volume = loud; },
+      stop() {},
+      follow({ clicks }) { countsOff.push({ clicks, volume }); return true; },
+    }),
+  });
+  player.setLoop({ ...loop, b: 3, requireLead: true, ramp: { every: 1, step: 0.15, max: 1 } });
+  const lead = () => ({ from: 2, length: 1, times: [0, 0.25, 0.5, 0.75] });
+  const start = async () => {
+    const playing = player.play(lead);
+    await flushEvents();
+    for (let i = 0; i < 10 && timers.size; i++) {
+      fireTimer();
+      await flushEvents();
+    }
+    await playing;
+    video.finishSeek();
+  };
+  await start();
+  assert.equal(countsOff.length, 1);
+  assert.deepEqual(countsOff[0].clicks.map(({ time }) => time), lead().times);
+  assert.ok(countsOff[0].volume > 0);
+  frame(3);
+  video.finishSeek();
+  await flushEvents();
+  assert.equal(counts.at(-1), 1);
+  assert.equal(video.playbackRate, 0.85);
+  assert.equal(countsOff.length, 1);
+  player.pause();
+  await start();
+  assert.equal(countsOff.length, 2);
+  assert.deepEqual(errors, []);
+});
+
 test('연습 기록은 재생 시작, 직접 옮긴 자리, 저절로 끝난 때를 구분한다', async (t) => {
   const events = [];
   const { player, video } = setup(t, undefined, {

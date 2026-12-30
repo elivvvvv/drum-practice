@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { countIn, barsForRange, buildBars, draftOf, endOf, endSec, fillStarts, firstFromTap, firstOf, lateBy, linesOf, measuredBpm, medianBpm, originalBpm, rateForSpeed, saveDetectedFirst, shiftLines, stepTen, timeLines, validFirst, weakBars, weakSections } from '../timing.js';
+import { barForPoint, countIn, barsForRange, buildBars, draftOf, endOf, endSec, fillStarts, firstFromTap, firstOf, lateBy, linesOf, measuredBpm, medianBpm, originalBpm, rampBarRange, rateForSpeed, requiredCountIn, saveDetectedFirst, shiftLines, stepTen, timeLines, validFirst, weakBars, weakSections } from '../timing.js';
 import { validateBundle } from '../db.js';
 import { clickTimes } from '../player.js';
 
@@ -31,6 +31,33 @@ test('±10은 10단위로 올리거나 내리고 양 끝에서 멈춘다', () =>
 function bar(id, start, { end = null, joinsNext = true } = {}) {
   return { id, start, end, joinsNext };
 }
+
+test('메모 위치는 연주 회차와 상관없이 악보의 같은 칸에 있다', () => {
+  const cell = { pageId: 'p', x: 0.2, y: 0.3, w: 0.3, h: 0.1 };
+  const bars = [{ ...cell, start: 0 }, { ...cell, start: 5 }];
+  const point = { page: 0, x: 0.3, y: 0.35 };
+  assert.equal(barForPoint(bars, ['p'], point), 0);
+  assert.equal(barForPoint(bars, ['p'], { ...point, page: 1 }), -1);
+  assert.equal(barForPoint(bars, ['p'], { ...point, y: 0.8 }), -1);
+  assert.deepEqual(weakBars(bars, ['p'], [point, point]), [0]);
+});
+
+test('가속 범위는 시작 바로 앞의 재생 가능한 마디만 포함한다', () => {
+  const available = (i) => i >= 0 && i !== 2;
+  const range = { first: 5, last: 8 };
+  for (const [index, first, last] of [[6, 4, 8], [9, 8, 9], [0, 0, 0], [3, 3, 3]]) {
+    assert.deepEqual(rampBarRange(index, range, available), {
+      base: index === 6 ? range : { first: index, last: index }, bars: { first, last },
+    });
+  }
+});
+
+test('필수 카운트인은 첫 마디에서 BPM 없이 세고, 길이를 알 수 없으면 BPM을 사용한다', () => {
+  const bars = [bar('a', 0, { end: 1 })];
+  assert.deepEqual(requiredCountIn(bars, 0, 1, null), { from: 0, length: 1, times: [0, 0.25, 0.5, 0.75] });
+  assert.deepEqual(requiredCountIn(bars, 0, 0, { bpm: 120, beats: 3 }), { from: 0, length: 1.5, times: [0, 0.5, 1] });
+  assert.equal(requiredCountIn(bars, 0, 0, null), null);
+});
 
 test('이어진 마지막 두 마디의 시작 간격으로 끝을 추정한다', () => {
   const bars = [bar('a', 10), bar('b', 12)];

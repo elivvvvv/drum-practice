@@ -44,6 +44,10 @@ test('DRUM 헤더와 한글 곡명, 악보 순서, 마디, 반복 설정, 원본
   original.song.score = { lines: [line] };
   original.bars = line.cells.map((cell, i) => ({ ...original.bars[0], ...cell, id: `bar-${i}`,
     start: 10 + i, end: i === 2 ? 14.3 : null, joinsNext: i < 2 }));
+  original.song.loop.weak = [{ page: 0, x: 0.3, y: 0.25 }];
+  original.song.barMemos = [{ page: 0, x: 0.3, y: 0.25, text: '킥 주의' }];
+  const strokes = [{ color: '#430001', points: [[0.25, 0.25, 0.05]] }];
+  original.song.notes = { p2: strokes };
   let id = 0;
   const [second] = rekey([bundle()], () => `추가 ${++id}`);
   second.song.title = '두 번째 곡';
@@ -60,6 +64,9 @@ test('DRUM 헤더와 한글 곡명, 악보 순서, 마디, 반복 설정, 원본
   assert.equal(restored.length, 2);
   const [grouped, rekeyed] = rekey(restored, () => `복원 ${++id}`);
   assert.deepEqual(grouped.song.score.lines, [{ ...line, pageId: grouped.song.pageIds[0] }]);
+  assert.deepEqual(grouped.song.barMemos, original.song.barMemos);
+  assert.deepEqual(grouped.song.loop, original.song.loop);
+  assert.deepEqual(grouped.song.notes[grouped.song.pageIds[0]], strokes);
   assert.equal(rekeyed.song.scoreView, 'page');
   for (const [index, expected] of [original, second].entries()) {
     const { song, bars, assets } = restored[index];

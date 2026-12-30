@@ -4,7 +4,7 @@ import test from 'node:test';
 import { chartBundle, finishPrintedSheet, layoutChart, printedSheet, readChart, readSheetBatch, replaceChartPages, replaceSheetPages, sheetBundle, sheetScore } from '../chart.js';
 import { validateBundle } from '../db.js';
 import { wavOf } from '../drill-sound.js';
-import { syncSongs, SyncError } from '../sync.js';
+import { describeSong, syncSongs, SyncError } from '../sync.js';
 
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 const DELETED = '{"deleted":true}';
@@ -222,6 +222,28 @@ test('고친 것과 지운 것이 전달된다', async (t) => {
   assert.deepEqual([mac.songs.size, ipad.songs.size, mac.state.removed.length], [0, 0, 0]);
 });
 
+test('옛 동기화 기준이 남아 있어도 다른 기기에서 지운 약한 마디 곡이 되살아나지 않는다', async (t) => {
+  for (const syncBeforeDelete of [false, true]) {
+    const { server, mac, ipad, id } = await pair(t);
+    mac.edit(id, ({ song }) => { song.loop.weak = [{ page: 0, x: 0.25, y: 0.05 }]; });
+    await mac.sync();
+    await ipad.sync();
+    const { rev, content, legacyContent } = await describeSong(await ipad.repo.load(id));
+    assert.notEqual(legacyContent, content);
+    ipad.state.base[id] = { rev, content: legacyContent };
+    if (syncBeforeDelete) {
+      await ipad.sync();
+      assert.deepEqual(ipad.state.base[id], { rev, content });
+      ipad.edit(id, setRate(0.8));
+    }
+    mac.remove(id);
+    await mac.sync();
+    await ipad.sync();
+    assert.equal(ipad.songs.has(id), false);
+    assert.equal(server.songs.get(id), DELETED);
+  }
+});
+
 test('기기 저장소가 비워져도 지운 것으로 보지 않고 다시 받는다', async (t) => {
   const { mac, ipad, id } = await pair(t);
   ipad.songs.clear();
@@ -257,6 +279,36 @@ test('양쪽에서 마디를 다르게 고치면 둘 다 남긴다', async (t) =
   assert.equal(mac.songs.get(id).bars[0].start, 0.1);
   const copy = [...mac.songs.values()].find(({ song }) => song.id !== id);
   assert.equal(copy.bars[0].start, 0.2);
+});
+
+test('메모를 올리고 지울 때 다른 기기의 배속 변경으로 사라지지 않는다', async (t) => {
+  const { mac, ipad, id } = await pair(t);
+  const memo = { page: 0, x: 0.25, y: 0.05, text: '마지막 킥' };
+  mac.edit(id, setRate(0.85));
+  ipad.edit(id, ({ song }) => { song.barMemos = [memo]; });
+  for (const device of [mac, ipad, mac]) await device.sync();
+  assert.deepEqual(mac.songs.get(id).song.barMemos, [memo]);
+  assert.deepEqual(mac.titles(), ['곡']);
+  mac.edit(id, ({ song }) => { song.barMemos[0].text = '왼발부터'; });
+  await mac.sync();
+  await ipad.sync();
+  assert.equal(ipad.songs.get(id).song.barMemos[0].text, '왼발부터');
+  ipad.edit(id, ({ song }) => { song.barMemos = []; });
+  await ipad.sync();
+  await mac.sync();
+  assert.deepEqual(mac.songs.get(id).song.barMemos, []);
+});
+
+test('다른 기기에서 새 메모와 약한 마디를 고치면 충돌 사본에 두 변경을 보존한다', async (t) => {
+  const { mac, ipad, id } = await pair(t);
+  const point = { page: 0, x: 0.25, y: 0.05 };
+  const memo = { ...point, text: '왼손' };
+  mac.edit(id, ({ song }) => { song.barMemos = [memo]; });
+  ipad.edit(id, ({ song }) => { song.loop.weak = [point]; });
+  for (const device of [mac, ipad, mac]) await device.sync();
+  assert.deepEqual(mac.songs.get(id).song.barMemos, [memo]);
+  const copy = [...mac.songs.values()].find(({ song }) => song.id !== id);
+  assert.deepEqual(copy.song.loop.weak, [point]);
 });
 
 test('반복 기호가 있는 곡도 전달되고 사본의 악보를 가리킨다', async (t) => {

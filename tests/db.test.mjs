@@ -77,6 +77,20 @@ test('약한 마디는 곡의 쪽 순번과 쪽 안의 좌표만 받는다', () 
   }
 });
 
+test('마디 메모는 선택 필드이며 유효한 좌표와 200자 이하의 글을 받는다', () => {
+  const entry = bundle();
+  const point = { page: 1, x: 0, y: 1, text: '<b>왼손</b>' };
+  for (const memos of [undefined, [], [point]]) {
+    entry.song.barMemos = memos;
+    assert.doesNotThrow(() => validateBundle(entry));
+  }
+  const invalid = [{ page: 2 }, { x: NaN }, { y: 1.1 }, { text: '  ' }, { text: 3 }, { text: '가'.repeat(201) }];
+  for (const memos of [null, point, [null], ...invalid.map((change) => [{ ...point, ...change }])]) {
+    entry.song.barMemos = memos;
+    assert.throws(() => validateBundle(entry), /마디 메모/);
+  }
+});
+
 test('줄의 마디 수는 초안과 반복 악보에서 1~64 정수만 허용한다', () => {
   const entry = bundle();
   const line = { pageId: 'p1', x: 0, y: 0, w: 1, h: 0.1, count: 64 };

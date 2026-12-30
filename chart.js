@@ -3,7 +3,7 @@ import { barTicks, beatsOf, METERS, readBar } from './drill.js';
 import { drawDrill, layoutDrill, PRINTED_DURATIONS, printedTies } from './drill-score.js';
 import { linesFromScore } from './autofill.js';
 import { problemOf } from './repeats.js';
-import { splitBox, weakBars } from './timing.js';
+import { barForPoint, barPoint, splitBox } from './timing.js';
 
 const ROWS_PER_PAGE = 8;
 const MAX_SONG_BYTES = 4 * 1024 * 1024;
@@ -337,16 +337,18 @@ export function chartInkHistory(history, previousIds, pageIds) {
   });
 }
 
+export function moveChartPoints(points, previousBars, previousIds, bars, pageIds) {
+  const byId = new Map(bars.map((bar) => [bar.id, bar]));
+  return points?.map((point) => {
+    const bar = byId.get(previousBars[barForPoint(previousBars, previousIds, point)]?.id);
+    if (!bar || !pageIds.includes(bar.pageId)) throw new Error('약한 마디나 메모의 위치를 옮길 수 없습니다. 악보를 다시 확인해 주세요.');
+    return { ...point, ...barPoint(bar, pageIds) };
+  });
+}
+
 export function chartLoopForPages(loop, previousBars, previousIds, bars, pageIds) {
   if (!loop.weak?.length) return loop;
-  const byId = new Map(bars.map((bar) => [bar.id, bar]));
-  const weak = weakBars(previousBars, previousIds, loop.weak).flatMap((i) => {
-    const bar = byId.get(previousBars[i].id);
-    if (!bar) return [];
-    const { pageId, x, y, w, h } = bar;
-    return [{ page: pageIds.indexOf(pageId), x: x + w / 2, y: y + h / 2 }];
-  });
-  return { ...loop, weak };
+  return { ...loop, weak: moveChartPoints(loop.weak, previousBars, previousIds, bars, pageIds) };
 }
 
 export function replaceChartPages({ song, assets, bars }, chart, pages) {
@@ -369,6 +371,7 @@ export function replaceChartPages({ song, assets, bars }, chart, pages) {
       ...song, chart, pageIds,
       score: { ...song.score, lines },
       loop: reflowed ? chartLoopForPages(song.loop, bars, song.pageIds, next, pageIds) : song.loop,
+      ...reflowed && song.barMemos && { barMemos: moveChartPoints(song.barMemos, bars, song.pageIds, next, pageIds) },
       ...song.draft && { draft: moveLines(song.draft) },
       ...song.notes && { notes: Object.fromEntries(Object.entries(song.notes).map(([id, strokes]) => [moveId(id), strokes])) },
     },

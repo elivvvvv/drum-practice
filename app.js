@@ -18,7 +18,7 @@ import { cropStaff, editScan, lineCrop, scorePageCanvas, staffJpegs } from './sc
 import { barRuns, cellsOf, expand, groupsOf, hasMarks, orderText, playedGroups, printedBars, problemOf, redrawRows, repeatPasses } from './repeats.js';
 import { boxFrom, defaultLineCount, insertLine, lineAt, MIN_LINE_HEIGHT, MIN_LINE_WIDTH, moveBox, moveLines, overlaps, paperLayout, splitFits, splitLines, paperScroll, pointAt, resizeBox, resizeLines } from './score.js';
 import { syncSongs, SyncError } from './sync.js';
-import { barsForRange, buildBars, countIn, draftOf, endSec, fillBefore, fillStarts, firstFromTap, firstOf, lateBy, linesOf, lowestFirst, lowestNext, measuredBpm, medianBpm, nextUntimedLine, originalBpm, pageForTime, rateForSpeed, saveDetectedFirst, shiftLines, splitBox, stepTen, timeLines, validFirst, weakBars, weakSections } from './timing.js';
+import { barForPoint, barPoint, barsForRange, buildBars, countIn, draftOf, endSec, fillBefore, fillStarts, firstFromTap, firstOf, lateBy, linesOf, lowestFirst, lowestNext, measuredBpm, medianBpm, nextUntimedLine, originalBpm, pageForTime, rampBarRange, rateForSpeed, requiredCountIn, saveDetectedFirst, shiftLines, splitBox, stepTen, timeLines, validFirst, weakBars, weakSections } from './timing.js';
 import { ANALYSIS_FPS, analyzeAudio, createWaveform } from './waveform.js';
 import { downloadBackingTrack, isDrillLink, isYouTubeLink, parseConnectionCode, searchYoutube } from './youtube.js';
 
@@ -222,7 +222,7 @@ function settleToast() {
   settle = null;
   return commit?.();
 }
-function toast(message, undo, commit, label = '되돌리기') {
+function toast(message, undo, commit, label = '되돌리기', duration = undo ? 8000 : 4000) {
   void settleToast();
   const button = $('#toast button');
   $('#toast span').textContent = message;
@@ -235,7 +235,7 @@ function toast(message, undo, commit, label = '되돌리기') {
   };
   settle = commit;
   $('#toast').hidden = false;
-  toastTimer = setTimeout(settleToast, undo ? 8000 : 4000);
+  toastTimer = setTimeout(settleToast, duration);
 }
 
 /* ---------- 곡 목록 ---------- */
@@ -251,6 +251,7 @@ function markTab(id) {
 }
 
 function showScreen(id) {
+  if (id !== 'practice') closeBarMenu();
   fillJob = null;
   speedEdit = grip = null;
   waveform?.hide();
@@ -457,7 +458,9 @@ function goHome() {
   cur = step = null;
   syncStart = null;
   picking = null;
-  choosing = false;
+  weakOnly = choosing = false;
+  weakReturn = null;
+  menuLoop = null;
   weakAt = weakRound = sheetPage = 0;
   weakPicked = weakParts = [];
   const back = hubTab === 'drills' ? 'drills' : 'home';
@@ -573,7 +576,11 @@ function setNum(input, value) {
 let grip = null; // 끌거나 꾹 누르는 손. 화면이나 곡이 바뀌면 버린다.
 let tapped = null; // 방금 짧게 누른 숫자 { pad, at }
 const resetMessage = '처음 값으로 바꿨습니다.';
-document.addEventListener('pointerdown', ({ target }) => { if (!tapped?.pad.contains(target)) tapped = null; }, true);
+document.addEventListener('pointerdown', (event) => {
+  if (!tapped?.pad.contains(event.target)) tapped = null;
+  if (barHold && event.pointerId !== barHold.id) cancelBarHold(true);
+  if (event.isPrimary && !event.button && (heldPointer?.released || heldPointer?.id === event.pointerId)) heldPointer = null;
+}, true);
 // iPad는 막대의 빈 곳을 누르면 손을 뗀 뒤에 input을 낸다.
 document.addEventListener('input', ({ target }) => { if (target.type !== 'range') tapped = null; }, true);
 
@@ -955,6 +962,10 @@ function refresh(event) {
 const mediaRefresh = ['play', 'pause', 'durationchange', 'loadedmetadata'];
 for (const type of mediaRefresh) video.addEventListener(type, refresh);
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (barMenu.open && !$('#bar-memo-form').hidden) cancelBarHold(true);
+    else closeBarMenu();
+  }
   if (document.hidden && medleyResume) {
     medleyResume = false;
     refresh();
@@ -3671,6 +3682,12 @@ function cancelEdit() {
 
 on('#open-fix', 'click', () => {
   player?.pause();
+  if (menuLoop) {
+    menuLoop = rampRate = null;
+    setPracticeLoop(playerLoop());
+    updateControls();
+    updateTime();
+  }
   const chart = Boolean(cur.song?.chart);
   const printed = Boolean(cur.song?.printed);
   $('#fix-chart').hidden = !chart && !printed;
@@ -3689,6 +3706,8 @@ on('#fix-sync', 'click', () => startEdit('sync'));
 /* ---------- 연습 ---------- */
 let picking = null; // 반복할 마디를 고르는 중이면 {anchor, edge}
 let choosing = false;
+let weakOnly = false;
+let weakReturn = null;
 let weakAt = 0;
 let weakRound = 0;
 let weakPicked = [];
@@ -3699,6 +3718,7 @@ let sheetPortrait;
 let currentBar = -1;
 let barNumbers = [];
 let printed = [];
+let barMemos = new Map();
 let practicePasses = new Map();
 let paperView;
 let paperParts;
@@ -3714,7 +3734,10 @@ const sheetPager = $('#sheet-pager');
 const playToggle = $('#play-toggle');
 const speed = $('#speed');
 let speedEdit = null;
-const views = [['#view-page', 'page'], ['#view-weak', 'weak']];
+const weakOnlyButton = $('#weak-only');
+const barMenu = $('#bar-menu');
+let barTarget = null;
+let menuLoop = null; // 마디 메뉴의 평속 반복 또는 앞 마디를 포함한 가속 범위
 const loopOptionsKey = 'drum-practice.loop-options';
 const savedLoopOptions = readLocal(loopOptionsKey);
 let neighbors = savedLoopOptions?.neighbors === true;
@@ -3790,7 +3813,7 @@ function tick() {
   tickedAt = now;
   showChain();
   if (document.hidden) return;
-  if (cur && !practice.hidden && !medleyLoad && player?.playing) note(practiceEntry(), sec, 0);
+  if (cur && !practice.hidden && !medleyLoad && player?.playing && !(menuLoop?.range && player.counting)) note(practiceEntry(), sec, 0);
   else if (chain?.at >= 0) note(chainEntry(chain.parts[chain.at]), sec, 0);
   else if (preview && currentDrill() && !chartEdit) {
     const drill = currentDrill();
@@ -3801,7 +3824,7 @@ function tick() {
   } else loops = 0;
 }
 
-function setPracticeLoop(loop) {
+function setPracticeLoop(loop, reset = false) {
   const range = loop.a !== null && loop.b !== null && loop.a < loop.b ? loop : null;
   if (range?.a !== practiceRange?.a || range?.b !== practiceRange?.b) lapRate = null;
   if (range || medley) wholeRate = null;
@@ -3810,7 +3833,7 @@ function setPracticeLoop(loop) {
     if (lapRate !== null) lapRate = Math.min(lapRate, loop.rate);
     if (wholeRate !== null) wholeRate = Math.min(wholeRate, loop.rate);
   }
-  player.setLoop(loop);
+  player.setLoop(loop, reset);
 }
 
 function showLead(beat) {
@@ -3855,31 +3878,35 @@ function displayTime() {
   return (displayHistory.findLast((sample) => sample.at <= at - delay.ms) ?? displayHistory[0]).time;
 }
 
-const viewOf = () => cur.media && (medley || cur.loop.view === 'weak') ? 'weak' : 'page';
-const weakView = () => viewOf() === 'weak' && !choosing;
+const viewOf = () => cur.media && (medley || weakOnly) ? 'weak' : 'page';
+const weakView = () => viewOf() === 'weak' && !choosing && Boolean(weakParts.length);
 const onPaper = () => viewOf() === 'page' || choosing;
 
+const effectiveLoop = () => menuLoop?.range ? { ...cur.loop, ...menuLoop.range } : cur.loop;
 const hasLoop = () => {
-  const { a, b } = cur.loop;
+  const { a, b } = effectiveLoop();
   return viewOf() !== 'weak' && a !== null && b !== null && a < b;
 };
+const activeRamp = () => hasLoop() && (menuLoop ? Boolean(menuLoop.range) : ramp.on);
 const betweenBars = (a, b = a) => ({ first: Math.min(a, b), last: Math.max(a, b) });
+const savedRange = () => cur.loop.a !== null && cur.loop.b !== null
+  ? barsForRange(cur.bars, cur.loop.a, cur.loop.b, video.duration) : null;
 const loopRange = () => picking ? (picking.anchor === null ? null : betweenBars(picking.anchor, picking.edge ?? picking.anchor))
-  : hasLoop() ? barsForRange(cur.bars, cur.loop.a, cur.loop.b, video.duration) : null;
+  : hasLoop() ? (menuLoop?.bars ?? savedRange()) : null;
 const pickedRange = ({ first, last }) => neighbors
   ? { first: hasBarTime(first - 1) ? first - 1 : first, last: hasBarTime(last + 1) ? last + 1 : last }
   : { first, last };
 
 function playerLoop() {
-  const loop = { ...cur.loop, prepSec: 0 };
-  if (!ramp.on || !hasLoop()) {
+  const loop = { ...effectiveLoop(), prepSec: 0 };
+  if (!activeRamp()) {
     rampRate = null;
     rampDone = false;
   }
   if (choosing) return { ...loop, a: null, b: null };
-  if (ramp.on && hasLoop()) {
+  if (activeRamp()) {
     rampRate ??= ramp.start / 100;
-    return { ...loop, rate: rampRate, ramp: { every: ramp.every, step: ramp.step / 100, max: 1 } };
+    return { ...loop, rate: rampRate, ramp: { every: ramp.every, step: ramp.step / 100, max: 1 }, requireLead: Boolean(menuLoop?.range) };
   }
   if (!weakView()) return loop;
   const range = ({ first, last }) => ({ a: cur.bars[first].start, b: durationKnown() ? endSec(cur.bars, last, video.duration) : null });
@@ -3954,15 +3981,19 @@ on('#weak-all', 'click', () => {
 });
 
 function showPractice(time) {
+  closeBarMenu();
   void settleToast();
   step = null;
   cur.edit = false;
   hidePen();
   picking = null;
+  weakOnly = choosing = false;
+  weakReturn = null;
+  menuLoop = null;
   weakAt = weakRound = sheetPage = 0;
   layoutWeak(cur.loop.weak ?? []);
   choosing = viewOf() === 'weak' && !weakParts.length;
-  $('#practice .seg').hidden = !cur.media || Boolean(medley);
+  weakOnlyButton.hidden = !cur.media || Boolean(medley);
   $('#open-fix').hidden = Boolean(medley) || (!cur.media && !cur.song.printed);
   $('#open-fix').disabled = false;
   $('#add-audio').hidden = Boolean(cur.media);
@@ -4001,9 +4032,21 @@ function layoutPractice() {
   layoutLines(cur);
   barNumbers = cur.lines.flatMap(({ nums }) => nums);
   printed = printedBars(cur.written, barNumbers, cur.bars);
+  layoutBarMemos();
   practicePasses = repeatPasses(cur.written, cur.lines, printed);
   paperParts = null;
   shown = null;
+}
+
+function layoutBarMemos() {
+  barMemos = new Map();
+  for (const memo of cur.song.barMemos ?? []) {
+    const index = barForPoint(cur.bars, cur.song.pageIds, memo);
+    if (index < 0) continue;
+    const num = barNumbers[index];
+    const before = barMemos.get(num);
+    barMemos.set(num, before ? `${before}\n${memo.text}` : memo.text);
+  }
 }
 
 const lineOfBar = (index) => cur.lines.findLastIndex(({ first }) => first <= index);
@@ -4028,13 +4071,28 @@ function headAt(bars, time) {
 }
 
 function hitBar(bar, box, num, index) {
-  const hit = element('button', { type: 'button', className: 'hit-bar', ariaLabel: `${num}번 마디` });
+  const hit = element('button', { type: 'button', className: 'hit-bar' });
   Object.assign(hit.dataset, { bar: index, num });
   Object.assign(hit.style, {
     left: `${((bar.x - box.x) / box.w) * 100}%`, width: `${(bar.w / box.w) * 100}%`,
     top: `${((bar.y - box.y) / box.h) * 100}%`, height: `${(bar.h / box.h) * 100}%`,
   });
+  decorateBar(hit);
+  if (barMenu.open && barTarget?.num === num) hit.classList.add('held');
   return hit;
+}
+
+function decorateBar(hit) {
+  const num = Number(hit.dataset.num);
+  hit.classList.toggle('is-weak', printed[num - 1]?.positions.some((i) => weakPicked.includes(i)) ?? false);
+  const text = barMemos.get(num);
+  const label = hit.querySelector('.bar-memo');
+  if (!text) label?.remove();
+  else if (label) {
+    if (label.textContent !== text) label.textContent = text;
+  }
+  else hit.append(element('span', { className: 'bar-memo', textContent: text, ariaHidden: 'true' }));
+  hit.ariaLabel = `${num}번 마디${hit.classList.contains('is-weak') ? ', 약한 마디' : ''}${text ? `, 메모 ${text}` : ''}`;
 }
 
 function rangeName({ first, last }, numbers = barNumbers) {
@@ -4366,6 +4424,7 @@ function pageCrop({ id, ratio }) {
 }
 
 function drawSheet(first, split, portrait) {
+  cancelBarHold(true);
   shown = first;
   sheetPortrait = portrait;
   sheet.classList.toggle('whole', onPaper());
@@ -4415,6 +4474,7 @@ function markLoop() {
   const preview = pull && pull.song === cur ? pull.weak : null;
   sheet.classList.toggle('pick', choosing || Boolean(picking));
   for (const hit of sheet.querySelectorAll('.hit-bar')) {
+    decorateBar(hit);
     const index = Number(hit.dataset.bar);
     // 악보 보기에서는 반복 구간을 고르는 동안에만 파랗게 칠한다.
     hit.classList.toggle('in', choosing ? preview?.has(index) ?? weakPicked.includes(index) : Boolean(picking) && inside.has(Number(hit.dataset.num)));
@@ -4479,6 +4539,8 @@ function updateControls() {
   const ready = durationKnown();
   const rate = currentRate();
   const tip = $('#tip');
+  weakOnlyButton.disabled = viewOf() === 'page' && (!ready || !weakParts.some(playableWeakPart));
+  weakOnlyButton.textContent = weakOnly ? '악보로 돌아가기' : '약한 마디만 치기';
   scrub.max = ready ? video.duration : 0;
   scrub.classList.toggle('unseen', viewOf() === 'weak');
   scrub.disabled = viewOf() === 'weak' || !ready;
@@ -4504,7 +4566,6 @@ function updateControls() {
   $('#click-toggle').ariaPressed = clickMode !== 'music';
   $('#click-toggle').disabled = !ready;
   loop.classList.toggle('sel', choosing || Boolean(picking) || hasLoop());
-  for (const [id, view] of views) $(id).ariaPressed = viewOf() === view;
   tip.classList.remove('order');
   if (choosing) {
     tip.textContent = '약한 마디를 누르거나 끌어서 고르세요.';
@@ -4531,28 +4592,38 @@ function updateControls() {
   tip.textContent = picking
     ? name ? `${name}를 골랐습니다.${preview ? ` ${preview}를 반복합니다.` : name.includes('→') ? '' : ' 더 누르면 넓어집니다.'}`
       : `반복할 마디를 누르거나 ${paperView ? '옆으로' : '쭉'} 끄세요.`
-    : name ? `${name} 반복 중${ramp.on ? ` · ${ramp.every}번마다 ${ramp.step}% 빠르게` : ''}` : hasLoop() ? `${cur.loop.a.toFixed(1)}–${cur.loop.b.toFixed(1)}초 반복 중` : '';
+    : name ? `${name} 반복 중${activeRamp() ? ` · ${ramp.every}번마다 ${ramp.step}% 빠르게` : ''}`
+      : hasLoop() ? `${cur.loop.a.toFixed(1)}–${cur.loop.b.toFixed(1)}초 반복 중`
+        : !ready ? '' : weakOnlyButton.disabled ? '마디를 꾹 눌러 약한 마디를 지정하세요.' : '마디를 꾹 누르면 메뉴가 열립니다.';
 }
 
-async function setLoop(changes) {
+async function setLoop(changes, menu = null) {
   const song = cur;
-  const loop = song.loop = { ...song.loop, prepSec: 0, ...changes };
-  setPracticeLoop(playerLoop());
-  if ('view' in changes) shown = null;
+  const previous = { menuLoop, rampRate, rampDone };
+  const rangeChange = 'a' in changes || 'b' in changes;
+  const patch = 'weak' in changes ? changes : { prepSec: 0, ...changes };
+  const loop = song.loop = { ...song.loop, ...patch };
+  if (rangeChange) {
+    menuLoop = menu;
+    rampRate = null;
+    rampDone = false;
+  }
+  if (!('weak' in changes)) setPracticeLoop(playerLoop(), Boolean(menu));
   updateControls();
   updateTime();
   if (onPaper()) markLoop();
   try {
-    let saved = loop;
-    if (song.song.chart || song.song.printed) saved = await repo.saveChartLoop(song.id, { prepSec: 0, ...changes }, song.bars, song.song.pageIds);
-    else await repo.savePractice(song.id, song.bars, loop);
-    song.song.loop = loop;
+    const saved = await repo.saveChartLoop(song.id, patch, song.bars, song.song.pageIds);
+    song.song.loop = saved;
     const item = songs.find(({ song: record }) => record.id === song.id);
     if (item) item.song.loop = saved;
     renderWeakAll();
+    if ('weak' in changes) renderPracticeLists();
     scheduleSync();
   } catch (error) {
     if (cur === song && song.loop === loop) {
+      if (menu?.range) player.pause();
+      ({ menuLoop, rampRate, rampDone } = previous);
       song.loop = song.song.loop;
       layoutWeak(song.loop.weak ?? []);
       weakAt = weakRound = 0;
@@ -4578,7 +4649,7 @@ function setRate(rate) {
 }
 
 function seek(time) {
-  if (hasLoop() && (time < cur.loop.a || time >= cur.loop.b)) void setLoop({ a: null, b: null });
+  if (hasLoop() && !insideLoop(time)) void setLoop({ a: null, b: null });
   const playing = player.playing;
   paperSeek = true;
   player.seek(time);
@@ -4594,27 +4665,37 @@ function finishPicking() {
     markLoop();
     return;
   }
-  const { first, last } = pickedRange(range);
+  applyBarRange(pickedRange(range));
+}
+
+function barRangeTimes({ first, last }) {
+  if (!hasBarTime(first) || !hasBarTime(last)) return null;
   const a = cur.bars[first].start;
+  const b = Math.min(video.duration, endSec(cur.bars, last, video.duration));
+  return a < b ? { a, b } : null;
+}
+
+function applyBarRange(range, menu) {
+  const times = barRangeTimes(range);
+  if (!times) return noBarTime(barNumbers[range.first]);
+  const a = menu?.range?.a ?? times.a;
   sheetPage = pageAtTime(a);
-  rampRate = null;
-  void setLoop({ a, b: Math.min(video.duration, endSec(cur.bars, last, video.duration)) });
+  void setLoop(times, menu);
   player.seek(a);
 }
 
 function weakPoint(index, pageIds) {
-  const { pageId, x, y, w, h } = cur.bars[index];
   // 줄이나 박자를 고친 뒤에도 찾을 수 있게 쪽 순번과 마디 가운데를 저장한다.
-  return { page: pageIds.indexOf(pageId), x: x + w / 2, y: y + h / 2 };
+  return barPoint(cur.bars[index], pageIds);
 }
 
 function toggleWeak(index) {
   const pageIds = cur.pages.map(({ id }) => id);
   const points = cur.loop.weak ?? [];
   const point = weakPoint(index, pageIds);
-  const first = weakPicked.includes(index) ? index : weakBars(cur.bars, pageIds, [point])[0];
+  const first = barForPoint(cur.bars, pageIds, point);
   const weak = weakPicked.includes(first)
-    ? points.filter((saved) => weakBars(cur.bars, pageIds, [saved])[0] !== first)
+    ? points.filter((saved) => barForPoint(cur.bars, pageIds, saved) !== first)
     : [...points, point];
   saveWeakSelection(weak);
 }
@@ -4652,7 +4733,41 @@ function moveWeak(at) {
   if (moved) markWeakCard(true);
 }
 
+const playableWeakPart = ({ first, last }) => Boolean(barRangeTimes({ first, last }));
+
+function enterWeak(at) {
+  layoutWeak(cur.loop.weak ?? []);
+  const part = at === undefined ? weakParts.find(playableWeakPart) : weakParts[at];
+  if (!part || !durationKnown() || !playableWeakPart(part)) return toast('재생할 약한 마디가 없습니다.');
+  weakParts = weakParts.filter(playableWeakPart);
+  player.pause();
+  weakReturn = { time: player.time, page: shown === 'paper' ? pageAtTime() : sheetPage };
+  picking = null;
+  menuLoop = null;
+  weakOnly = true;
+  choosing = false;
+  weakRound = 0;
+  shown = null;
+  moveWeak(weakParts.indexOf(part));
+}
+
+function leaveWeak() {
+  player.pause();
+  weakOnly = choosing = false;
+  const loop = playerLoop();
+  const repeat = hasLoop();
+  const time = repeat ? loop.a : weakReturn.time;
+  sheetPage = repeat ? pageAtTime(time) : weakReturn.page;
+  weakReturn = null;
+  shown = null;
+  setPracticeLoop(loop);
+  player.seek(time);
+  updateControls();
+  updateTime();
+}
+
 function finishChoosing() {
+  weakParts = weakParts.filter(playableWeakPart);
   if (!weakParts.length) return;
   choosing = false;
   weakRound = 0;
@@ -4664,18 +4779,25 @@ on('#back-to-songs', 'click', () => closeLoadedSong(goHome()));
 // 누를 때마다 한 마디를 치고 들어간다. 반복과 다음 곡으로 이어질 때는 치지 않는다.
 const leadBar = (time) => click.lead === false ? null // 브라우저 시험에서만 끈다.
   : countIn(cur.bars, cur.tempo?.beats ?? 4, time, video.duration, cur.tempo);
+const rampLead = (time) => requiredCountIn(cur.bars, time, video.duration, cur.tempo);
+
+function startPracticePlayback() {
+  if (picking) finishPicking();
+  if (choosing) {
+    finishChoosing();
+    if (choosing) return toast('재생할 약한 마디를 먼저 지정해 주세요.');
+  }
+  if (rampDone) setRate(ramp.start / 100); // 원래 빠르기까지 갔으면 처음부터 다시
+  void player.play(menuLoop?.range ? rampLead : leadBar);
+}
+
 on('#play-toggle', 'click', () => {
   if (medleyResume || player.playing) {
     medleyResume = false;
     player.pause();
     scheduleSync();
   } else if (medleyLoad) medleyResume = true;
-  else {
-    if (picking) finishPicking();
-    if (choosing) finishChoosing();
-    if (rampDone) setRate(ramp.start / 100); // 원래 빠르기까지 갔으면 처음부터 다시
-    void player.play(leadBar);
-  }
+  else startPracticePlayback();
   updateControls();
   updateTime();
 });
@@ -4718,19 +4840,7 @@ on('#speed', 'keydown', (event) => {
   event.preventDefault();
   speed.blur();
 });
-for (const [id, view] of views) {
-  on(id, 'click', () => {
-    if (viewOf() === view) return;
-    choosing = false;
-    if (view === 'weak') {
-      picking = null;
-      weakAt = weakRound = 0;
-      if (!weakParts.length) startChoosing();
-    } else sheetPage = pageAtTime();
-    void setLoop({ view });
-    if (weakView() && !player.playing) player.seek(cur.bars[weakParts[0].first].start);
-  });
-}
+weakOnlyButton.addEventListener('click', () => weakOnly ? leaveWeak() : enterWeak());
 on('#loop-toggle', 'click', () => {
   if (medley) return nextMedley();
   if (choosing) return finishChoosing();
@@ -4765,7 +4875,10 @@ on('#loop-ramp', 'change', ({ target }) => changeRamp({ on: target.checked }));
 for (const [key, [min, max]] of Object.entries(rampLimits)) {
   bindNumber(`#ramp-${key}`, { get: () => ramp[key], set: (value) => changeRamp({ [key]: value }), min, max, step: key === 'start' ? 5 : 1, first: rampFirst[key] });
 }
-const insideLoop = (time) => time >= cur.loop.a && time < cur.loop.b;
+const insideLoop = (time) => {
+  const { a, b } = effectiveLoop();
+  return time >= a && time < b;
+};
 function hasBarTime(index) {
   const start = cur.bars[index]?.start;
   return start < video.duration && !(cur.bars[index + 1]?.start <= start);
@@ -4779,6 +4892,130 @@ function nearestBar(num, from = picking?.anchor ?? (currentBar >= 0 ? currentBar
   return (within.length ? within : positions).reduce((best, index) =>
     best < 0 || Math.abs(index - from) < Math.abs(best - from) ? index : best, -1);
 }
+
+function closeBarMenu() {
+  cancelBarHold(true);
+  barTarget = null;
+  barMenu.close();
+}
+
+function openBarMenu(hit, num, index) {
+  const positions = printed[num - 1].positions;
+  const pass = positions.length > 1 ? ` · ${positions.indexOf(index) + 1}/${positions.length}회째` : '';
+  barTarget = { song: cur, num, index };
+  $('#bar-menu-heading').textContent = `${num}번 마디${pass}`;
+  $('#bar-weak').textContent = positions.some((i) => weakPicked.includes(i)) ? '약한 마디 해제' : '약한 마디로 지정';
+  const looping = hasLoop();
+  const range = looping && !activeRamp() && loopRange();
+  $('#bar-loop').hidden = Boolean(range) && range.first === index && range.last === index;
+  $('#bar-loop-off').hidden = !looping;
+  const memo = barMemos.get(num) ?? '';
+  $('#bar-memo-view').textContent = memo;
+  $('#bar-memo-view').hidden = !memo;
+  $('#bar-memo').textContent = barMemos.has(num) ? '메모 수정' : '메모';
+  $('#bar-actions').hidden = false;
+  $('#bar-memo-form').hidden = true;
+  $('#bar-memo-state').textContent = '';
+  $('#bar-memo-save').disabled = false;
+  const { base, bars } = rampBarRange(index, savedRange(), hasBarTime);
+  $('#bar-ramp small').textContent = `${bars.first < base.first ? '앞 1마디 포함 · ' : ''}${base.first < base.last ? `${rangeName(base)} · ` : ''}${ramp.start}%부터 바로 시작`;
+  hit.classList.add('held');
+  const { top, bottom } = hit.getBoundingClientRect();
+  const above = top > innerHeight - bottom;
+  barMenu.style.marginBlock = above ? 'var(--inset-top) auto' : 'auto var(--inset-bottom)';
+  barMenu.style.maxHeight = above ? `calc(${top}px - var(--inset-top) - 4px)`
+    : `calc(${innerHeight - bottom}px - var(--inset-bottom) - 4px)`;
+  barMenu.showModal();
+  barMenu.scrollTop = 0;
+}
+
+barMenu.addEventListener('cancel', (event) => {
+  if (event.isTrusted || $('#bar-memo-form').hidden) return;
+  const input = $('#bar-memo-text');
+  if (input.readOnly || (input.value.trim() !== input.defaultValue.trim() && !confirm('적던 메모를 저장하지 않고 닫을까요?'))) event.preventDefault();
+});
+barMenu.addEventListener('close', () => {
+  if (barMenu.open) return;
+  barTarget = null;
+  for (const hit of sheet.querySelectorAll('.hit-bar.held')) hit.classList.remove('held');
+});
+const activeBarTarget = () => barTarget?.song === cur && barMenu.open ? barTarget : null;
+on('#bar-weak', 'click', () => {
+  const target = activeBarTarget();
+  if (!target) return;
+  closeBarMenu();
+  toggleWeak(printed[target.num - 1].positions[0]);
+});
+on('#bar-loop', 'click', () => {
+  const target = activeBarTarget();
+  if (!target) return;
+  closeBarMenu();
+  applyBarRange(betweenBars(target.index), {});
+});
+on('#bar-loop-off', 'click', () => {
+  if (!activeBarTarget()) return;
+  closeBarMenu();
+  void setLoop({ a: null, b: null });
+});
+on('#bar-memo', 'click', () => {
+  const target = activeBarTarget();
+  if (!target) return;
+  const input = $('#bar-memo-text');
+  input.value = barMemos.get(target.num) ?? '';
+  input.defaultValue = input.value;
+  input.readOnly = false;
+  $('#bar-actions').hidden = true;
+  $('#bar-memo-form').hidden = false;
+  barMenu.style.marginBlock = 'var(--inset-top) auto';
+  barMenu.style.maxHeight = '';
+  barMenu.scrollTop = 0;
+  input.focus();
+});
+on('#bar-memo-form', 'submit', async (event) => {
+  event.preventDefault();
+  const target = activeBarTarget();
+  const save = $('#bar-memo-save');
+  if (!target || save.disabled || barMenu.classList.contains('leaving')) return;
+  const { song, num } = target;
+  const bar = printed[num - 1].box;
+  const input = $('#bar-memo-text');
+  save.disabled = true;
+  input.readOnly = true;
+  $('#bar-memo-state').textContent = '';
+  try {
+    const barMemos = await repo.saveBarMemo(song.id, bar, song.song.pageIds, input.value);
+    song.song.barMemos = barMemos;
+    const item = songs.find(({ song: record }) => record.id === song.id);
+    if (item) item.song.barMemos = barMemos;
+    scheduleSync();
+    if (cur === song && !practice.hidden) {
+      layoutBarMemos();
+      markLoop();
+    }
+    if (barTarget === target) closeBarMenu();
+  } catch (error) {
+    if (barTarget === target) {
+      $('#bar-memo-state').textContent = error.name === 'QuotaExceededError' ? quotaMessage : error.message;
+      save.disabled = false;
+      input.readOnly = false;
+    }
+  }
+});
+on('#bar-ramp', 'click', () => {
+  const target = activeBarTarget();
+  if (!target) return;
+  const { base, bars } = rampBarRange(target.index, savedRange(), hasBarTime);
+  const range = barRangeTimes(bars);
+  if (!range || !barRangeTimes(base) || !rampLead(range.a)) {
+    closeBarMenu();
+    return toast('마디 길이를 알 수 없습니다. 첫 박과 BPM을 확인해 주세요.');
+  }
+  closeBarMenu();
+  applyBarRange(base, { bars, range });
+  startPracticePlayback();
+  updateControls();
+  updateTime();
+});
 
 function renderLoopPasses() {
   const same = picking?.edge != null && barNumbers[picking.anchor] === barNumbers[picking.edge];
@@ -4924,6 +5161,7 @@ sheet.addEventListener('pointerdown', (event) => {
   if (event.pointerType !== 'pen' || event.button || pen || !penWrites()) return;
   const layer = event.target.closest('.page, .ln')?.querySelector('.ink');
   if (!layer) return;
+  cancelBarHold(true);
   event.preventDefault();
   const pageId = layer.dataset.page;
   pen = { id: event.pointerId, song: cur, pageId, layer, before: inkOf(cur, pageId), force: event.pressure || 0.1 };
@@ -4968,6 +5206,56 @@ on('#pen-undo', 'click', () => {
 let press = null; // 한 쪽 보기에서 누르기 시작한 자리
 let dragged = false;
 let pull = null; // 마디를 끌어서 고르는 중. before는 끌기 전에 골라 둔 반복 구간
+let barHold = null;
+let heldPointer = null;
+const dragDistance = 10;
+
+function cancelBarHold(suppressClick = false) {
+  if (!barHold) return;
+  clearTimeout(barHold.timer);
+  barHold.hit.classList.remove('holding');
+  barHold = null;
+  if (suppressClick) dragged = true;
+}
+
+const canHoldBar = () => cur?.media && !practice.hidden && !document.hidden && viewOf() === 'page' &&
+  !picking && !choosing && !penBusy() && durationKnown() && !document.querySelector('dialog:modal');
+
+function startBarHold(event, hit) {
+  const hold = { id: event.pointerId, x: event.clientX, y: event.clientY, song: cur, hit };
+  barHold = hold;
+  hit.classList.add('holding');
+  hit.setPointerCapture(hold.id);
+  hold.timer = setTimeout(() => {
+    if (barHold !== hold) return;
+    if (!hold.hit.isConnected || hold.song !== cur || !canHoldBar()) return cancelBarHold();
+    cancelBarHold(true);
+    if (player.playing) return toast('멈춘 뒤 꾹 눌러 주세요.', null, null, undefined, 1600);
+    press = null;
+    heldPointer = { id: hold.id, released: false };
+    const num = Number(hit.dataset.num);
+    const index = nearestBar(num);
+    if (index < 0) return noBarTime(num);
+    openBarMenu(hit, num, index);
+  }, 500);
+}
+
+// 창이 손가락 아래에 나타나도 손을 떼는 동작으로 창의 단추를 누르지 않는다.
+for (const type of ['pointerup', 'pointercancel']) {
+  document.addEventListener(type, (event) => {
+    if (heldPointer?.id === event.pointerId) heldPointer.released = true;
+  }, true);
+}
+document.addEventListener('click', (event) => {
+  if (!heldPointer || (!event.detail && heldPointer.id !== event.pointerId)) return;
+  if (event.pointerId > 0 && event.pointerId !== heldPointer.id) return;
+  heldPointer = null;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}, true);
+sheet.addEventListener('contextmenu', (event) => {
+  if (event.target.closest('.hit-bar')) event.preventDefault();
+});
 const weakDragBar = (num) => playablePositions(num).length ? num : -1;
 
 function weakPull(from, to) {
@@ -4998,7 +5286,7 @@ function movePull({ clientX, clientY, type, pointerId }) {
   if (pull.song !== cur || (pull.choosing ? !choosing : !picking)) return void (pull = null);
   const moved = pull.moved;
   if (!moved) {
-    if (Math.hypot(clientX - pull.x, clientY - pull.y) <= 10) return;
+    if (Math.hypot(clientX - pull.x, clientY - pull.y) <= dragDistance) return;
     if (type === 'pointermove') sheet.setPointerCapture(pointerId);
   }
   pull.moved = true;
@@ -5018,9 +5306,14 @@ function movePull({ clientX, clientY, type, pointerId }) {
   return target < 0 ? num : undefined;
 }
 
-sheet.addEventListener('pointermove', (event) => { if (pull?.id === event.pointerId) movePull(event); });
+sheet.addEventListener('pointermove', (event) => {
+  if (barHold?.id === event.pointerId && Math.hypot(event.clientX - barHold.x, event.clientY - barHold.y) > dragDistance) cancelBarHold(true);
+  if (pull?.id === event.pointerId) movePull(event);
+});
 for (const type of ['pointercancel', 'lostpointercapture']) {
   sheet.addEventListener(type, (event) => {
+    if (barHold?.id === event.pointerId) cancelBarHold(true);
+    if (press?.id === event.pointerId) press = null;
     if (pull?.id !== event.pointerId || (type === 'lostpointercapture' && event.target !== sheet)) return;
     const { before, moved, choosing: weak, song } = pull;
     pull = null;
@@ -5036,7 +5329,8 @@ for (const type of ['pointercancel', 'lostpointercapture']) {
 sheet.addEventListener('pointerdown', (event) => {
   if (!event.isPrimary) return;
   dragged = false;
-  const bar = (picking || choosing) && !event.button && !pen && event.target.closest('.hit-bar');
+  const hit = !event.button && event.target.closest('.hit-bar');
+  const bar = (picking || choosing) && !pen && hit;
   if (bar) {
     const num = Number(bar.dataset.num);
     const from = choosing ? weakDragBar(num) : nearestBar(num);
@@ -5048,9 +5342,13 @@ sheet.addEventListener('pointerdown', (event) => {
     press = null;
     return;
   }
-  press = event.isPrimary && !event.button && onPaper() && !paperView && !penBusy() ? { x: event.clientX, y: event.clientY } : null;
+  press = !event.button && onPaper() && !paperView && !penBusy()
+    ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
+  if (hit && event.pointerType !== 'pen' && canHoldBar()) startBarHold(event, hit);
 });
 sheet.addEventListener('pointerup', (event) => {
+  if (barHold?.id === event.pointerId) cancelBarHold();
+  if (heldPointer?.id === event.pointerId) return;
   if (pull?.id === event.pointerId) {
     const skipped = movePull(event);
     dragged = Boolean(pull?.moved);
@@ -5063,11 +5361,11 @@ sheet.addEventListener('pointerup', (event) => {
     }
     return;
   }
-  if (!press || penBusy()) return;
+  if (press?.id !== event.pointerId || penBusy()) return;
   const x = event.clientX - press.x;
   const y = event.clientY - press.y;
   press = null;
-  dragged = Math.hypot(x, y) > 10;
+  dragged ||= Math.hypot(x, y) > dragDistance;
   if (Math.abs(x) >= 50 && Math.abs(x) > Math.abs(y)) turnSheet(x < 0 ? 1 : -1);
 });
 const noBarTime = (num) => toast(`${num}번 마디는 재생 구간이 없습니다.`);
@@ -5110,6 +5408,9 @@ sheet.addEventListener('click', (event) => {
   markLoop();
 });
 sheet.addEventListener('scroll', () => {
+  // 재생을 따라 악보를 움직인 경우에는 누르는 시간을 계속 잰다.
+  if (player?.playing && paperView && sheet.scrollTop === paperView.scrollTop) return;
+  cancelBarHold();
   if (!paperView || sheet.scrollTop === paperView.scrollTop) return;
   if (paperView.motion?.playState === 'running') {
     scrollPaper(sheet.getBoundingClientRect().top - paperView.stack.getBoundingClientRect().top, false);
@@ -5778,10 +6079,11 @@ async function saveWeak(item, bars, weak) {
 
 async function openWeak(item, at, button) {
   await openSong(item, button);
-  if (cur?.id !== item.song.id || practice.hidden) return;
-  if (cur.loop.view !== 'weak') await setLoop({ view: 'weak' });
-  if (!weakParts[at]) return;
-  moveWeak(at);
+  const song = cur;
+  if (song?.id !== item.song.id || practice.hidden) return;
+  if (!durationKnown()) await new Promise((done) => video.addEventListener('loadedmetadata', done, { once: true }));
+  if (cur !== song || practice.hidden) return;
+  enterWeak(at);
 }
 
 on('#side', 'click', (event) => {
@@ -7060,6 +7362,8 @@ async function saveChartEdit() {
     for (const { image } of cur.pages) URL.revokeObjectURL(image.src);
     const inkPast = chartInkHistory(cur.inkPast, cur.song.pageIds, bundle.song.pageIds);
     Object.assign(cur, { song: bundle.song, bars: bundle.bars, pages: decoded, loop: bundle.song.loop, inkPast });
+    const item = songs.find(({ song }) => song.id === cur.id);
+    if (item) item.song = bundle.song;
     scheduleSync();
     closeChartEdit();
     toast('고친 악보를 저장했습니다.');
@@ -7127,7 +7431,7 @@ async function redrawSavedPhoto() {
 function redrawnBundle(edit, printed, pages) {
   const { before, photo, title, copy } = edit.redraw;
   const { song, bars, assets } = before;
-  const { notes, draft, tempo: oldTempo, ...original } = song;
+  const { notes, barMemos, draft, tempo: oldTempo, ...original } = song;
   const { again } = song.score ?? {};
   const pageIds = pages.map(({ id }) => id);
   const score = { ...sheetScore(printed, title, pageIds), ...again && { again } };
@@ -7139,12 +7443,13 @@ function redrawnBundle(edit, printed, pages) {
     draft.lines.every(({ count, pageId }, i) => count === rows[i].count &&
       pageId === song.pageIds[pageIds.indexOf(rows[i].pageId)]);
   const cells = rows?.flatMap(({ cells, pageId }) => cells.map((cell) => ({ ...cell, pageId })));
-  const weak = song.loop.weak?.map((point) => {
-    const [index] = weakBars(bars, song.pageIds, [point]);
-    const cell = cells?.[index];
-    return cell && { page: pageIds.indexOf(cell.pageId), x: cell.x + cell.w / 2, y: cell.y + cell.h / 2 };
+  const movePoints = (points) => points?.map((point) => {
+    const cell = cells?.[barForPoint(bars, song.pageIds, point)];
+    return cell && { ...point, ...barPoint(cell, pageIds) };
   });
-  const matched = rows && sameDraft && !weak?.includes(undefined) && (!oldTempo || oldTempo.beats === printed.beats) &&
+  const weak = movePoints(song.loop.weak);
+  const memos = movePoints(barMemos);
+  const matched = rows && sameDraft && !weak?.includes(undefined) && !memos?.includes(undefined) && (!oldTempo || oldTempo.beats === printed.beats) &&
     !printed.pages.flat(2).some(({ bars }) => bars.some(({ check }) => check));
   if (!matched && !copy) throw new Error('원본과 새 악보의 마디 위치나 반복 순서를 맞출 수 없습니다. 저장된 곡을 그대로 두었습니다.');
 
@@ -7155,7 +7460,7 @@ function redrawnBundle(edit, printed, pages) {
   }));
   const tempo = matched ? oldTempo : printed.bpm && { bpm: printed.bpm, beats: printed.beats };
   const loop = matched ? { ...song.loop, ...weak && { weak } } : { ...NO_LOOP };
-  const record = { ...original, title, pageIds, printed, score, loop, ...tempo && { tempo },
+  const record = { ...original, title, pageIds, printed, score, loop, ...tempo && { tempo }, ...matched && memos && { barMemos: memos },
     ...!ready && { draft: draftOf(lines) } };
   const bundle = sheetBundle({
     song: record, pages, sources: song.pageIds.map((id) => assets.find((asset) => asset.id === id)),

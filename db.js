@@ -2,6 +2,7 @@ import { chartLoopForPages, chartPageId, validSheetMark } from './chart.js';
 import { barTicks, HANDS, INSTRUMENTS, METERS } from './drill.js';
 import { validateNotes } from './ink.js';
 import { KINDS } from './repeats.js';
+import { barForPoint, barPoint } from './timing.js';
 
 function isId(value) {
   return typeof value === 'string' && value.length > 0;
@@ -82,15 +83,23 @@ function validateTempo(tempo) {
   }
 }
 
+const validPoint = (song, point) => point && Number.isInteger(point.page) && point.page >= 0 && point.page < song.pageIds.length &&
+  isTime(point.x) && point.x <= 1 && isTime(point.y) && point.y <= 1;
+
+function validateBarMemos(song, memos) {
+  if (memos !== undefined && (!Array.isArray(memos) || !memos.every((memo) =>
+    validPoint(song, memo) && typeof memo.text === 'string' && memo.text.trim() && memo.text.length <= 200))) {
+    throw new Error('마디 메모가 올바르지 않습니다.');
+  }
+}
+
 function validatePractice(song, bars, loop) {
   if (!loop || (loop.a !== null && !isTime(loop.a)) ||
       (loop.b !== null && !isTime(loop.b)) ||
       !Number.isFinite(loop.rate) || loop.rate <= 0 || ![0, 1, 2].includes(loop.prepSec)) {
     throw new Error('반복 설정이 올바르지 않습니다.');
   }
-  if (loop.weak !== undefined && (!Array.isArray(loop.weak) || !loop.weak.every((point) => point &&
-    Number.isInteger(point.page) && point.page >= 0 && point.page < song.pageIds.length &&
-    isTime(point.x) && point.x <= 1 && isTime(point.y) && point.y <= 1))) {
+  if (loop.weak !== undefined && (!Array.isArray(loop.weak) || !loop.weak.every((point) => validPoint(song, point)))) {
     throw new Error('약한 마디 위치가 올바르지 않습니다.');
   }
 
@@ -146,6 +155,7 @@ export function validateBundle(bundle, keptSources = []) {
   validateScore(song, song.score);
   validateTempo(song.tempo);
   validateNotes(song, song.notes);
+  validateBarMemos(song, song.barMemos);
 }
 
 function finished(transaction) {
@@ -321,6 +331,24 @@ export async function openRepo() {
         validateNotes(old, notes);
         return { ...old, notes };
       });
+    },
+
+    async saveBarMemo(songId, bar, previousIds, text) {
+      const updated = await updateSong(songId, (old, bars) => {
+        const moved = previousIds.length !== old.pageIds.length || previousIds.some((id, i) => id !== old.pageIds[i]);
+        const target = bars.find(({ id }) => id === bar.id) ?? (!moved && bars.find((item) =>
+          ['pageId', 'x', 'y', 'w', 'h'].every((key) => item[key] === bar[key])));
+        if (!target) throw new Error('악보가 바뀌었습니다. 곡을 다시 열어 주세요.');
+        const point = barPoint(target, old.pageIds);
+        const index = barForPoint(bars, old.pageIds, point);
+        if (index < 0) throw new Error('마디 위치가 바뀌었습니다. 곡을 다시 열어 주세요.');
+        const barMemos = (old.barMemos ?? []).filter((memo) => barForPoint(bars, old.pageIds, memo) !== index);
+        text = text.trim();
+        if (text) barMemos.push({ ...point, text });
+        validateBarMemos(old, barMemos);
+        return { ...old, barMemos };
+      }, true);
+      return updated.barMemos;
     },
 
     async saveChartLoop(songId, changes, previousBars, previousIds) {

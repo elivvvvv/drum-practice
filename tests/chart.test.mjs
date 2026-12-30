@@ -205,13 +205,18 @@ test('다른 탭의 약한 마디를 새 악보의 같은 마디로 옮긴다', 
   const changed = reflowChart(splitBeat(chart, 0, 0, 8));
   const page = asset(newId(), 'image/png');
   assert.equal(before.assets[0].blob.size, page.blob.size);
-  const after = replaceChartPages(before, changed, [page]);
   const { x, y, w, h } = before.bars[8];
   const patch = { a: before.bars[8].start, b: before.bars[9].start,
     weak: [{ page: 0, x: x + w / 2, y: y + h / 2 }] };
+  before.song.loop.weak = patch.weak;
+  before.song.barMemos = [{ ...patch.weak[0], text: '오른손부터' }];
+  const after = replaceChartPages(before, changed, [page]);
   const saved = chartLoopForPages(patch, before.bars, before.song.pageIds, after.bars, after.song.pageIds);
   assert.deepEqual([saved.a, saved.b], [patch.a, patch.b]);
   assert.deepEqual(weakBars(after.bars, after.song.pageIds, saved.weak), [8]);
+  assert.deepEqual(after.song.loop.weak, saved.weak);
+  assert.deepEqual(after.song.barMemos, [{ ...saved.weak[0], text: '오른손부터' }]);
+  assert.notDeepEqual(after.song.barMemos, before.song.barMemos);
   assert.notEqual(after.song.pageIds[0], before.song.pageIds[0]);
   assert.notEqual((await describeSong(after)).rev, (await describeSong(before)).rev);
 });

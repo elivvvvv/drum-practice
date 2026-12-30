@@ -57,6 +57,29 @@ export function countIn(bars, beats, from, duration, tempo = null) {
     times: Array.from({ length: beats }, (_, i) => i * step) };
 }
 
+export function requiredCountIn(bars, from, duration, tempo) {
+  if (!bars.length) return null;
+  const beats = tempo?.beats ?? 4;
+  const lead = countIn(bars, beats, from, duration, tempo);
+  if (lead && validCountIn(lead) && lead.times.length === beats) return lead;
+  const length = 60 * beats / tempo?.bpm;
+  return Number.isFinite(length) && length > 0 && Number.isFinite(from)
+    ? { from, length, times: Array.from({ length: beats }, (_, i) => i * length / beats) }
+    : null;
+}
+
+export function validCountIn(lead) {
+  return lead && Number.isFinite(lead.from) && lead.from >= 0 && Number.isFinite(lead.length) && lead.length > 0 &&
+    Array.isArray(lead.times) && lead.times.length > 0 && lead.times.every((time, i, times) =>
+      Number.isFinite(time) && time >= 0 && time < lead.length - 0.001 && (!i || time > times[i - 1]));
+}
+
+export function rampBarRange(index, range, hasTime) {
+  const base = range && index >= range.first && index <= range.last ? range : { first: index, last: index };
+  const { first, last } = base;
+  return { base, bars: { first: hasTime(first - 1) ? first - 1 : first, last } };
+}
+
 export function barsForRange(bars, a, b, duration) {
   const same = (x, y) => Math.abs(x - y) < 1e-6;
   const first = bars.findIndex(({ start }) => same(start, a));
@@ -70,23 +93,26 @@ export function pageForTime(bars, pageIds, time, slack = 0) {
   return pageIds.indexOf(bars[index].pageId);
 }
 
-export function weakBars(bars, pageIds, points) {
-  const indices = new Set();
-  for (const { page, x, y } of points) {
-    const pageId = pageIds[page];
-    if (pageId === undefined) continue;
-    let nearest = -1;
-    let distance = Infinity;
-    for (const [i, bar] of bars.entries()) {
-      if (bar.pageId !== pageId || x < bar.x || x > bar.x + bar.w || y < bar.y || y > bar.y + bar.h) continue;
-      const squared = (x - (bar.x + bar.w / 2)) ** 2 + (y - (bar.y + bar.h / 2)) ** 2;
-      if (squared < distance) {
-        nearest = i;
-        distance = squared;
-      }
+export const barPoint = ({ pageId, x, y, w, h }, pageIds) => ({ page: pageIds.indexOf(pageId), x: x + w / 2, y: y + h / 2 });
+
+export function barForPoint(bars, pageIds, { page, x, y }) {
+  const pageId = pageIds[page];
+  if (pageId === undefined) return -1;
+  let nearest = -1;
+  let distance = Infinity;
+  for (const [i, bar] of bars.entries()) {
+    if (bar.pageId !== pageId || x < bar.x || x > bar.x + bar.w || y < bar.y || y > bar.y + bar.h) continue;
+    const squared = (x - (bar.x + bar.w / 2)) ** 2 + (y - (bar.y + bar.h / 2)) ** 2;
+    if (squared < distance) {
+      nearest = i;
+      distance = squared;
     }
-    if (nearest >= 0) indices.add(nearest);
   }
+  return nearest;
+}
+
+export function weakBars(bars, pageIds, points) {
+  const indices = new Set(points.map((point) => barForPoint(bars, pageIds, point)).filter((i) => i >= 0));
   return [...indices].sort((a, b) => a - b);
 }
 

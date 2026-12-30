@@ -18,13 +18,16 @@ async function hash(text) {
   return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-// 빠르기와 반복은 content에서 빼서, 그것만 다른 곡을 충돌로 보지 않는다.
+// 빠르기와 반복 범위는 content에서 빼고, 약한 마디 위치는 악보 메모처럼 보존한다.
 export async function describeSong({ song, assets, bars }) {
   const files = assets.map(({ id, mime, blob, size = blob.size }) => ({ id, mime, size }));
   const ordered = bars.toSorted((a, b) => (a.id < b.id ? -1 : 1));
   const { loop, ...rest } = song;
   const text = canonical({ song, assets: files, bars: ordered });
-  return { text, rev: await hash(text), content: await hash(canonical({ song: rest, assets: files, bars: ordered })) };
+  const plain = { song: rest, assets: files, bars: ordered };
+  const weak = loop?.weak?.length ? canonical(loop.weak) : '';
+  const legacyContent = await hash(canonical(plain));
+  return { text, rev: await hash(text), weak, legacyContent, content: weak ? await hash(canonical({ ...plain, weak })) : legacyContent };
 }
 
 export class SyncError extends Error {}
@@ -153,10 +156,10 @@ export async function syncSongs({ repo, connection, state, saveState, lock, skip
     const bundle = await repo.load(id);
     const mine = await describeSong(bundle);
     if (theirRev === mine.rev) {
-      if (base?.rev !== mine.rev) setBase(id, mine);
+      if (base?.rev !== mine.rev || base.content !== mine.content) setBase(id, mine);
       return;
     }
-    if (theirRev === deletedRev && base?.content === mine.content) {
+    if (theirRev === deletedRev && (base?.rev === mine.rev || base?.content === mine.content)) {
       await lock(id, async () => {
         const now = await repo.load(id).catch(() => null);
         if (!now || skip(id)) return;
@@ -173,8 +176,11 @@ export async function syncSongs({ repo, connection, state, saveState, lock, skip
     if (!theirRev || theirRev === deletedRev || theirRev === base?.rev) return push(id, bundle, mine);
     const theirs = await fetchSong(id);
     if (base?.rev === mine.rev) return pull(id, theirs, mine);
-    if (theirs.info.content === mine.content || theirs.info.content === base?.content) return push(id, bundle, mine);
-    return pull(id, theirs, mine, base?.content !== mine.content);
+    // v78까지는 약한 위치를 content에 넣지 않았다. 양쪽 위치가 같을 때 옛 기준도 쓸 수 있다.
+    const atBase = (info) => info.content === base?.content ||
+      (mine.weak === theirs.info.weak && info.legacyContent === base?.content);
+    if (theirs.info.content === mine.content || atBase(theirs.info)) return push(id, bundle, mine);
+    return pull(id, theirs, mine, !atBase(mine));
   }
 
   for (const id of new Set([...state.removed, ...local, ...Object.keys(remote)])) {
