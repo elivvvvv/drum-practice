@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>펜슬 시험</title>
+<style>
+  body { margin: 0; padding: 16px max(16px, env(safe-area-inset-right)) 40px; background: #0e131b; color: #eef2f7; font: 16px/1.5 -apple-system, sans-serif; touch-action: pan-x pan-y; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p { margin: 4px 0 12px; }
+  #score { overflow: auto; background: #fff; border-radius: 8px; }
+  canvas { display: block; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
+  button, label { min-height: 44px; padding: 0 16px; border: 1px solid #56657c; border-radius: 12px; background: #1b2430; color: inherit; font: inherit; display: inline-flex; align-items: center; gap: 8px; }
+  #result { font-size: 20px; font-weight: 700; min-height: 30px; }
+  pre { background: #1b2430; border-radius: 8px; padding: 12px; font-size: 13px; white-space: pre-wrap; word-break: break-all; }
+</style>
+<h1>펜슬 시험</h1>
+<p>여기서 그린 것은 저장되지 않고, 앱의 곡·기록은 건드리지 않아요. 흰 악보에 <b>○</b>, <b>X</b>, <b>지그재그</b>를 펜슬로 그려 보세요.</p>
+<div id="result" role="status" aria-live="polite">아직 입력 없음</div>
+<div id="score"><canvas role="img" aria-label="시험 악보"></canvas></div>
+<div class="row">
+  <button id="reset">처음부터</button>
+  <button id="copy">기록 복사</button>
+  <label><input type="checkbox" id="lock"> 악보 위 화면 밀림 막기</label>
+</div>
+<pre id="info"></pre>
+<pre id="log" aria-label="입력 기록"></pre>
+<script type="module">
+import { removeNote, setNote } from '../drill.js';
+import { drawDrill, layoutDrill, S } from '../drill-score.js';
+import { classifyStroke, pairDiagonals, pencilInstrument, pencilPosition, rubbedHeads } from '../pencil.js';
+
+const $ = (id) => document.getElementById(id);
+const canvas = document.querySelector('canvas');
+const NAMES = { kick: '킥', snare: '스네어', rim: '림', hihat: '하이햇', hihat_pedal: '페달 하이햇', ride: '라이드', crash: '크래시', tom1: '하이 톰', tom2: '미드 톰', floor: '플로어 톰', hihat_open: '열린 하이햇' };
+const fresh = () => ({ title: '시험 악보', bpm: 80, meter: '4/4', bars: [0, 1].map((src) => ({ src, notes: [0, 24, 48, 72].map((tick) => ({ tick, on: ['snare'], hand: '', accent: false, flam: false, seen: true })) })) });
+let drill = fresh(), layout, stroke, diagonal, timer, moves = 0;
+const lines = [];
+
+const log = (text) => {
+  lines.unshift(`${new Date().toTimeString().slice(0, 8)} ${text}`);
+  lines.length = Math.min(lines.length, 80);
+  $('log').textContent = lines.join('\n');
+};
+const say = (text) => { $('result').textContent = text; log(`결과: ${text}`); };
+
+function draw() {
+  const width = $('score').clientWidth;
+  layout = layoutDrill(drill, { chart: true, width: 56 * S, per: 2 });
+  const zoom = width / layout.width, ratio = devicePixelRatio || 1;
+  canvas.style.width = `${width}px`;
+  canvas.width = Math.round(width * ratio);
+  canvas.height = Math.round(layout.height * zoom * ratio);
+  const context = canvas.getContext('2d');
+  context.scale(zoom * ratio, zoom * ratio);
+  drawDrill(context, drill, layout, { marks: true });
+}
+
+function ink(points) {
+  const context = canvas.getContext('2d');
+  context.save();
+  context.strokeStyle = '#2675d8';
+  context.lineWidth = 2.5;
+  context.lineCap = context.lineJoin = 'round';
+  context.beginPath();
+  context.moveTo(points[0].x, points[0].y);
+  for (const { x, y } of points) context.lineTo(x, y);
+  context.stroke();
+  context.restore();
+}
+
+function apply(points, started, ended) {
+  let gesture = classifyStroke(points);
+  const previous = diagonal;
+  diagonal = null;
+  log(`알아본 모양: ${gesture?.kind ?? '없음'} (점 ${points.length}개)`);
+  if (gesture?.kind === 'tap') return say('톡 누름 — 앱에서는 음표 고르기예요');
+  if (gesture?.kind === 'diagonal') {
+    const pair = previous && started - previous.time <= 800 && pairDiagonals(previous.gesture, gesture);
+    if (!pair) {
+      diagonal = { gesture, time: ended };
+      ink(points);
+      timer = setTimeout(() => { diagonal = null; draw(); say('X의 둘째 획이 없었어요'); }, 800);
+      return say('X 첫 획 — 반대 방향으로 한 번 더');
+    }
+    gesture = pair;
+  }
+  if (!gesture) return say('못 알아봤어요. X, ○, 지그재그로 그려 주세요');
+  if (gesture.kind === 'scribble') {
+    const hits = rubbedHeads(layout, gesture);
+    for (const { bar, tick, names } of hits) {
+      const note = drill.bars[bar].notes.find((item) => item.tick === tick);
+      const on = note.on.filter((name) => !names.includes(name));
+      drill = on.length ? setNote(drill, bar, tick, { on }) : removeNote(drill, bar, tick);
+    }
+    draw();
+    return say(hits.length ? '지웠어요' : '문지른 곳에 음표 머리가 없어요');
+  }
+  const place = pencilPosition(layout, drill, gesture.center);
+  if (!place) return say('마디 밖이에요');
+  const drum = pencilInstrument(gesture.kind, place.y);
+  const on = drill.bars[place.bar].notes.find((item) => item.tick === place.tick)?.on ?? [];
+  if (on.includes(drum)) return say(`이미 ${NAMES[drum]} 음표가 있어요`);
+  drill = setNote(drill, place.bar, place.tick, { on: [...on, drum] });
+  draw();
+  say(`${place.bar + 1}마디 · ${NAMES[drum]} 넣었어요`);
+}
+
+const at = (event, box) => ({ x: (event.clientX - box.left) * layout.width / box.width, y: (event.clientY - box.top) * layout.height / box.height });
+const raw = (e) => `${e.type} ${e.pointerType} 필압 ${e.pressure.toFixed(2)} (${Math.round(e.clientX)}, ${Math.round(e.clientY)}) 버튼 ${e.button}`;
+
+canvas.addEventListener('pointerdown', (event) => {
+  log(raw(event));
+  if (event.pointerType !== 'pen') return say(`펜이 아니라 ${event.pointerType === 'touch' ? '손가락' : event.pointerType}(으)로 들어왔어요`);
+  if (stroke) return log('앞 획이 안 끝나서 무시');
+  clearTimeout(timer);
+  canvas.setPointerCapture(event.pointerId);
+  const box = canvas.getBoundingClientRect();
+  moves = 0;
+  stroke = { id: event.pointerId, started: event.timeStamp, box, points: [at(event, box)] };
+});
+canvas.addEventListener('pointermove', (event) => {
+  if (stroke?.id !== event.pointerId) return;
+  moves++;
+  const events = event.getCoalescedEvents?.() ?? [];
+  const from = stroke.points.length - 1;
+  for (const point of events.length ? events : [event]) stroke.points.push(at(point, stroke.box));
+  ink(stroke.points.slice(from));
+});
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(type, (event) => {
+  if (stroke?.id !== event.pointerId) return;
+  log(`pointermove ${moves}번 → ${raw(event)}`);
+  const finished = type === 'pointerup';
+  const { points, started, box } = stroke;
+  if (finished) points.push(at(event, box));
+  stroke = null;
+  draw();
+  if (finished) apply(points, started, event.timeStamp);
+  else { diagonal = null; say(`획이 중간에 끊겼어요 (${type})`); }
+});
+for (const type of ['touchstart', 'touchmove']) canvas.addEventListener(type, (event) => {
+  const kinds = [...event.changedTouches].map(({ touchType }) => touchType ?? '?');
+  if (type === 'touchstart') log(`touchstart ${kinds.join(',')} 막을 수 있음 ${event.cancelable}`);
+  if (event.cancelable && kinds.includes('stylus')) event.preventDefault();
+}, { passive: false });
+
+$('lock').addEventListener('change', (event) => { canvas.style.touchAction = event.target.checked ? 'none' : ''; log(`화면 밀림 막기 ${event.target.checked ? '켬' : '끔'}`); });
+$('reset').addEventListener('click', () => { clearTimeout(timer); diagonal = null; drill = fresh(); draw(); say('처음부터'); });
+$('copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(`${$('info').textContent}\n${lines.join('\n')}`); $('copy').textContent = '복사했어요'; }
+  catch { $('copy').textContent = '복사 실패 — 화면을 캡처해 주세요'; }
+});
+addEventListener('resize', draw);
+draw();
+const keys = await globalThis.caches?.keys() ?? [];
+$('info').textContent = `앱 저장 버전: ${keys.filter((k) => k.startsWith('drum-practice:')).map((k) => k.split(':').pop()).join(', ') || '없음'}\n화면 ${innerWidth}×${innerHeight} · 터치점 ${navigator.maxTouchPoints}\n${navigator.userAgent}`;
+</script>
+</html>
