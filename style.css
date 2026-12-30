@@ -205,6 +205,7 @@ fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 #drill-score canvas { display: block; max-width: 100%; height: auto; margin-inline: auto; user-select: none; -webkit-touch-callout: none; }
 #drill-pick-help .pencil-help { display: none; }
 .chart-edit #drill-pick-help .pencil-help { display: block; }
+@media (max-width: 600px) { .chart-edit #drill-pick-help .pencil-help { display: none; } .chart-edit.sheet-compare #drill-pick-help { display: none; } }
 #drill-hand-key, #drill-unsure { font-size: 14px; }
 .drill-actions { justify-items: center; }
 .drill-tempo { display: grid; grid-template-columns: auto minmax(72px, auto) auto; align-items: center; gap: 6px; }

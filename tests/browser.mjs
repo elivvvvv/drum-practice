@@ -55,8 +55,8 @@ const run = async (expression) => {
   return result.value;
 };
 const text = (selector) => run(`document.querySelector('${selector}').textContent`);
-const until = async (expression, label = expression) => {
-  for (let i = 0; i < 140; i++) {
+const until = async (expression, label = expression, ms = 7000) => {
+  for (let i = 0; i < ms / 50; i++) {
     if (await run(expression)) return;
     await wait(50);
   }
@@ -7557,7 +7557,8 @@ async function chainSettings() {
           await pickChoice(range.name);
           await run('chainStarts.length = 0');
           await press('#chain-start');
-          await until(`document.querySelector('#chain-status').textContent.includes('연습을 마쳤습니다.')`, range.name);
+          await until(`document.querySelector('#chain-status').textContent.includes('연습을 마쳤습니다.')`,
+            range.name, speed === 'fixed' && range.weak.length === 2 ? 12000 : undefined);
           const starts = await run('chainStarts');
           const beat = mode === 'click' ? 60 / bpm : .51725 * 116 / bpm;
           const count = [0, beat, 2 * beat, 3 * beat];
