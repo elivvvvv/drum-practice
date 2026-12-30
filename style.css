@@ -541,6 +541,7 @@ input.num[type='number'] {
 .paper-stack .page { margin-inline: auto; overflow: hidden; }
 .paper-stack .page img { position: absolute; max-width: none; }
 .paper-preview { position: absolute; inset-inline: 0; background: #fff; }
+.paper-rest { overflow: hidden; }
 @media (orientation: portrait) { .paper-preview { display: none; } }
 .sheet.weak {
   --weak-gap: 12px; --weak-pad: 8px;

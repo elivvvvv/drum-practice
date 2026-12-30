@@ -4234,7 +4234,13 @@ function showPaperPreview(next, now, resized) {
   }
   const end = top + height;
   node.style.top = `${top}px`;
-  stack.style.paddingBottom = `${Math.max(0, end - stack.getBoundingClientRect().height)}px`;
+  // 덮지 않고 끼워 넣는다: 원래 악보의 아랫부분을 붙인 줄 뒤에 다시 이어, 그만큼 밀려 내려가 보이게 한다.
+  const full = stack.getBoundingClientRect().height;
+  const copy = stack.cloneNode(true);
+  for (const extra of copy.querySelectorAll('.hit-bar, .group-progress')) extra.remove();
+  copy.style.marginTop = `${-top}px`;
+  node.append(element('div', { className: 'paper-rest' }, copy));
+  stack.style.paddingBottom = `${height}px`;
   stack.append(node);
   paperView.preview = { next, node, end, inset };
   return true;
