@@ -7178,14 +7178,14 @@ function applyPencil(stroke, started, ended) {
   pencilDiagonal = null;
   if (gesture?.kind === 'tap') return selectScoreAt(gesture.center);
   if (gesture?.kind === 'diagonal') {
-    const pair = previous && started - previous.time <= 800 && pairDiagonals(previous.gesture, gesture);
+    const pair = previous && started - previous.time <= 1500 && pairDiagonals(previous.gesture, gesture);
     if (!pair) {
       pencilDiagonal = { gesture, time: ended, points: stroke };
       drawInk(stroke);
       pencilTimer = setTimeout(() => {
         pencilDiagonal = null;
         drawPracticeScore(currentDrill(), drillWork.selected);
-      }, 800);
+      }, 1500);
       return;
     }
     gesture = pair;
@@ -7235,10 +7235,9 @@ drillCanvas.addEventListener('pointerdown', (event) => {
 });
 function extendPencil(event) {
   const { points, box } = pencilStroke;
-  const events = event.getCoalescedEvents?.() ?? [];
-  const from = points.length - 1;
-  for (const point of events.length ? events : [event]) points.push(scorePoint(point, box));
-  drawInk(points.slice(from));
+  // Safari의 getCoalescedEvents 좌표는 믿지 않고 pointermove만 쓴다.
+  points.push(scorePoint(event, box));
+  drawInk(points.slice(-2));
 }
 drillCanvas.addEventListener('pointermove', (event) => {
   if (pencilStroke?.id === event.pointerId && canPencil()) extendPencil(event);

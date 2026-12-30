@@ -35,7 +35,7 @@
 <script type="module">
 import { removeNote, setNote } from '../drill.js';
 import { drawDrill, layoutDrill, S } from '../drill-score.js';
-import { classifyStroke, pairDiagonals, pencilInstrument, pencilPosition, rubbedHeads } from '../pencil.js';
+import { classifyStroke, pairDiagonals, pencilInstrument, pencilPosition, rubbedHeads } from '../pencil.js?v=82';
 
 const $ = (id) => document.getElementById(id);
 const canvas = document.querySelector('canvas');
@@ -79,6 +79,9 @@ function ink(points) {
 }
 
 function apply(points, started, ended) {
+  // 못 알아본 획을 그대로 되살릴 수 있게 실제 좌표(칸 단위, 첫 점 기준)를 남긴다.
+  const every = Math.max(1, Math.ceil(points.length / 24));
+  log(`획 ${points.filter((_, i) => i % every === 0 || i === points.length - 1).map((p) => `${((p.x - points[0].x) / S).toFixed(1)},${((p.y - points[0].y) / S).toFixed(1)}`).join(' ')}`);
   let gesture = classifyStroke(points);
   const previous = diagonal;
   diagonal = null;
@@ -86,11 +89,11 @@ function apply(points, started, ended) {
   log(`알아본 모양: ${gesture?.kind ?? '없음'} (점 ${points.length}개, 크기 ${span('x')}×${span('y')}S, 1S=${step.toFixed(1)}px)`);
   if (gesture?.kind === 'tap') return say('톡 누름 — 앱에서는 음표 고르기예요');
   if (gesture?.kind === 'diagonal') {
-    const pair = previous && started - previous.time <= 800 && pairDiagonals(previous.gesture, gesture);
+    const pair = previous && started - previous.time <= 1500 && pairDiagonals(previous.gesture, gesture);
     if (!pair) {
       diagonal = { gesture, time: ended };
       ink(points);
-      timer = setTimeout(() => { diagonal = null; draw(); say('X의 둘째 획이 없었어요'); }, 800);
+      timer = setTimeout(() => { diagonal = null; draw(); say('X의 둘째 획이 없었어요'); }, 1500);
       return say('X 첫 획 — 반대 방향으로 한 번 더');
     }
     gesture = pair;
@@ -133,10 +136,8 @@ canvas.addEventListener('pointerdown', (event) => {
 canvas.addEventListener('pointermove', (event) => {
   if (stroke?.id !== event.pointerId) return;
   moves++;
-  const events = event.getCoalescedEvents?.() ?? [];
-  const from = stroke.points.length - 1;
-  for (const point of events.length ? events : [event]) stroke.points.push(at(point, stroke.box));
-  ink(stroke.points.slice(from));
+  stroke.points.push(at(event, stroke.box));
+  ink(stroke.points.slice(-2));
 });
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(type, (event) => {
   if (stroke?.id !== event.pointerId) return;
@@ -165,6 +166,6 @@ $('copy').addEventListener('click', async () => {
 addEventListener('resize', draw);
 draw();
 const keys = await globalThis.caches?.keys() ?? [];
-$('info').textContent = `이 브라우저의 저장 버전: ${keys.filter((k) => k.startsWith('drum-practice:')).map((k) => k.split(':').pop()).join(', ') || '없음'}\n화면 ${innerWidth}×${innerHeight} · 터치점 ${navigator.maxTouchPoints}\n${navigator.userAgent}`;
+$('info').textContent = `시험 페이지 v82 · 이 브라우저의 저장 버전: ${keys.filter((k) => k.startsWith('drum-practice:')).map((k) => k.split(':').pop()).join(', ') || '없음'}\n화면 ${innerWidth}×${innerHeight} · 터치점 ${navigator.maxTouchPoints}\n${navigator.userAgent}`;
 </script>
 </html>

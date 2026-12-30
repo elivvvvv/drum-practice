@@ -9,13 +9,25 @@ function reversals(points, axis) {
   let count = 0;
   for (const point of points) {
     const delta = point[axis] - extreme;
-    if (Math.abs(delta) >= 0.4 * S && Math.sign(delta) !== direction) {
+    if (Math.abs(delta) >= 0.7 * S && Math.sign(delta) !== direction) {
       if (direction) count++;
       direction = Math.sign(delta);
       extreme = point[axis];
     } else if (delta * direction > 0) extreme = point[axis];
   }
   return count;
+}
+
+// 바깥 사각형 가운데를 중심으로 획이 돈 각도. 덜 닫히거나 겹쳐 그린 동그라미도 한 바퀴 가깝게 나온다.
+function turned(points, center, skip) {
+  let last = null, total = 0;
+  for (const { x, y } of points) {
+    if (Math.hypot(x - center.x, y - center.y) < skip) continue;
+    const angle = Math.atan2(y - center.y, x - center.x);
+    if (last !== null) total += Math.atan2(Math.sin(angle - last), Math.cos(angle - last));
+    last = angle;
+  }
+  return Math.abs(total);
 }
 
 export function classifyStroke(points) {
@@ -39,14 +51,16 @@ export function classifyStroke(points) {
   const center = { x: (left + right) / 2, y: (top + bottom) / 2 };
   // 펜슬로 톡 치면 몇 px 흔들린다. 가장 먼저 본다.
   if (size < S) return { kind: 'tap', center };
-  // 납작한 획은 동그라미가 아니다. 왕복이면 문지르기다.
-  const flat = Math.min(width, height) < Math.max(0.6 * S, 0.35 * Math.max(width, height));
-  if (Math.max(reversals(points, 'x'), reversals(points, 'y')) >= 3 &&
-      (flat || Math.abs(area) / 2 < width * height * 0.35)) return { kind: 'scribble', points };
   const reach = distance(start, end);
-  if (!flat && size <= 16 * S && reach <= size * 0.4 && length > size * 2) return { kind: 'o', center };
+  // 실기의 작은 동그라미는 납작하고(2.8×1.1칸) 끝이 덜 만난다.
+  if (Math.min(width, height) >= 0.4 * S && size <= 16 * S && reach <= size * 0.75 &&
+      turned(points, center, size * 0.1) >= 1.5 * Math.PI) return { kind: 'o', center };
+  // 왕복이면 문지르기다. 흔들린 곧은 획은 길이가 짧아 빠진다.
+  const flat = Math.min(width, height) < Math.max(0.6 * S, 0.35 * Math.max(width, height));
+  if (Math.max(reversals(points, 'x'), reversals(points, 'y')) >= 3 && length > size * 2 &&
+      (flat || Math.abs(area) / 2 < width * height * 0.35)) return { kind: 'scribble', points };
   const angle = Math.atan2(Math.abs(end.y - start.y), Math.abs(end.x - start.x)) * 180 / Math.PI;
-  if (reach / length > 0.8 && angle >= 20 && angle <= 75 && length >= S && length <= 14 * S) {
+  if (reach / length > 0.65 && angle >= 15 && angle <= 80 && reach >= S && reach <= 16 * S) {
     return { kind: 'diagonal', start, end, center, slope: Math.sign((end.x - start.x) * (end.y - start.y)) };
   }
   return null;
@@ -105,7 +119,7 @@ export function rubbedHeads(layout, { points }) {
     const a = points[Math.max(0, i - 1)];
     const size = (b.x - a.x) ** 2 + (b.y - a.y) ** 2;
     const t = size ? Math.min(1, Math.max(0, ((x - a.x) * (b.x - a.x) + (y - a.y) * (b.y - a.y)) / size)) : 0;
-    return Math.hypot(a.x + (b.x - a.x) * t - x, a.y + (b.y - a.y) * t - y) <= 0.8 * S;
+    return Math.hypot(a.x + (b.x - a.x) * t - x, a.y + (b.y - a.y) * t - y) <= 1.2 * S;
   });
   return layout.notes.flatMap(({ bar, tick, x, heads }) => {
     const names = heads.filter(({ y }) => near(x, y)).map(({ name }) => name);

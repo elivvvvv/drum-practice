@@ -106,3 +106,24 @@ test('X의 자리는 두 획이 만나는 곳이다', () => {
   const x = pairDiagonals(classify([[-1, -1], [5, 5]]), classify([[-1, 1], [1, -1]]));
   assert.ok(Math.hypot(x.center.x, x.center.y) < .01);
 });
+
+// 2026-12-31 아이패드 기록의 크기(1칸 7px)를 닮은 입력.
+const oval = (rx, ry, from, to) => Array.from({ length: 40 }, (_, i) => {
+  const a = from + (to - from) * i / 39;
+  return { x: rx * Math.cos(a) * S, y: ry * Math.sin(a) * S };
+});
+test('작고 납작하거나 덜 닫힌·겹쳐 그린 동그라미', () => {
+  for (const [rx, ry] of [[1.4, .55], [1, .5], [.9, .8], [1.8, 1.35]]) {
+    for (const turn of [1.65 * Math.PI, 2 * Math.PI, 2.6 * Math.PI]) {
+      assert.equal(classifyStroke(oval(rx, ry, 0, turn)).kind, 'o', `${rx}x${ry} ${turn}`);
+    }
+  }
+});
+test('흔들리거나 휘어진 X 획은 문지르기가 아니라 사선이다', () => {
+  for (const shake of [.1, .25]) {
+    const line = Array.from({ length: 40 }, (_, i) => ({ x: (-5 * i / 39 + (i % 2 ? shake : -shake)) * S, y: (6 * i / 39) * S }));
+    const bent = Array.from({ length: 40 }, (_, i) => ({ x: (-5 * i / 39 + 1.2 * Math.sin(Math.PI * i / 39)) * S, y: (6 * i / 39) * S }));
+    assert.equal(classifyStroke(bent).kind, 'diagonal');
+    if (shake < .2) assert.equal(classifyStroke(line).kind, 'diagonal');
+  }
+});
