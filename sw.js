@@ -5,7 +5,7 @@ const cacheName = `${cachePrefix}v78`;
 const indexUrl = new URL('./index.html', scope).href;
 const appFiles = new Set([
   './index.html', './style.css', './app.js', './autofill.js', './audio-analysis.js', './backup.js', './beat.js', './chart.js', './db.js', './drill.js', './exercises.js', './drill-presets.js', './drill-score.js', './drill-sound.js', './ink.js', './loop.js', './metronome.js', './sound.js', './stretch.js', './stretch-worker.js',
-  './mp3.js', './player.js', './repeats.js', './scan.js', './scan-ui.js', './score.js', './sync.js', './timing.js', './waveform.js', './youtube.js', './manifest.webmanifest',
+  './mp3.js', './pencil.js', './player.js', './repeats.js', './scan.js', './scan-ui.js', './score.js', './sync.js', './timing.js', './waveform.js', './youtube.js', './manifest.webmanifest',
   './icons/192.png', './icons/512.png',
   './sounds/cowbell.wav', './sounds/cowbell_weak.wav', './sounds/woodblock.wav', './sounds/woodblock_weak.wav',
 ].map((path) => new URL(path, scope).href));
