@@ -5,7 +5,7 @@ import { applyChartFix, chartInkHistory, comparePrintedSheets, finishPrintedShee
 import { MissingSourceError, openRepo } from './db.js';
 import { barTicks, beatsOf, beatTicks, confirmBars, drillBundle, dropBar, LEAD, readDrills, removeNote, reviewBars, setNote, splitBeat, undoDrillEdit } from './drill.js';
 import { drawDrill, layoutDrill, noteAt, PRINTED_DURATIONS, printedTies, scoreBarAt, S } from './drill-score.js';
-import { classifyStroke, pairDiagonals, pencilInstrument, pencilPosition, rubbedHeads } from './pencil.js';
+import { classifyStroke, isSlash, pairDiagonals, pencilInstrument, pencilPosition, rubbedHeads } from './pencil.js';
 import { RATE, renderDrill, wavOf } from './drill-sound.js';
 import { PRESETS } from './drill-presets.js';
 import { addLog, dayKey, exerciseSide, logDays, logLine, passName, swipeRow } from './exercises.js';
@@ -7171,36 +7171,43 @@ function drawInk(points) {
   context.restore();
 }
 
+function erasePencil(gesture) {
+  const hits = rubbedHeads(drillLayout, gesture);
+  if (!hits.length) return drillSay('문지른 곳에 음표 머리가 없어요.', 'warning');
+  editDrill((drill) => hits.reduce((next, { bar, tick, names }) => {
+    const note = next.bars[bar].notes.find((item) => item.tick === tick);
+    if (!note) return next;
+    const on = note.on.filter((name) => !names.includes(name));
+    return on.length ? setNote(next, bar, tick, { on, seen: note.seen }) : removeNote(next, bar, tick);
+  }, drill), true, true);
+  drillSay('문지른 음표 머리를 지웠어요.', 'good');
+}
+
 // started는 이번 획을 대기 시작한 때. 둘째 획을 천천히 그어도 X로 묶는다.
 function applyPencil(stroke, started, ended) {
   let gesture = classifyStroke(stroke);
   const previous = pencilDiagonal;
   pencilDiagonal = null;
+  const pair = gesture?.kind === 'diagonal' && previous && started - previous.time <= 1500 && pairDiagonals(previous.gesture, gesture);
+  // 앞서 길게 그은 줄이 X가 되지 않았으면 지우기였다.
+  if (!pair && isSlash(previous?.gesture)) erasePencil(previous.gesture);
   if (gesture?.kind === 'tap') return selectScoreAt(gesture.center);
   if (gesture?.kind === 'diagonal') {
-    const pair = previous && started - previous.time <= 1500 && pairDiagonals(previous.gesture, gesture);
     if (!pair) {
       pencilDiagonal = { gesture, time: ended, points: stroke };
       drawInk(stroke);
       pencilTimer = setTimeout(() => {
         pencilDiagonal = null;
         drawPracticeScore(currentDrill(), drillWork.selected);
-      }, 1500);
+        if (isSlash(gesture) && canPencil()) erasePencil(gesture);
+      }, isSlash(gesture) ? 600 : 1500);
       return;
     }
     gesture = pair;
   }
   if (!gesture) return drillSay('X, ○ 또는 지그재그로 그려 주세요.', 'warning');
   if (gesture.kind === 'scribble') {
-    const hits = rubbedHeads(drillLayout, gesture);
-    if (!hits.length) return drillSay('문지른 곳에 음표 머리가 없어요.', 'warning');
-    editDrill((drill) => hits.reduce((next, { bar, tick, names }) => {
-      const note = next.bars[bar].notes.find((item) => item.tick === tick);
-      if (!note) return next;
-      const on = note.on.filter((name) => !names.includes(name));
-      return on.length ? setNote(next, bar, tick, { on, seen: note.seen }) : removeNote(next, bar, tick);
-    }, drill), true, true);
-    drillSay('문지른 음표 머리를 지웠어요.', 'good');
+    erasePencil(gesture);
     return;
   }
   const drill = currentDrill();

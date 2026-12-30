@@ -8096,6 +8096,14 @@ async function pencil() {
   await compareClick('#drill-undo');
   await clickNote(0, 0);
   assert.deepEqual(await drums(), ['hihat', 'kick']);
+  // 길게 한 줄만 그으면 잠시 뒤 지운다.
+  await at(0, 0, -.6, [[2.2, -2], [1.1, -1], [0, 0], [-1.1, 1], [-2.2, 2]]).then(write);
+  await run('new Promise((done) => setTimeout(done, 800))');
+  await clickNote(0, 0);
+  assert.deepEqual(await drums(), ['kick'], '긴 한 줄은 지우기다');
+  await compareClick('#drill-undo');
+  await clickNote(0, 0);
+  assert.deepEqual(await drums(), ['hihat', 'kick']);
   await compareClick('#drill-undo');
   await compareClick('#drill-next-note');
   assert.match(await selected(), /2마디 · 1번째 · 스네어/);

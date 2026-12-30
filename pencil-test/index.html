@@ -15,7 +15,7 @@
   pre { background: #1b2430; border-radius: 8px; padding: 12px; font-size: 13px; white-space: pre-wrap; word-break: break-all; }
 </style>
 <h1>펜슬 시험</h1>
-<p>여기서 그린 것은 저장되지 않고, 앱의 곡·기록은 건드리지 않아요. 흰 악보에 <b>○</b>, <b>X</b>, <b>지그재그</b>를 펜슬로 그려 보세요.</p>
+<p>여기서 그린 것은 저장되지 않고, 앱의 곡·기록은 건드리지 않아요. 흰 악보에 <b>○</b>, <b>X</b>, <b>지그재그</b>를 펜슬로 그려 보세요. 음표를 길게 한 줄로 그어도 지워요.</p>
 <div id="result" role="status" aria-live="polite">아직 입력 없음</div>
 <div id="score"><canvas role="img" aria-label="시험 악보"></canvas></div>
 <div class="row">
@@ -35,7 +35,7 @@
 <script type="module">
 import { removeNote, setNote } from '../drill.js';
 import { drawDrill, layoutDrill, S } from '../drill-score.js';
-import { classifyStroke, pairDiagonals, pencilInstrument, pencilPosition, rubbedHeads } from '../pencil.js?v=83';
+import { classifyStroke, isSlash, pairDiagonals, pencilInstrument, pencilPosition, rubbedHeads } from '../pencil.js?v=84';
 
 const $ = (id) => document.getElementById(id);
 const canvas = document.querySelector('canvas');
@@ -78,6 +78,17 @@ function ink(points) {
   context.restore();
 }
 
+function erase(gesture) {
+  const hits = rubbedHeads(layout, gesture);
+  for (const { bar, tick, names } of hits) {
+    const note = drill.bars[bar].notes.find((item) => item.tick === tick);
+    const on = note.on.filter((name) => !names.includes(name));
+    drill = on.length ? setNote(drill, bar, tick, { on }) : removeNote(drill, bar, tick);
+  }
+  draw();
+  say(hits.length ? '지웠어요' : '문지른 곳에 음표 머리가 없어요');
+}
+
 function apply(points, started, ended) {
   // 못 알아본 획을 그대로 되살릴 수 있게 실제 좌표(칸 단위, 첫 점 기준)를 남긴다.
   const every = Math.max(1, Math.ceil(points.length / 24));
@@ -87,27 +98,25 @@ function apply(points, started, ended) {
   diagonal = null;
   const span = (axis) => ((Math.max(...points.map((p) => p[axis])) - Math.min(...points.map((p) => p[axis]))) / S).toFixed(1);
   log(`알아본 모양: ${gesture?.kind ?? '없음'} (점 ${points.length}개, 크기 ${span('x')}×${span('y')}S, 1S=${step.toFixed(1)}px)`);
+  const pair = gesture?.kind === 'diagonal' && previous && started - previous.time <= 1500 && pairDiagonals(previous.gesture, gesture);
+  if (!pair && isSlash(previous?.gesture)) erase(previous.gesture);
   if (gesture?.kind === 'tap') return say('톡 누름 — 앱에서는 음표 고르기예요');
   if (gesture?.kind === 'diagonal') {
-    const pair = previous && started - previous.time <= 1500 && pairDiagonals(previous.gesture, gesture);
     if (!pair) {
       diagonal = { gesture, time: ended };
       ink(points);
-      timer = setTimeout(() => { diagonal = null; draw(); say('X의 둘째 획이 없었어요'); }, 1500);
-      return say('X 첫 획 — 반대 방향으로 한 번 더');
+      timer = setTimeout(() => {
+        diagonal = null;
+        draw();
+        if (isSlash(gesture)) erase(gesture); else say('X의 둘째 획이 없었어요');
+      }, isSlash(gesture) ? 600 : 1500);
+      return say(isSlash(gesture) ? '긴 줄 — 그대로 두면 지워요' : 'X 첫 획 — 반대 방향으로 한 번 더');
     }
     gesture = pair;
   }
   if (!gesture) return say('못 알아봤어요. X, ○, 지그재그로 그려 주세요');
   if (gesture.kind === 'scribble') {
-    const hits = rubbedHeads(layout, gesture);
-    for (const { bar, tick, names } of hits) {
-      const note = drill.bars[bar].notes.find((item) => item.tick === tick);
-      const on = note.on.filter((name) => !names.includes(name));
-      drill = on.length ? setNote(drill, bar, tick, { on }) : removeNote(drill, bar, tick);
-    }
-    draw();
-    return say(hits.length ? '지웠어요' : '문지른 곳에 음표 머리가 없어요');
+    return erase(gesture);
   }
   const place = pencilPosition(layout, drill, gesture.center);
   if (!place) return say('마디 밖이에요');
@@ -166,6 +175,6 @@ $('copy').addEventListener('click', async () => {
 addEventListener('resize', draw);
 draw();
 const keys = await globalThis.caches?.keys() ?? [];
-$('info').textContent = `시험 페이지 v83 · 이 브라우저의 저장 버전: ${keys.filter((k) => k.startsWith('drum-practice:')).map((k) => k.split(':').pop()).join(', ') || '없음'}\n화면 ${innerWidth}×${innerHeight} · 터치점 ${navigator.maxTouchPoints}\n${navigator.userAgent}`;
+$('info').textContent = `시험 페이지 v84 · 이 브라우저의 저장 버전: ${keys.filter((k) => k.startsWith('drum-practice:')).map((k) => k.split(':').pop()).join(', ') || '없음'}\n화면 ${innerWidth}×${innerHeight} · 터치점 ${navigator.maxTouchPoints}\n${navigator.userAgent}`;
 </script>
 </html>

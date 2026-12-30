@@ -25,14 +25,19 @@ function reversals(points) {
 
 // 바깥 사각형 가운데를 중심으로 획이 돈 각도. 덜 닫히거나 겹쳐 그린 동그라미도 한 바퀴 가깝게 나온다.
 function turned(points, center, skip) {
-  let last = null, total = 0;
+  let last = null, total = 0, swept = 0;
   for (const { x, y } of points) {
     if (Math.hypot(x - center.x, y - center.y) < skip) continue;
     const angle = Math.atan2(y - center.y, x - center.x);
-    if (last !== null) total += Math.atan2(Math.sin(angle - last), Math.cos(angle - last));
+    if (last !== null) {
+      const step = Math.atan2(Math.sin(angle - last), Math.cos(angle - last));
+      total += step;
+      swept += Math.abs(step);
+    }
     last = angle;
   }
-  return Math.abs(total);
+  // 동그라미는 한쪽으로만 돈다. 지그재그는 왔다 갔다 해서 뺀다.
+  return Math.abs(total) >= swept * 0.7 ? Math.abs(total) : 0;
 }
 
 export function classifyStroke(points) {
@@ -60,12 +65,20 @@ export function classifyStroke(points) {
       turned(points, center, size * 0.1) >= 1.5 * Math.PI) return { kind: 'o', center };
   // 두 번 이상 되돌아오면 문지르기다. X의 한 획은 되돌아오지 않는다.
   if (reversals(points) >= 2) return { kind: 'scribble', points };
-  const angle = Math.atan2(Math.abs(end.y - start.y), Math.abs(end.x - start.x)) * 180 / Math.PI;
-  if (reach / length > 0.65 && angle >= 15 && angle <= 80 && reach >= S && reach <= 16 * S) {
-    return { kind: 'diagonal', start, end, center, slope: Math.sign((end.x - start.x) * (end.y - start.y)) };
+  // 끝에서 살짝 되돌아온 꼬리는 떼고, 가장 멀리 간 데까지를 한 획으로 본다.
+  const tip = points.reduce((best, point) => distance(start, point) > distance(start, best) ? point : best, start);
+  const straight = distance(start, tip);
+  let run = 0;
+  for (let i = 1; i <= points.indexOf(tip); i++) run += distance(points[i - 1], points[i]);
+  const angle = Math.atan2(Math.abs(tip.y - start.y), Math.abs(tip.x - start.x)) * 180 / Math.PI;
+  if (straight / run > 0.65 && length - run <= straight * 0.7 && angle >= 15 && angle <= 80 && straight >= S && straight <= 16 * S) {
+    return { kind: 'diagonal', start, end: tip, center, slope: Math.sign((tip.x - start.x) * (tip.y - start.y)), points };
   }
   return null;
 }
+
+// 음표를 길게 가로지른 한 줄. 짝이 되는 획이 없으면 X가 아니라 지우기로 본다.
+export const isSlash = (gesture) => gesture?.kind === 'diagonal' && distance(gesture.start, gesture.end) >= 4 * S;
 
 export function pairDiagonals(a, b) {
   if (!a || a.slope === b.slope) return null;
