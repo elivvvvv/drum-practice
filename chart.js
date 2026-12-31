@@ -134,7 +134,11 @@ export function readSheetBatch(rows, raw, meterHint) {
           read && item.notes.some((note) => note?.seen !== true) && '확실하지 않은 음표나 쉼표가 있어요',
           bar.symbol && notes.length && '쉼표나 반복 기호를 확인해 주세요',
         ].filter(Boolean))].join(' · ');
-        return { ...bar, ...Array.isArray(item?.marks) && { marks }, notes: bar.symbol ? [] : notes.map((note) => {
+        // 읽는 쪽은 ø를 표시로만 알려 준다. 그 자리의 하이햇은 반열림 소리가 되게 바꾼다.
+        const half = new Set(marks.filter((mark) => mark.kind === 'half' && !mark.below).map(({ tick }) => tick));
+        return { ...bar, ...Array.isArray(item?.marks) && { marks }, notes: bar.symbol ? [] : notes.map((read) => {
+          const note = !half.has(read.tick) ? read
+            : { ...read, on: read.on.map((name) => (name === 'hihat' || name === 'hihat_open' ? 'hihat_half' : name)) };
           const dur = durs.get(note.tick);
           return !unsure && PRINTED_DURATIONS.has(dur) ? { ...note, dur } : note;
         }), ...issue && { issue } };

@@ -96,6 +96,15 @@ test('줄과 마디를 번호로 배치하고, 누락·마디 길이·불확실�
   assert.ok(warnings.filter((text) => text === '?').length >= 3);
 });
 
+test('ø 표시가 읽힌 자리의 하이햇은 반열림 소리가 된다', () => {
+  const { rows: [row] } = printedSheet(printed, sources);
+  const { rows } = readSheetBatch([row], { meter: '4/4', lines: [{ number: 1, bars: [
+    { number: 1, notes: [note(['hihat_open', 'kick'], 48), { ...note(['hihat'], 48), tick: 48 }],
+      marks: [{ kind: 'half', tick: 0 }] },
+  ] }] }, null);
+  assert.deepEqual(rows[0].bars[0].notes.map(({ on }) => on), [['hihat_half', 'kick'], ['hihat']]);
+});
+
 test('읽을 수 없는 쪽과 바뀌는 박자는 사진 방식으로 돌아갈 수 있게 알린다', () => {
   assert.throws(() => printedSheet({ ...printed, lines: printed.lines.slice(0, 2) }, sources), /읽지 못한 악보 쪽/);
   assert.throws(() => printedSheet({ ...printed, meterChanged: true }, sources), /박자가 바뀌/);
