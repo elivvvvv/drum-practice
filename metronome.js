@@ -2,11 +2,10 @@
 import { audio, audioOutput, awake, heardAt, leadOf, wake } from './sound.js';
 
 // 소리마다 센 소리(<id>.wav)와 여린 소리(<id>_weak.wav)가 있다. 첫 것이 처음 고른 소리다.
+// [최대]를 켜면 같은 소리의 <id>_loud 파일을 쓴다.
 export const CLICKS = [
   { id: 'woodblock', name: '우드블록' },
   { id: 'cowbell', name: '카우벨' },
-  { id: 'woodblock_loud', name: '강한 우드블록' },
-  { id: 'cowbell_loud', name: '강한 카우벨' },
 ];
 
 const AHEAD = 3; // 이만큼 미리 예약한다. 화면이 잠깐 막혀도 박이 빠지지 않는다.

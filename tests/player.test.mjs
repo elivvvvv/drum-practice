@@ -701,6 +701,8 @@ test('함께 들을 때만 크기를 따로 바꾸고 더해도 1을 넘지 않�
   assert.deepEqual(mixVolumes({ music: 1, click: 1 }), { music: 0.5, click: 0.5 });
   assert.deepEqual(mixVolumes({ music: 0.25, click: 0.5 }), { music: 0.25, click: 0.5 });
   assert.deepEqual(mixVolumes({ music: 0, click: 0 }), { music: 0, click: 0 });
+  assert.deepEqual(mixVolumes({ music: 1, click: 0.2, max: true }), { music: 0.5, click: 1 });
+  assert.deepEqual(mixVolumes({ music: 0, click: 0, max: true }), { music: 0, click: 1 });
   for (let music = 0; music <= 1; music += 0.05) for (let click = 0; click <= 1; click += 0.05) {
     const mix = mixVolumes({ music, click });
     assert.ok(mix.music + mix.click <= 1 + 1e-12);

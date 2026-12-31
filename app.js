@@ -5477,9 +5477,13 @@ let awake = null;
 const clickDialog = $('#click-dialog');
 const clickKey = 'drum-practice.click';
 const clickFirst = { sound: CLICKS[0].id, bpm: 100, beats: 4, split: 1, accent: true, music: 1, click: 1,
-  rest: false, restOn: 2, restOff: 2 };
+  rest: false, restOn: 2, restOff: 2, max: false };
 const click = { ...clickFirst, ...readLocal(clickKey) };
+// v97에서 '강한 …'을 따로 골라 둔 것은 그 소리 + [최대]로 옮긴다.
+if (typeof click.sound === 'string' && click.sound.endsWith('_loud')) Object.assign(click, { sound: click.sound.slice(0, -5), max: true });
 if (!CLICKS.some(({ id }) => id === click.sound)) click.sound = clickFirst.sound;
+click.max = click.max === true;
+const clickSound = () => (click.max ? `${click.sound}_loud` : click.sound);
 for (const key of ['music', 'click']) {
   if (!Number.isFinite(click[key]) || click[key] < 0 || click[key] > 1) click[key] = clickFirst[key];
 }
@@ -5487,7 +5491,7 @@ for (const [key, min, max] of [['bpm', 20, 400], ['beats', 1, 12], ['split', 1, 
   if (!Number.isInteger(click[key]) || click[key] < min || click[key] > max) click[key] = clickFirst[key];
 }
 click.rest = click.rest === true;
-preload(click.sound);
+preload(clickSound());
 
 // 재생하거나 악보를 읽는 동안 화면이 꺼지지 않게 한다.
 function keepAwake() {
@@ -5519,7 +5523,8 @@ function clickBpm({ tempo, lines, bars }, beats, duration = video.duration) {
 }
 
 // 강조를 끄면 첫 박도 다른 박과 똑같이 난다.
-const clickLevel = (beat, part) => (part ? 0.25 : beat || !click.accent ? 0.5 : 1);
+// [최대]에서 강조를 끄면 모든 박을 센 소리로 낸다.
+const clickLevel = (beat, part) => (part ? 0.25 : click.accent ? (beat ? 0.5 : 1) : click.max ? 1 : 0.5);
 const applyRest = (target) => target.setRest(click.restOn, click.rest ? click.restOff : 0);
 
 function applyClick() {
@@ -5528,7 +5533,7 @@ function applyClick() {
   player.setLevels(clickLevel); // 음악만 들을 때도 들어가기 전 한 마디에 쓴다.
   applyRest(player);
   player.setVolumes(click);
-  player.setSound(click.sound).catch(() => {}); // 못 읽으면 재생할 때 알린다.
+  player.setSound(clickSound()).catch(() => {}); // 못 읽으면 재생할 때 알린다.
   if (clickMode === 'music' || (clickMode === 'mixed' && video)) return player.setMetronome(null);
   const beats = cur.tempo?.beats ?? 4;
   player.setMetronome({ bars: cur.bars, beats, bpm: clickBpm(cur, beats), split: click.split, mixed: clickMode === 'mixed', tempo: Boolean(cur.tempo) });
@@ -5547,8 +5552,11 @@ function renderClick() {
   const why = unavailable || (mixing ? '' : '[함께]를 고르면 음악과 메트로놈 소리 크기를 따로 바꿀 수 있습니다.');
   if ($('#click-why').textContent !== why) showStatus($('#click-why'), why); // 그대로면 다시 읽어 주지 않는다.
   for (const [id, key] of mixBars) {
-    $(id).value = click[key];
-    $(id).ariaValueText = click[key] ? `20단계 중 ${Math.round(click[key] * 20)}` : '소리 없음';
+    const full = key === 'click' && click.max; // [최대]는 막대와 상관없이 끝까지 낸다.
+    const value = full ? 1 : click[key];
+    $(id).disabled = full;
+    $(id).value = value;
+    $(id).ariaValueText = full ? '최대' : value ? `20단계 중 ${Math.round(value * 20)}` : '소리 없음';
   }
   // 음악만 들을 때는 고를 것이 없다.
   $('#click-notes').hidden = $('#click-pattern').hidden = $('#click-options').hidden = (Boolean(cur) || chainDialog.open) && mode === 'music';
@@ -5563,6 +5571,7 @@ function renderClick() {
   if (dots.children.length !== click.beats) dots.replaceChildren(...Array.from({ length: click.beats }, () => element('i')));
   dots.classList.toggle('accent', click.accent);
   $('#click-accent').checked = click.accent;
+  $('#click-max').checked = click.max;
   $('#click-rest').checked = click.rest;
   $('#click-rest-counts').hidden = !click.rest;
   for (const [id, value] of [['#click-rest-on', click.restOn], ['#click-rest-off', click.restOff], ['#click-delay-ms', delay.ms]]) {
@@ -5613,7 +5622,7 @@ function openClick() {
     onBeat: (n) => delayCue(dotTimers, lightDot, n % click.beats),
     onStop: clickStopped,
   });
-  if (!cur) clicker.setSound(click.sound).catch(() => {}); // 못 읽으면 시작할 때 알린다.
+  if (!cur) clicker.setSound(clickSound()).catch(() => {}); // 못 읽으면 시작할 때 알린다.
   taster ??= createMetronome({ onBeat: (n) => { if (n >= tasteEnd) taster.stop(); } });
   clicker.setLevels(clickLevel);
   applyRest(clicker);
@@ -5645,7 +5654,7 @@ function taste(beats = 0, volume = 1) {
   tasteEnd = beats;
   taster.setVolume(volume);
   taster.setLevels(beats ? clickLevel : () => 1);
-  taster.setSound(click.sound).catch(() => {});
+  taster.setSound(clickSound()).catch(() => {});
   taster.start(beats ? { bpm: 100, beats, split: click.split } : { bpm: 20, beats: 1, split: 1 }).catch(clickFailed);
 }
 
@@ -5653,9 +5662,16 @@ function pickSound(sound) {
   saveClick({ sound });
   showStatus($('#click-state'));
   renderClick();
-  (cur ? player : clicker).setSound(sound).catch(player?.playing ? clickFailed : () => {});
+  (cur ? player : clicker).setSound(clickSound()).catch(player?.playing ? clickFailed : () => {});
   taste();
 }
+
+on('#click-max', 'change', ({ target }) => {
+  saveClick({ max: target.checked });
+  (cur ? player : clicker).setLevels(clickLevel);
+  player?.setVolumes(click);
+  pickSound(click.sound);
+});
 
 function setTempo(changes) {
   saveClick(changes);
@@ -6524,7 +6540,7 @@ async function fillChain(run) {
         group.metronome.setLevels(clickLevel);
         group.metronome.setVolume(run.volume.click);
         applyRest(group.metronome);
-        await group.metronome.setSound(click.sound);
+        await group.metronome.setSound(clickSound());
         if (chain !== run) return;
       }
       scheduleChainGroup(run, group, run.groups.at(-1));
@@ -6567,7 +6583,7 @@ async function startChain() {
     });
     counter.setLevels(clickLevel);
     counter.setVolume(volume.click || volume.music);
-    await counter.setSound(click.sound);
+    await counter.setSound(clickSound());
     if (chain === run) await fillChain(run);
   } catch { chainFailed(run); }
 }

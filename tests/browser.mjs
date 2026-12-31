@@ -3525,7 +3525,7 @@ async function homeMetronome() {
   await run(spySounds);
   await check('시작 화면 메트로놈 버튼');
   await tap('#open-click');
-  assert.equal(await run(`document.querySelectorAll('#click-sounds button').length`), 4);
+  assert.equal(await run(`document.querySelectorAll('#click-sounds button').length`), 2);
   assert.equal(await run(`document.querySelector('#click-practice').checkVisibility()`), false);
   await check('메트로놈');
   assert.deepEqual(await run(`(() => {
@@ -3540,6 +3540,14 @@ async function homeMetronome() {
   await tap('#click-sounds button:nth-child(2)');
   await run(`document.querySelector('#click-body').scrollTop = 0`);
   await until(`sounds.filter((s) => s.short && s.on).length === 1`, '고른 소리를 한 번 들려준다');
+  // [최대]는 설정에 남고, 다시 끄면 원래대로다.
+  for (const max of [true, false]) {
+    await run(`document.querySelector('#click-max').scrollIntoView({ block: 'center' })`);
+    await tap('#click-max');
+    assert.equal(await run(`JSON.parse(localStorage.getItem('drum-practice.click')).max`), max);
+  }
+  await run(`document.querySelector('#click-body').scrollTop = 0`);
+  await run(`sounds.length = 0`);
   // 한 번 누르면 10단위, 꾹 누르면 계속, 끌면 1씩, 두 번 누르면 100, 짧게 누르면 적기
   await tap('#click-faster');
   assert.equal(await bpmNow(), 110);
