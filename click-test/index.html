@@ -12,7 +12,7 @@
   button[aria-pressed='true'] { border-color: #82b2ff; color: #82b2ff; }
 </style>
 <h1>메트로놈 소리 고르기</h1>
-<p>안 좋은 스피커에 연결하고 하나씩 눌러 들어 보세요. 다시 누르면 멈춥니다. 소리가 안 나면 무음 모드를 끄세요. 앱에는 지금 <b>B</b>가 들어 있습니다.</p>
+<p>안 좋은 스피커에 연결하고 하나씩 눌러 들어 보세요. 다시 누르면 멈춥니다. 소리가 안 나면 무음 모드를 끄세요. 앱에는 지금 <b>C 최대</b>가 들어 있습니다.</p>
 <h2>우드블록</h2><div data-kind="woodblock"></div>
 <h2>카우벨</h2><div data-kind="cowbell"></div>
 <p id="error" role="alert"></p>
@@ -54,7 +54,7 @@ async function play(button, base) {
 }
 for (const box of document.querySelectorAll('[data-kind]')) {
   const { kind } = box.dataset;
-  for (const [label, base] of [['원래', `../sounds/${kind}`], ['A 조금 강하게', `${kind}_a`], ['B 강하게', `${kind}_b`], ['C 아주 강하게', `${kind}_c`]]) {
+  for (const [label, base] of [['원래', `../sounds/${kind}`], ['A 강하게', `${kind}_a`], ['B 아주 강하게', `${kind}_b`], ['C 최대', `${kind}_c`]]) {
     const button = Object.assign(document.createElement('button'), { type: 'button', textContent: label, ariaPressed: 'false' });
     button.addEventListener('click', () => play(button, base));
     box.append(button);
