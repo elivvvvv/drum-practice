@@ -8383,6 +8383,12 @@ async function pencilPie() {
   assert.equal(await run("document.querySelector('#drill-flam').getAttribute('aria-pressed')"), 'true');
   await compareClick('#drill-mute');
   await compareClick('#drill-break');
+  if (shots) await writeFile(path.join(shots, `${view}-뮤트 브레이크.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  const cueMenu = await sheetPoint(0, 1, 0, 1.5);
+  await hold(cueMenu, 8, /2마디.*음표/);
+  await stay(cueMenu);
+  if (shots) await writeFile(path.join(shots, `${view}-뮤트 메뉴.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  await key('Escape', 27);
   await compareClick('#drill-save');
   await practiceReady();
   await until("document.querySelector('#sheet [data-num=\"2\"].is-weak')", '연습 화면의 2마디에 약한 표시');
