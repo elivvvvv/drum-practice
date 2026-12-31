@@ -65,8 +65,8 @@ beforeEach(() => {
   context.state = 'running';
 });
 
-test('소리는 우드블록·카우벨·강한 소리이고 처음은 우드블록이다', () => {
-  assert.deepEqual(CLICKS.map(({ id }) => id), ['woodblock', 'cowbell', 'sharp']);
+test('소리는 우드블록·카우벨과 그 강한 판이고 처음은 우드블록이다', () => {
+  assert.deepEqual(CLICKS.map(({ id }) => id), ['woodblock', 'cowbell', 'woodblock_loud', 'cowbell_loud']);
 });
 
 test('137 BPM으로 10분 동안 박 시각이 밀리지 않고 첫 박만 강하다', async () => {

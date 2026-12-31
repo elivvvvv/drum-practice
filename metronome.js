@@ -5,7 +5,8 @@ import { audio, audioOutput, awake, heardAt, leadOf, wake } from './sound.js';
 export const CLICKS = [
   { id: 'woodblock', name: '우드블록' },
   { id: 'cowbell', name: '카우벨' },
-  { id: 'sharp', name: '강한 소리' },
+  { id: 'woodblock_loud', name: '강한 우드블록' },
+  { id: 'cowbell_loud', name: '강한 카우벨' },
 ];
 
 const AHEAD = 3; // 이만큼 미리 예약한다. 화면이 잠깐 막혀도 박이 빠지지 않는다.

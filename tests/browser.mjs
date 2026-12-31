@@ -3525,7 +3525,7 @@ async function homeMetronome() {
   await run(spySounds);
   await check('시작 화면 메트로놈 버튼');
   await tap('#open-click');
-  assert.equal(await run(`document.querySelectorAll('#click-sounds button').length`), 3);
+  assert.equal(await run(`document.querySelectorAll('#click-sounds button').length`), 4);
   assert.equal(await run(`document.querySelector('#click-practice').checkVisibility()`), false);
   await check('메트로놈');
   assert.deepEqual(await run(`(() => {

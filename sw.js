@@ -1,13 +1,13 @@
 const scope = new URL(self.registration.scope);
 const cachePrefix = `drum-practice:${scope.pathname}:`;
 // 앱 파일을 배포할 때 캐시 버전도 올린다.
-const cacheName = `${cachePrefix}v96`;
+const cacheName = `${cachePrefix}v97`;
 const indexUrl = new URL('./index.html', scope).href;
 const appFiles = new Set([
   './index.html', './style.css', './app.js', './autofill.js', './audio-analysis.js', './backup.js', './beat.js', './chart.js', './db.js', './drill.js', './exercises.js', './drill-presets.js', './drill-score.js', './drill-sound.js', './ink.js', './loop.js', './metronome.js', './sound.js', './stretch.js', './stretch-worker.js',
   './mp3.js', './pencil.js', './pie.js', './player.js', './repeats.js', './scan.js', './scan-ui.js', './score.js', './sync.js', './timing.js', './waveform.js', './youtube.js', './manifest.webmanifest',
   './icons/192.png', './icons/512.png',
-  './sounds/cowbell.wav', './sounds/cowbell_weak.wav', './sounds/sharp.wav', './sounds/sharp_weak.wav', './sounds/woodblock.wav', './sounds/woodblock_weak.wav',
+  './sounds/cowbell.wav', './sounds/cowbell_weak.wav', './sounds/woodblock_loud.wav', './sounds/woodblock_loud_weak.wav', './sounds/cowbell_loud.wav', './sounds/cowbell_loud_weak.wav', './sounds/woodblock.wav', './sounds/woodblock_weak.wav',
 ].map((path) => new URL(path, scope).href));
 
 self.addEventListener('install', (event) => {
