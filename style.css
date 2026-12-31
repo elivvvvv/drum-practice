@@ -1222,6 +1222,7 @@ body:has(#click-dialog[open]:not(.practice)) .bottom-nav {
 .pie-item.danger .pie-icon { stroke: var(--red); }
 .pie-item.off > :not(.wedge) { opacity: .4; }
 .pie-item.hot .wedge, .pie-item:focus-visible .wedge { fill: var(--selected); stroke: var(--blue); stroke-width: 3; }
+.pie-item.off:is(.hot, :focus-visible) .wedge { fill: var(--raised); stroke: var(--sub); stroke-dasharray: 6 4; }
 .pie-item.on:is(.hot, :focus-visible) text { fill: var(--ink); }
 .pie-item.on:is(.hot, :focus-visible) .pie-icon { stroke: var(--ink); }
 .pie-item.danger:is(.hot, :focus-visible) .wedge { fill: color-mix(in srgb, var(--raised), var(--red) 25%); stroke: var(--red); }
