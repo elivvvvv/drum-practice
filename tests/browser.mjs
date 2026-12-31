@@ -9254,7 +9254,7 @@ async function noAudio() {
   assert.equal((await stored(imported)).song.mediaId, null);
   await tap('#back-to-songs');
   await run(`[...document.querySelectorAll('#song-list li')].find((row) => row.querySelector('b').textContent === '${title}')
-    .querySelector('button:nth-child(2)').click()`);
+    .querySelector('button:nth-child(3)').click()`);
   await until(`document.querySelector('#audio-dialog').open`);
   await tap('#close-audio');
   await tap('#add-audio');

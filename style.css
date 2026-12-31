@@ -279,7 +279,8 @@ fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .song-name { min-width: 0; }
 #song-list .star { flex: none; min-width: 48px; min-height: 48px; padding: 0; color: var(--sub); font-size: 22px; }
 #song-list .star[aria-pressed='true'] { color: var(--warn); }
-.song b { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 15px; }
+/* 별 자리만큼 좁아져도 곡 이름은 두 줄까지 보인다. */
+.song b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; font-size: 15px; }
 .best { display: block; color: var(--sub); font-size: 13px; font-weight: 500; white-space: nowrap; }
 .song span, .songs .plain { flex: none; font-size: 13px; }
 .song span { color: var(--sub); font-weight: 500; }
