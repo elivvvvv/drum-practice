@@ -7,6 +7,7 @@ const ICONS = {
   remove: '<path d="M-10-6h20M-4-6v-4h8v4M-7-6l1 16h12l1-16M-2-1v6m4-6v6"/>',
   before: '<path d="M-14 0H-3m-5-5 5 5-5 5M2-9h12V9H2Z"/>', after: '<path d="M3 0h11M9-5l5 5-5 5M-14-9h12V9h-12Z"/>',
   weak: '<path d="M-7 11V-10H8L4-4l4 6H-7"/>',
+  mute: '<text y="8">M</text>', break: '<path d="M-6-9V9M6-9V9"/>',
 };
 
 const OUT = 144, IN = 46, MID = 98, SIZE = 296;

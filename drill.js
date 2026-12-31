@@ -107,6 +107,29 @@ const change = (drill, bar, edit) => {
 // 손으로 치는 하이햇은 닫힘·열림·하프오픈 중 하나다. 새로 넣은 것이 앞의 것을 밀어낸다.
 export const HATS = ['hihat', 'hihat_open', 'hihat_half'];
 const isHatMark = ({ kind }) => ['open', 'half', 'closed'].includes(kind);
+
+// 뮤트(M)와 브레이크는 악보에서 읽은 것과 같은 글자 표시다. 직접 넣은 것은 added, 읽은 것을 끈 것은 hidden으로 남긴다.
+// 줄 간격은 인쇄된 표시로 정해지므로, 둘 다 있어야 저장한 쪽의 줄과 필기가 밀리지 않는다.
+const CUES = { M: /^M$/, Break: /^↓?\s*break$/i };
+export const isCue = (mark, name) => mark.kind === 'text' && CUES[name].test(mark.text?.trim() ?? '');
+export const cuesIn = (bar, name, from = 0, to = Infinity) =>
+  (bar.marks ?? []).filter((mark) => !mark.hidden && isCue(mark, name) && mark.tick >= from && mark.tick < to);
+const dropCues = (marks, found) => marks.flatMap((mark) => !found.includes(mark) ? [mark] : mark.added ? [] : [{ ...mark, hidden: true }]);
+const addCue = (marks, name, tick) => {
+  const old = marks.find((mark) => mark.hidden && mark.tick === tick && isCue(mark, name));
+  if (!old) return [...marks, { kind: 'text', text: name, tick, below: false, added: true }];
+  const { hidden, ...shown } = old;
+  return marks.map((mark) => (mark === old ? shown : mark));
+};
+export function toggleCue(drill, bar, name, from = 0, to = Infinity) {
+  const { src } = drill.bars[bar];
+  return { ...drill, bars: drill.bars.map((item) => {
+    if (item.src !== src) return item;
+    const found = cuesIn(item, name, from, to);
+    const marks = found.length ? dropCues(item.marks, found) : addCue(item.marks ?? [], name, from);
+    return { ...item, marks };
+  }), ...drill.pages && { manual: true } };
+}
 export function setNote(drill, bar, tick, patch) {
   const before = drill.bars[bar].notes.find((note) => note.tick === tick)?.on ?? [];
   const added = patch.on?.findLast((name) => HATS.includes(name) && !before.includes(name));
@@ -137,11 +160,14 @@ export function replaceBarNotes(drill, bar, source, from) {
   const next = change(drill, bar, () => (original?.notes ?? []).map((note, i) => ({
     ...note, on: [...note.on], ...!i && note.tie && { tie: undefined },
   })));
-  // 하이햇 o·ø·+ 표시는 음표를 따라간다. 받는 마디에 옛 표시가 남으면 복사한 소리와 어긋난다.
+  // 하이햇 o·ø·+ 와 뮤트 표시는 음표를 따라간다. 받는 마디에 옛 표시가 남으면 복사한 소리와 어긋난다.
   const hats = (original?.marks ?? []).filter(isHatMark);
-  return { ...next, bars: next.bars.map((item) => item.src === target.src && (item.marks || hats.length)
-    ? { ...item, marks: [...(item.marks ?? []).filter((mark) => !isHatMark(mark)), ...hats] }
-    : item) };
+  const mutes = original ? cuesIn(original, 'M') : [];
+  return { ...next, bars: next.bars.map((item) => {
+    if (item.src !== target.src || !(item.marks || hats.length || mutes.length)) return item;
+    const kept = dropCues(item.marks ?? [], cuesIn(item, 'M')).filter((mark) => !isHatMark(mark));
+    return { ...item, marks: [...mutes.reduce((marks, { tick }) => addCue(marks, 'M', tick), kept), ...hats] };
+  }) };
 }
 
 // 쉼만 있는 박도 다시 나눌 수 있게 틱으로 박을 고른다. x/8의 점4분음표는 8로 나눠지지 않는다.

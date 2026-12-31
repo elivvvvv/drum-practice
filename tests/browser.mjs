@@ -7705,7 +7705,7 @@ async function searchAndReplace() {
   assert.notEqual(after.song.mediaId, before.song.mediaId);
   assert.equal(after.bars.length, 4);
   near(after.bars.map(({ start }) => start), [2, 4, 6, 8]);
-  assert.deepEqual(after.song.notes, before.song.notes);
+  assert.deepEqual(Object.values(after.song.notes), Object.values(before.song.notes), '필기는 그대로다');
   assert.deepEqual(after.song.loop.weak, before.song.loop.weak);
   assert.equal(after.song.title, '바꿀 곡');
   await tap('#back-to-songs');
@@ -8256,7 +8256,7 @@ async function pencilPie() {
   await beginCompare();
 
   const note = await sheetPoint(0, 1, 0, 1.5);
-  await hold(note, 7, /2마디.*음표/);
+  await hold(note, 8, /2마디.*음표/);
   const up = [note[0], note[1] - 55];
   await pen('mouseMoved', up);
   await pen('mouseReleased', up);
@@ -8266,9 +8266,9 @@ async function pencilPie() {
   await compareClick('#drill-next-note');
   assert.equal(await run("document.querySelector('#drill-accent').getAttribute('aria-pressed')"), 'false');
 
-  await hold(note, 7, /2마디.*음표/);
+  await hold(note, 8, /2마디.*음표/);
   await stay(note);
-  await choose(6);
+  await choose(7);
   assert.match(await text('#drill-note'), /2마디 · 1번째 · .*하프오픈/);
   assert.doesNotMatch(await text('#drill-note'), /[+]하이햇|열린 하이햇/);
   await compareClick('#drill-undo');
@@ -8286,7 +8286,7 @@ async function pencilPie() {
   await compareClick('#drill-undo');
 
   const empty = await sheetPoint(0, 0, 48, 2);
-  await hold(empty, 7, /1마디 빈 곳/);
+  await hold(empty, 8, /1마디 빈 곳/);
   await stay(empty);
   await bounds();
   await choose(2);
@@ -8294,14 +8294,14 @@ async function pencilPie() {
   await compareClick('#drill-undo');
 
   const edge = await sheetPoint(0, 0, 0, -4);
-  await hold(edge, 4, /1마디 메뉴/);
+  await hold(edge, 5, /1마디 메뉴/);
   await pen('mouseMoved', [edge[0] + 58, edge[1]]);
   await pen('mouseMoved', edge);
   await pen('mouseReleased', edge);
   await until(`!(${openMenu})`);
   assert.equal(await run("document.querySelector('#drill-save').disabled"), true, '가운데로 돌아오면 복사하지 않는다');
 
-  await hold(edge, 4, /1마디 메뉴/);
+  await hold(edge, 5, /1마디 메뉴/);
   await stay(edge);
   await bounds();
   const close = await center('#pie-shut');
@@ -8310,14 +8310,14 @@ async function pencilPie() {
   await until(`!(${openMenu})`);
 
   const second = await sheetPoint(0, 1, 0, -4);
-  await hold(second, 4, /2마디 메뉴/);
+  await hold(second, 5, /2마디 메뉴/);
   await stay(second);
-  await choose(2);
+  await choose(3);
   assert.match(await text('#drill-note'), /2마디 · 빈 자리/);
   await compareClick('#drill-undo');
 
   const last = await sheetPoint(0, 3, 0, -4);
-  await hold(last, 4, /4마디 메뉴/);
+  await hold(last, 5, /4마디 메뉴/);
   await stay(last);
   assert.match(await run("document.querySelector('#pie-menu [data-n=\"1\"][aria-disabled=true]').getAttribute('aria-label')"), /다음 줄/);
   await key('Escape', 27);
@@ -8325,27 +8325,48 @@ async function pencilPie() {
 
   await compareClick('#chart-next');
   const rest = await sheetPoint(1, 0, 0, 2);
-  await hold(rest, 4, /5마디 메뉴/);
+  await hold(rest, 5, /5마디 메뉴/);
   await stay(rest);
   assert.equal(await run("document.querySelector('#pie-menu [data-n=\"1\"]').getAttribute('aria-disabled')"), 'true');
   await key('Escape', 27);
   await compareClick('#chart-next');
   const newLine = await sheetPoint(2, 0, 0, 0.5);
-  await hold(newLine, 7, /8마디.*음표/);
+  await hold(newLine, 8, /8마디.*음표/);
   await stay(newLine);
-  assert.equal(await run("document.querySelector('#pie-menu [data-n=\"5\"]').hasAttribute('aria-disabled')"), false);
+  assert.equal(await run("document.querySelector('#pie-menu [data-n=\"6\"]').hasAttribute('aria-disabled')"), false);
   await key('Escape', 27);
   const firstOnLine = await sheetPoint(2, 0, 0, -4);
-  await hold(firstOnLine, 4, /8마디 메뉴/);
+  await hold(firstOnLine, 5, /8마디 메뉴/);
   await stay(firstOnLine);
-  await choose(3);
+  await choose(4);
   assert.match(await text('#drill-note'), /8마디.*하이햇/);
   await compareClick('#drill-undo');
   await compareClick('#chart-prev');
   await compareClick('#chart-prev');
 
+  const pressed = (id) => run(`document.querySelector('${id}').getAttribute('aria-pressed')`);
+  const muteNote = await sheetPoint(0, 1, 0, 1.5);
+  await hold(muteNote, 8, /2마디.*음표/);
+  await stay(muteNote);
+  await choose(4);
+  assert.equal(await pressed('#drill-mute'), 'true');
+  await compareClick('#drill-mute');
+  assert.equal(await pressed('#drill-mute'), 'false');
+  await compareClick('#drill-undo');
+  await compareClick('#drill-undo');
+  assert.equal(await run("document.querySelector('#drill-save').disabled"), true, '되돌리면 저장할 것이 없다');
+  const breakBar = await sheetPoint(0, 0, 0, -4);
+  await hold(breakBar, 5, /1마디 메뉴/);
+  await stay(breakBar);
+  await choose(2);
+  assert.equal(await pressed('#drill-break'), 'true');
+  await compareClick('#drill-break');
+  assert.equal(await pressed('#drill-break'), 'false');
+  await compareClick('#drill-undo');
+  await compareClick('#drill-undo');
+
   const repeat = await sheetPoint(0, 1, 0, -4);
-  await hold(repeat, 4, /2마디 메뉴/);
+  await hold(repeat, 5, /2마디 메뉴/);
   await stay(repeat);
   await choose(0);
   await until("document.querySelector('#chart-edit-state').textContent.includes('바로 저장')");
@@ -8353,22 +8374,28 @@ async function pencilPie() {
   assert.ok(marked.length > before.song.loop.weak.length, '음표 저장 전에 약한 마디가 저장된다');
 
   const repeatNote = await sheetPoint(0, 1, 0, 1.5);
-  await hold(repeatNote, 7, /2마디.*음표/);
+  await hold(repeatNote, 8, /2마디.*음표/);
   await stay(repeatNote);
   await key('ArrowRight', 39);
   await key('ArrowRight', 39);
   await key(' ', 32);
   await until(`!(${openMenu})`);
   assert.equal(await run("document.querySelector('#drill-flam').getAttribute('aria-pressed')"), 'true');
+  await compareClick('#drill-mute');
+  await compareClick('#drill-break');
   await compareClick('#drill-save');
   await practiceReady();
   await until("document.querySelector('#sheet [data-num=\"2\"].is-weak')", '연습 화면의 2마디에 약한 표시');
   const after = await stored(title);
   assert.deepEqual(after.song.loop.weak, marked);
   assert.equal(after.song.printed.pages[0][0].bars[1].notes[0].flam, true);
+  assert.deepEqual(after.song.printed.pages[0][0].bars[1].marks.filter(({ added }) => added).map(({ text }) => text).sort(), ['Break', 'M']);
+  assert.deepEqual(after.song.score.lines.map(({ x, y, w, h, cells }) => [x, y, w, h, cells]),
+    before.song.score.lines.map(({ x, y, w, h, cells }) => [x, y, w, h, cells]), '표시를 넣어도 줄 상자는 그대로다');
+  assert.deepEqual(Object.values(after.song.notes), Object.values(before.song.notes), '필기는 그대로다');
   await beginCompare();
   const reopened = await sheetPoint(0, 1, 0, -4);
-  await hold(reopened, 4, /2마디 메뉴/);
+  await hold(reopened, 5, /2마디 메뉴/);
   await stay(reopened);
   assert.equal(await run("document.querySelector('#pie-menu [data-n=\"0\"]').getAttribute('aria-checked')"), 'true');
   await choose(0);
@@ -8380,7 +8407,7 @@ async function pencilPie() {
     await compareClick('#chart-next');
     await compareClick('#chart-next');
     const point = await sheetPoint(2, 0, 0, -4);
-    await hold(point, 4, /8마디 메뉴/);
+    await hold(point, 5, /8마디 메뉴/);
     await stay(point);
     await choose(0);
     await until("document.querySelector('#chart-edit-state').textContent.includes('바로 저장')");
@@ -8389,7 +8416,7 @@ async function pencilPie() {
   await compareClick('#chart-next');
   for (const word of ['지정', '해제']) {
     const rest = await sheetPoint(1, 0, 0, -4);
-    await hold(rest, 4, /5마디 메뉴/);
+    await hold(rest, 5, /5마디 메뉴/);
     await stay(rest);
     await choose(0);
     await until(`document.querySelector('#chart-edit-state').textContent.includes('${word}하고 바로 저장')`);
@@ -8397,7 +8424,7 @@ async function pencilPie() {
   assert.deepEqual((await stored(title)).song.loop.weak, before.song.loop.weak);
   await compareClick('#chart-prev');
   const first = await sheetPoint(0, 1, 0, -4);
-  await hold(first, 4, /2마디 메뉴/);
+  await hold(first, 5, /2마디 메뉴/);
   await stay(first);
   await choose(0);
   await until("document.querySelector('#chart-edit-state').textContent.includes('지정하고 바로 저장')");
@@ -8436,12 +8463,13 @@ async function pencilPie() {
     await compareClick('#open-fix');
     await compareClick('#fix-chart');
     await until(compareVisible('#drill-score canvas'));
-    for (const [tick, y, count, label] of [[0, 3.5, 7, /음표/], [48, 2, 7, /빈 곳/], [0, -4, 4, /1마디 메뉴/]]) {
+    for (const [tick, y, count, label] of [[0, 3.5, 8, /음표/], [48, 2, 8, /빈 곳/], [0, -4, 5, /1마디 메뉴/]]) {
       const point = await at(bars, 0, tick, y, { dense });
       await hold(point, count, label);
       await stay(point);
       if (tick === 0 && y === 3.5) {
-        assert.match(await run("document.querySelector('#pie-menu [data-n=\"5\"][aria-disabled=true]').getAttribute('aria-label')"), /사진 악보/);
+        assert.match(await run("document.querySelector('#pie-menu [data-n=\"6\"][aria-disabled=true]').getAttribute('aria-label')"), /사진 악보/);
+        assert.match(await run("document.querySelector('#pie-menu [data-n=\"4\"][aria-disabled=true]').getAttribute('aria-label')"), /뮤트 표시/);
       }
       await key('Escape', 27);
     }

@@ -1,5 +1,5 @@
 // 드릴 악보를 캔버스에 그린다. 치수는 올려 둔 악보에서 잰 것이고, S는 오선 한 칸이다.
-import { barTicks, beatTicks } from './drill.js';
+import { barTicks, beatTicks, isCue } from './drill.js';
 
 export const S = 14;
 const WIDTH = 110 * S;
@@ -71,8 +71,8 @@ export function layoutDrill(drill, { width = WIDTH, compact = false, per: fixed,
   const rests = [];
   const groups = [];
   const annotations = [];
-  const annotated = printed && drill.bars.some(({ marks }) => marks?.some(({ kind }) =>
-    ['text', 'dynamic', 'crescendo', 'decrescendo'].includes(kind)));
+  const annotated = printed && drill.bars.some(({ marks }) => marks?.some(({ kind, added }) =>
+    !added && ['text', 'dynamic', 'crescendo', 'decrescendo'].includes(kind)));
   const firstTop = comparison ? (annotated ? 13.5 : 10) : compact ? 12 : 20;
   const bottom = comparison && !annotated ? 7 : annotated ? 10 : dense ? 7.5 : 11.5;
   const spacing = annotated ? 23 : printed ? 17 : dense ? 14.5 : 19.5;
@@ -102,9 +102,17 @@ export function layoutDrill(drill, { width = WIDTH, compact = false, per: fixed,
       const at = (tick) => position(i, tick);
       const printedMarks = printed && drill.bars[bar].marks;
       const hats = new Map();
+      const mutes = new Set();
       for (const mark of printedMarks || []) {
         const { kind, tick, below, text, endBar, endTick, fromPrevious, toNext } = mark;
+        if (mark.hidden) continue;
         const x = at(tick);
+        // 뮤트는 원본처럼 그 음표 바로 위에, 음표가 없는 자리면 보표 바로 위에 적는다.
+        if (isCue(mark, 'M')) {
+          if (list.some((event) => event.tick === tick && event.note)) mutes.add(tick);
+          else annotations.push({ x, y: top - 1.2 * S, text: 'M', kind: 'mute', minX: STAFF });
+          continue;
+        }
         const glyph = Object.hasOwn(HAT_GLYPHS, kind) && HAT_GLYPHS[kind];
         if (glyph) {
           const hit = list.some((event) => event.tick === tick && event.note);
@@ -116,7 +124,9 @@ export function layoutDrill(drill, { width = WIDTH, compact = false, per: fixed,
         } else {
           const nav = drill.bars[bar].signs?.some(({ kind }) => kind === 'segno' || kind === 'coda');
           const minX = nav ? at(drill.bars[bar].notes[0]?.tick ?? 0) - 0.65 * S : STAFF;
-          annotations.push({ x, y: top + (below ? 9.35 : -10.35) * S, text, kind, below, minX });
+          // 표시 줄이 따로 없는 쪽은 직접 넣은 브레이크가 줄 상자 안에 들어오게 낮춰 적는다.
+          const above = annotated ? -10.35 : -8;
+          annotations.push({ x, y: top + (below ? 9.35 : above) * S, text, kind, below, minX });
         }
       }
       // 반 마디가 8분음표 넷이면 한 보로 묶는다.
@@ -185,6 +195,11 @@ export function layoutDrill(drill, { width = WIDTH, compact = false, per: fixed,
         const up = letters[0].y - line;
         for (const letter of letters) letter.y -= up;
         item.high -= up;
+      }
+      for (const item of notes.slice(mine)) {
+        if (!mutes.has(item.tick)) continue;
+        item.stack.push({ text: 'M', y: item.high });
+        item.high -= PRINTED_HAND_SIZE * S;
       }
     });
     first += count;
@@ -361,7 +376,7 @@ export function drawDrill(context, drill, layout, { selected, selectedBars, mark
       if (!labelsAt.has(y)) labelsAt.set(y, []);
       const face = kind === 'dynamic' ? 'serif' : 'sans-serif';
       const style = kind === 'dynamic' ? 'italic' : '';
-      const size = kind === 'dynamic' ? 1.9 : 2.2;
+      const size = kind === 'dynamic' ? 1.9 : kind === 'mute' ? PRINTED_HAND_SIZE : 2.2;
       g.font = font(size, face, 'bold', style);
       const measured = g.measureText(text);
       labelsAt.get(y).push({ x, text, face, style, size, below, minX, w: (measured?.width ?? size * S * text.length) + 0.6 * S,

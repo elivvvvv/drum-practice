@@ -1,5 +1,5 @@
 // 드릴의 연습 소리를 직접 만든다. 영상 소리를 쓰지 않아 빠르기가 정확하다.
-import { barTicks, beatTicks, LEAD } from './drill.js';
+import { barTicks, beatTicks, cuesIn, LEAD } from './drill.js';
 
 export const RATE = 44100;
 const FLAM = 0.03;
@@ -19,9 +19,11 @@ const VOICES = {
   tom2: [0.24, 150, 128, 0.9, 0.05],
   floor: [0.28, 100, 80, 0.9, 0.05],
 };
+// 손으로 잡아 끊는 심벌
+const CHOKED = new Set(['crash', 'ride', 'hihat_open', 'hihat_half']);
 const HIGH = new Set(['hihat', 'hihat_open', 'hihat_half', 'hihat_pedal', 'ride', 'crash']);
 
-function add(out, at, name, gain) {
+function add(out, at, name, gain, stop = Infinity) {
   const [length, from, to, tone, noise] = VOICES[name];
   const start = Math.round(at * RATE);
   const end = Math.min(out.length - start, Math.round(length * RATE));
@@ -36,7 +38,7 @@ function add(out, at, name, gain) {
     const hiss = HIGH.has(name) ? (white - last) / 2 : white;
     last = white;
     phase += 2 * Math.PI * (from + (to - from) * (i / end)) / RATE;
-    const fade = Math.exp(-5 * t / length) * Math.min(1, i / 20);
+    const fade = Math.exp(-5 * t / length) * Math.min(1, i / 20) * Math.max(0, Math.min(1, 1 - (at + t - stop) / 0.03));
     if (start + i >= 0) out[start + i] += gain * fade * (tone * Math.sin(phase) + noise * hiss);
   }
 }
@@ -45,13 +47,19 @@ export function renderDrill(drill, bpm = drill.bpm) {
   const spt = 60 / bpm / beatTicks(drill.meter);
   const total = barTicks(drill.meter);
   const out = new Float32Array(Math.round((LEAD + drill.bars.length * total * spt + 1) * RATE));
+  const mutes = drill.bars.flatMap((item, bar) => cuesIn(item, 'M').map(({ tick }) => bar * total + tick)).sort((a, b) => a - b);
   drill.bars.forEach(({ notes }, bar) => {
-    for (const { tick, on, hand, accent, flam } of notes) {
-      const at = LEAD + (bar * total + tick) * spt;
+    for (const { tick, on, hand, accent, flam, dur } of notes) {
+      const struck = bar * total + tick;
+      const at = LEAD + struck * spt;
       const gain = (accent ? 0.8 : 0.5);
+      // 뮤트는 울리던 심벌을 그 자리에서 끊는다. 같은 음표에 적혀 있으면 음길이만큼 울리고 끊는다.
+      const mute = mutes.find((point) => point >= struck);
+      const stop = mute === undefined ? Infinity : LEAD + (mute === struck ? struck + (dur ?? beatTicks(drill.meter) / 2) : mute) * spt;
       for (const name of on) {
-        add(out, at, name, gain);
-        if (flam) add(out, at - FLAM, name, gain * 0.35);
+        const end = CHOKED.has(name) ? stop : Infinity;
+        add(out, at, name, gain, end);
+        if (flam) add(out, at - FLAM, name, gain * 0.35, end);
       }
       // 양손은 딱 소리를 겹쳐 한 손과 다르게 들리게 한다.
       if (hand === 'B') add(out, at, 'rim', gain);

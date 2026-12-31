@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { validateBundle } from '../db.js';
-import { barTicks, beatsOf, confirmBars, drillBundle, dropBar, LEAD, METERS, readDrills, removeNote, replaceBarNotes, reviewBars, setNote, splitBeat, readBar } from '../drill.js';
+import { barTicks, beatsOf, confirmBars, drillBundle, dropBar, LEAD, METERS, readDrills, removeNote, replaceBarNotes, reviewBars, setNote, splitBeat, readBar, cuesIn, toggleCue } from '../drill.js';
 import { HEADS, layoutDrill, noteAt, pieces } from '../drill-score.js';
 import { renderDrill, wavOf, RATE } from '../drill-sound.js';
 import { barsForRange } from '../timing.js';
@@ -273,4 +273,34 @@ test('마디를 복사하면 받는 마디의 옛 하이햇 표시가 남지 않
     { src: 1, notes: [], marks: [{ kind: 'open', tick: 0 }, { kind: 'text', tick: 0 }] },
   ] };
   assert.deepEqual(replaceBarNotes(drill, 1, drill, 0).bars[1].marks, [{ kind: 'text', tick: 0 }]);
+});
+
+test('뮤트·브레이크: 넣고 끄며, 읽은 표시는 숨겨 두어 줄 간격이 그대로다', () => {
+  const bar = (src, marks) => ({ src, span: 1, symbol: '', ...marks && { marks },
+    notes: [{ tick: 0, dur: 24, on: ['crash'], hand: '', accent: false, flam: false, seen: true }] });
+  const drill = { meter: '4/4', bpm: 100, pages: 1, bars: [bar(0), bar(1, [{ kind: 'text', text: '↓Break', tick: 0, below: false }])] };
+  const layout = (value) => layoutDrill(value, { printed: [value.bars.length] });
+  const on = toggleCue(drill, 0, 'M', 0, 96);
+  assert.equal(cuesIn(on.bars[0], 'M').length, 1);
+  assert.equal(layout(on).notes[0].stack.at(-1).text, 'M');
+  assert.equal(toggleCue(on, 0, 'M', 0, 96).bars[0].marks.length, 0);
+  const off = toggleCue(drill, 1, 'Break');
+  assert.equal(cuesIn(off.bars[1], 'Break').length, 0);
+  assert.deepEqual(layout(off).rows, layout(drill).rows);
+  assert.deepEqual(layout(toggleCue(drill, 0, 'Break')).rows, layout(drill).rows);
+  assert.deepEqual(toggleCue(off, 1, 'Break').bars[1].marks, drill.bars[1].marks);
+  const plain = { ...drill, bars: [bar(0)] };
+  assert.deepEqual(layout(toggleCue(plain, 0, 'Break')).rows, layout(plain).rows);
+  assert.equal(cuesIn(replaceBarNotes(on, 1, on, 0).bars[1], 'M').length, 1);
+});
+
+test('뮤트는 앞 마디에서 울리던 크래시까지 끊는다', () => {
+  const note = { tick: 0, dur: 24, on: ['crash'], hand: '', accent: false, flam: false, seen: true };
+  const drill = { meter: '4/4', bpm: 120, pages: 1, bars: [{ src: 0, span: 1, symbol: '', notes: [{ ...note, tick: 72 }] }, { src: 1, span: 1, symbol: '', notes: [] }] };
+  const energy = (value, from, to) => renderDrill(value).slice(Math.round(from * RATE), Math.round(to * RATE)).reduce((sum, x) => sum + x * x, 0);
+  const muted = toggleCue(drill, 1, 'M', 0, 1);
+  const at = LEAD + 96 / 24 * 0.5;
+  assert.ok(energy(drill, at + 0.05, at + 0.3) > 0);
+  assert.equal(energy(muted, at + 0.05, at + 0.3), 0);
+  assert.equal(energy(muted, LEAD + 1.5, at - 0.05), energy(drill, LEAD + 1.5, at - 0.05));
 });

@@ -3,8 +3,8 @@ import { pack, rekey, unpack } from './backup.js';
 import { follow, steadyBpm } from './beat.js';
 import { applyChartFix, chartInkHistory, comparePrintedSheets, finishPrintedSheet, printedSheet, readSheetBatch, reflowChart, renderChartPages, renderSheetPages, replaceChartPages, replaceSheetPages, samePrintedNote, sheetBatches, sheetBundle, sheetIssues, sheetPageImages, sheetScore, undoChartFix, usePrintedReading } from './chart.js';
 import { MissingSourceError, openRepo } from './db.js';
-import { barTicks, beatsOf, beatTicks, confirmBars, drillBundle, dropBar, HATS, LEAD, readDrills, removeNote, replaceBarNotes, reviewBars, setNote, splitBeat, undoDrillEdit } from './drill.js';
-import { drawDrill, layoutDrill, noteAt, PRINTED_DURATIONS, printedTies, scoreBarAt, S } from './drill-score.js';
+import { barTicks, beatsOf, beatTicks, confirmBars, cuesIn, drillBundle, dropBar, HATS, LEAD, readDrills, removeNote, replaceBarNotes, reviewBars, setNote, splitBeat, toggleCue, undoDrillEdit } from './drill.js';
+import { drawDrill, layoutDrill, noteAt, pieces, PRINTED_DURATIONS, printedTies, scoreBarAt, S } from './drill-score.js';
 import { classifyStroke, pencilInstrument, pencilPosition, rubbedHeads } from './pencil.js';
 import { pencilMenu } from './pie.js';
 import { RATE, renderDrill, wavOf } from './drill-sound.js';
@@ -6905,6 +6905,13 @@ function renderReview() {
     $(`#drill-${key}`).disabled = !note;
   }
   $('#drill-remove').disabled = !note;
+  // 뮤트는 고른 음표나 쉼표에, 브레이크는 고른 마디에 넣는다. 사진 악보에만 있다.
+  for (const [id, name] of [['#drill-mute', 'M'], ['#drill-break', 'Break']]) {
+    const slot = name === 'M' ? cueSlot(drill, selected.bar, selected.tick) : [];
+    $(id).hidden = !sheet;
+    $(id).setAttribute('aria-pressed', String(cuesIn(picked, name, ...slot).length > 0));
+    $(id).disabled = name === 'M' && Boolean(picked.symbol);
+  }
   $('#sheet-tie').hidden = !sheet; // 붙임줄은 사진 악보에만 있다.
   $('#sheet-tie').setAttribute('aria-pressed', String(Boolean(note?.tie)));
   $('#sheet-tie').disabled = !mayTie(drill, selected.bar, order, note);
@@ -7262,6 +7269,15 @@ function pencilWeakBar(drill, bar) {
   return { index: positions[0], positions, marked: positions.some((index) => picked.includes(index)) };
 }
 
+// 뮤트를 찾고 넣을 칸: 음표는 다음 음표 앞까지, 빈 곳은 그 쉼표 한 칸이다.
+function cueSlot(drill, bar, tick) {
+  const { notes } = drill.bars[bar];
+  const order = notes.findIndex((note) => note.tick === tick);
+  if (order >= 0) return [tick, notes[order + 1]?.tick ?? barTicks(drill.meter)];
+  const rest = pieces(notes, drill.meter, { printed: true }).find((event) => tick >= event.tick && tick < event.tick + event.len);
+  return rest ? [rest.tick, rest.tick + rest.len] : [tick, tick + 1];
+}
+
 // 첫 칸은 12시. 그 뒤로는 시계 방향이다.
 function pencilItems(target) {
   const drill = currentDrill();
@@ -7270,6 +7286,14 @@ function pencilItems(target) {
   const order = notes.findIndex((note) => note.tick === tick);
   const item = notes[order];
   const where = `${editBarNumber(drill, bar)}마디`;
+  const cue = (icon, name, label, from, to) => {
+    const on = cuesIn(drill.bars[bar], name, from, to).length > 0;
+    const reason = !chartEdit.sheet ? `사진 악보에서만 ${label} 표시를 넣을 수 있어요`
+      : symbol && name === 'M' ? '마디 반복이나 묶음 쉼표에는 뮤트를 넣을 수 없어요' : '';
+    return { icon, label: [label], on, off: Boolean(reason), cue: { name, from, to },
+      tip: reason || (on ? `${label} 표시 끄기` : `${label} 표시 넣기`), message: `${where} · ${label} 표시를 ${on ? '껐어요' : '넣었어요'}` };
+  };
+  const mute = () => cue('mute', 'M', '뮤트', ...cueSlot(drill, bar, tick));
   if (kind === 'note') {
     const toggle = (icon, label, on, patch, name = label.join(' ')) => {
       return { icon, label, on: Boolean(on), tip: on ? `${name} 끄기` : name, patch,
@@ -7286,6 +7310,7 @@ function pencilItems(target) {
       toggle('flam', ['작게 한 번', '먼저'], item.flam, { flam: !item.flam }, '작게 한 번 먼저 치기'),
       toggle('R', ['오른손'], item.hand === 'R', { hand: item.hand === 'R' ? '' : 'R' }),
       { icon: 'remove', label: ['음표 빼기'], danger: true, tip: '음표 빼기', message: `${where} · 음표를 뺐어요` },
+      mute(),
       toggle('L', ['왼손'], item.hand === 'L', { hand: item.hand === 'L' ? '' : 'L' }),
       tieReason ? { ...tie, off: true, tip: tieReason } : tie,
       // 끄면 닫힌 하이햇이 남으므로 '끄기'라고 하지 않는다.
@@ -7300,7 +7325,7 @@ function pencilItems(target) {
       : on.includes(drum) ? `${name} 음표가 이미 있어요` : '';
     return { drum, label: drum.startsWith('hihat') ? name.split(' ') : [name], off: Boolean(reason), tip: reason || `${name} 넣기`,
       patch: { on: [...on, drum], ...item && { seen: item.seen } }, message: `${where} · ${name} 넣었어요` };
-  });
+  }).toSpliced(4, 0, mute());
   const { at, list } = drillWork;
   const previous = bar ? drill : list[at - 1];
   const fromBar = bar ? bar - 1 : (previous?.bars.length ?? 0) - 1;
@@ -7319,6 +7344,7 @@ function pencilItems(target) {
     measure('after', ['다음 마디에', '복사'], bar + 1, drill, bar, `${editBarNumber(drill, bar + 1)}마디에 복사`,
       '다음 마디에 복사했어요', bar === drill.bars.length - 1 && (list[at + 1]
         ? `다음 마디는 다음 ${chartEdit.sheet ? '줄' : '쪽'}에 있어요` : '다음 마디가 없어요')),
+    cue('break', 'Break', '브레이크'),
     measure('remove', ['마디 비우기'], bar, null, null, '마디 비우기', `${where}를 비웠어요`),
     measure('before', ['앞 마디와', '똑같이'], bar, previous, fromBar, '앞 마디와 똑같이', `${where}를 앞 마디와 똑같이 했어요`,
       !previous && '앞 마디가 없어요'),
@@ -7347,6 +7373,10 @@ function choosePencilItem(target, item) {
     return;
   }
   editDrill((drill) => {
+    if (item.cue) {
+      drillWork.selected = { bar, tick: tick ?? drill.bars[bar].notes[0]?.tick ?? 0 };
+      return toggleCue(drill, bar, item.cue.name, item.cue.from, item.cue.to);
+    }
     if (item.next) {
       drillWork.selected = { bar: item.to, tick: item.next.bars[item.to].notes[0]?.tick ?? 0 };
       return item.next;
@@ -7502,6 +7532,11 @@ on('#drill-drums', 'click', (event) => {
 });
 on('#drill-accent', 'click', () => editNote((note) => ({ accent: !note.accent })));
 on('#drill-flam', 'click', () => editNote((note) => ({ flam: !note.flam })));
+on('#drill-mute', 'click', () => editDrill((drill) => {
+  const { bar, tick } = drillWork.selected;
+  return drill.bars[bar].symbol ? drill : toggleCue(drill, bar, 'M', ...cueSlot(drill, bar, tick));
+}));
+on('#drill-break', 'click', () => editDrill((drill) => toggleCue(drill, drillWork.selected.bar, 'Break')));
 on('#sheet-tie', 'click', () => editNote((note) => ({ tie: !note.tie || undefined })));
 on('#sheet-duration-value', 'change', (event) => editNote(() => ({ dur: Number(event.target.value) || undefined })));
 on('#drill-remove', 'click', () => editDrill((drill) => removeNote(drill, drillWork.selected.bar, drillWork.selected.tick)));
