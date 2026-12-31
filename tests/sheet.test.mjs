@@ -100,7 +100,7 @@ test('ø 표시가 읽힌 자리의 하이햇은 반열림 소리가 된다', ()
   const { rows: [row] } = printedSheet(printed, sources);
   const { rows } = readSheetBatch([row], { meter: '4/4', lines: [{ number: 1, bars: [
     { number: 1, notes: [note(['hihat_open', 'kick'], 48), { ...note(['hihat'], 48), tick: 48 }],
-      marks: [{ kind: 'half', tick: 0 }] },
+      marks: [{ kind: 'half', tick: 0, below: false }] },
   ] }] }, null);
   assert.deepEqual(rows[0].bars[0].notes.map(({ on }) => on), [['hihat_half', 'kick'], ['hihat']]);
 });
