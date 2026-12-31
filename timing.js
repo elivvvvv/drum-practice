@@ -45,7 +45,7 @@ export function countIn(bars, beats, from, duration, tempo = null) {
   const { start } = bars[Math.max(0, at)];
   const length = endSec(bars, Math.max(0, at), duration) - start;
   // 못갖춘마디는 다음 마디의 박으로 세고, 그 마디 첫 박에 맞게 들어간다.
-  const whole = at === 0 && tempo && bars[1] ? endSec(bars, 1, duration) - bars[1].start : length;
+  const whole = at <= 0 && tempo && bars[1] ? endSec(bars, 1, duration) - bars[1].start : length;
   const step = Math.max(length, whole) / beats;
   if (!(step > 0)) return null;
   if (at === 0 && start === 0 && length < whole - 1e-6) {

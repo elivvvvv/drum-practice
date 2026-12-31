@@ -38,24 +38,36 @@ export function beatMap(bars, beats, duration, tempo = false) {
 // tempo면 첫 마디 앞의 전주에도 같은 간격으로 이어 친다.
 export function clickTimes(bars, beats, duration, split = 1, tempo = false) {
   const count = beats * split;
-  const gap = tempo && bars[1] ? (bars[1].start - bars[0].start) / count : Infinity;
-  const intro = Array.from({ length: Math.floor((bars[0].start + 1e-6) / gap) }, (_, i) => {
-    const n = (count - 1 - i % count);
-    return { time: bars[0].start - (i + 1) * gap, beat: Math.floor(n / split), part: n % split, split, bar: -1 - Math.floor(i / count) };
+  const first = bars[0].start;
+  const firstLength = tempo && bars[1] ? bars[1].start - first : Infinity;
+  const whole = first > 0 && tempo && bars[1] ? endSec(bars, 1, duration) - bars[1].start : 0;
+  const pickup = firstLength < whole - 1e-6;
+  // 짧은 첫 마디 앞에서는 예비 박과 같은 간격으로 정박만 친다.
+  // 몇 ms만 당겨진 마디는 쪼개기를 그대로 둔다.
+  const introSplit = firstLength < whole * 0.9 ? 1 : split;
+  const introCount = beats * introSplit;
+  const gap = (pickup ? whole : firstLength) / introCount;
+  const intro = Array.from({ length: Math.floor((first + 1e-6) / gap) }, (_, i) => {
+    const n = introCount - 1 - i % introCount;
+    return { time: first - (i + 1) * gap, beat: Math.floor(n / introSplit), part: n % introSplit,
+      split: introSplit, bar: -1 - Math.floor(i / introCount) };
   }).reverse();
   return intro.concat(bars.flatMap(({ start }, i) => {
     const end = bars[i + 1]?.start ?? endSec(bars, i, duration);
+    const shortFirst = i === 0 && pickup;
     const next = i === 0 && start === 0 && bars[1] ? endSec(bars, 1, duration) - end : 0;
     // 0초에서 잘린 짧은 첫 마디는 다음 마디의 박 간격으로 뒤에서부터 센다.
     // BPM을 적은 곡은 첫 박을 조금만 당겨도 잘린 것이다.
     const length = end - start < (tempo ? next - 1e-6 : next * 0.9) ? next : end - start;
     const tolerance = Math.max(0.02, length / beats * beatSnapFraction);
-    return Array.from({ length: count }, (_, n) => {
-      const time = end - length * (count - n) / count;
+    const clicks = Array.from({ length: count }, (_, n) => {
+      const time = shortFirst ? start + n * whole / count : end - length * (count - n) / count;
       const part = n % split;
       const snap = part === 0 && time < start && start - time < tolerance;
       return { time: snap ? start : time, beat: Math.floor(n / split), part, split, bar: i };
-    }).filter(({ time }) => time >= start - 1e-6);
+    });
+    // 둘째 마디의 첫 박에 반 간격보다 가까운 클릭은 뺀다. 첫 마디의 시작은 남긴다.
+    return clicks.filter(({ time }) => shortFirst ? time === start || end - time >= whole / (2 * count) : time >= start - 1e-6);
   }));
 }
 

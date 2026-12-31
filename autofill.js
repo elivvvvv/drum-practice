@@ -238,8 +238,19 @@ export async function runJob({ endpoint, key }, path, body, signal, { every = 25
 
   let job = kept;
   if (!job) {
+    const startRequest = async (options) => {
+      let response = await request(root, options);
+      if (path === 'score' || sheet) {
+        for (let retries = 0; response === null && retries < 2; retries++) {
+          await pause(every, signal);
+          signal?.throwIfAborted();
+          response = await request(root, options);
+        }
+      }
+      return response;
+    };
     // 큰 사진을 보내기 전에 연결과 코드를 먼저 확인한다.
-    const ready = await request(root);
+    const ready = await startRequest();
     if (!ready) throw fail('offline');
     if (ready.status === 404) throw fail('old', 404);
     if (!ready.ok) throw refused(ready);
@@ -249,7 +260,7 @@ export async function runJob({ endpoint, key }, path, body, signal, { every = 25
       if (state.busy && state.busy !== path) throw fail(429, 429);
       if (body instanceof Blob && body.size > state.max) throw fail(413, 413);
     }
-    const started = await request(root, { method: 'POST', body: body instanceof Blob ? body : JSON.stringify(body) });
+    const started = await startRequest({ method: 'POST', body: body instanceof Blob ? body : JSON.stringify(body) });
     if (!started) throw fail('offline');
     if (!started.ok) throw refused(started);
     ({ job } = await started.json().catch(() => ({})));

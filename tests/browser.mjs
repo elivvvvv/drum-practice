@@ -1339,15 +1339,30 @@ async function aiFill() {
   await closeBackdrop('#connect-dialog');
   await run(`localStorage.setItem('drum-practice.youtube-connection', 'https://server.example/drum#test')`);
 
+  await run(`window.aiLocks = 0;
+    Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: async () => {
+      if (document.hidden) throw new DOMException('시험', 'NotAllowedError');
+      aiLocks++;
+      return { release: async () => { aiLocks--; } };
+    } } });`);
   await tap('#ai-start');
   assert.equal(await text('#ai-start'), '취소');
+  assert.match(await text('#ai-state'), /몇 분 걸릴 수 있으니 화면을 켜 두세요/);
+  await until('aiLocks === 1', '읽는 동안 화면 켜짐 잠금');
+  await run(`Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));`);
+  await until('aiLocks === 0', '화면을 벗어나면 잠금을 푼다');
+  await run(`delete document.hidden; document.dispatchEvent(new Event('visibilitychange'));`);
+  await until('aiLocks === 1', '돌아오면 화면 잠금을 다시 얻는다');
   await check('AI가 읽는 중');
   await tap('#ai-start');
   assert.equal(await text('#ai-start'), 'AI로 채우기');
+  await until('aiLocks === 0', '읽기를 취소하면 잠금을 푼다');
 
   await run(`aiReply = { status: 401 }`);
   await tap('#ai-start');
   await until(`document.querySelector('#connect-dialog').open`);
+  await until('aiLocks === 0', '읽기에 실패하면 잠금을 푼다');
   await closeBackdrop('#connect-dialog');
   assert.match(await text('#ai-state'), /연결 코드가 맞지 않습니다.*직접 표시해도/);
 
@@ -1359,6 +1374,7 @@ async function aiFill() {
   await run(`aiCalls.length = 0; aiReply = {}`);
   await tap('#ai-start');
   await until(`document.querySelectorAll('.box').length === 3`);
+  await until('aiLocks === 0', '읽기가 끝나면 잠금을 푼다');
   const sent = await run(`aiCalls.find(({ method }) => method === 'POST')`);
   assert.equal(sent.url, 'https://server.example/drum/score');
   assert.equal(sent.headers['X-Key'], 'test');
@@ -1400,7 +1416,7 @@ async function aiFill() {
   await until(`document.querySelector('#ai-state').textContent.includes('줄을 찾지 못했습니다')`);
   assert.equal(await text('#ai-start'), 'AI로 채우기');
   await tap('#step-exit');
-  await run(`window.fetch = realFetch`);
+  await run(`window.fetch = realFetch; delete navigator.wakeLock;`);
 }
 
 async function syncPlaces() {

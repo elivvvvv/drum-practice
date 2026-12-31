@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { beatMap, clickTimes, createPlayer, mixVolumes } from '../player.js';
-import { audio, setMasterVolume } from '../sound.js';
-import { countIn, requiredCountIn } from '../timing.js';
+import { audio, leadOf, setMasterVolume } from '../sound.js';
+import { countIn, endSec, linesOf, requiredCountIn } from '../timing.js';
 
 class FakeVideo extends EventTarget {
   duration = 20;
@@ -798,4 +800,134 @@ test('첫 박이 1초 앞이면 메트로놈만 들어도 첫 마디는 남은 �
   const map = beatMap(bars, 4, 10, true);
   assert.deepEqual([map.beat(0), map.beat(1), map.time(3)], [2, 4, 0.5]);
   assert.deepEqual(clickTimes(bars, 4, 10, 1, true).slice(0, 3).map(({ time, beat }) => [time, beat]), [[0, 2], [0.5, 3], [1, 0]]);
+});
+
+const pickupTempo = { bpm: 116, beats: 4 };
+const barLength = 2.068966;
+const pickupBeat = barLength / pickupTempo.beats;
+const pickupStarts = [[0.350375, 1.359966], [0.345252, 1.486092]];
+const pickupBars = (start, next) => [start, next, next + barLength]
+  .map((start) => ({ start, pageId: 'page', joinsNext: true }));
+
+function near(actual, expected, label) {
+  assert.ok(Math.abs(actual - expected) < 1e-9, `${label}: ${actual} / ${expected}`);
+}
+
+function checkCount({ clicks, anchor }, rate, label) {
+  assert.equal(anchor.rate, rate);
+  assert.equal(clicks.length, 4);
+  const times = clicks.map(({ time }) => anchor.at + time / anchor.rate);
+  for (let i = 1; i < times.length; i++) near(times[i] - times[i - 1], pickupBeat / rate, `${label}, 예비 ${i} → ${i + 1}`);
+  return times.at(-1);
+}
+
+for (const [start, next] of pickupStarts) {
+  test(`양수 시각의 짧은 첫 마디 ${start}: 함께 모드의 예비 박과 첫 본박`, async (t) => {
+    const { parts } = loopParts(t);
+    const followed = [];
+    const { player, video, media, timers, fireTimer, errors } = setup(t, undefined, {
+      createLooper(hooks) {
+        const looper = parts.createLooper(hooks);
+        const { prepare, start } = looper;
+        looper.prepare = (range) => { looper.range = range; return prepare(range); };
+        looper.start = (from, at) => { looper.anchor = { ...looper.range, at }; start(from); };
+        return looper;
+      },
+      createMetronome: () => ({ setVolume() {}, stop() {}, follow(options) { followed.push(options); return true; } }),
+    });
+    const bars = pickupBars(start, next);
+    video.duration = next + 2 * barLength;
+    player.load(media, null, media);
+    player.setMetronome({ bars, ...pickupTempo, tempo: true, mixed: true, split: 1 });
+    for (const rate of [0.75, 1, 1.5]) {
+      for (const [label, position, from, barStart] of [
+        ['0초', 0, 0, start], ['첫 마디 21ms 전', start - 0.021, start - 0.021, start],
+        ['첫 마디 20ms 전', start - 0.02, start, start], ['첫 마디', start, start, start],
+        ['둘째 마디', next, next, next], ['끝에서 재시작', video.duration - 0.01, 0, start],
+        ['첫 마디 반복', 0, start, start],
+      ]) {
+        const repeat = label === '첫 마디 반복';
+        player.setLoop({ a: repeat ? start : null, b: repeat ? next : null, rate, prepSec: 0, requireLead: repeat });
+        video.current = position;
+        followed.length = 0;
+        const playing = player.play((time) => repeat ? requiredCountIn(bars, time, video.duration, pickupTempo)
+          : countIn(bars, pickupTempo.beats, time, video.duration, pickupTempo));
+        await flushEvents();
+        for (let i = 0; i < 10 && timers.size; i++) {
+          fireTimer();
+          await flushEvents();
+        }
+        await playing;
+        assert.equal(followed.length, 2, label);
+        const [count, song] = followed;
+        const lastCount = checkCount(count, rate, label);
+        near(song.from, from, label);
+        const first = song.clicks.find(({ time }) => time >= song.from - 0.001);
+        near(first.time, barStart, `${label}, 첫 본박 위치`);
+        near(song.anchor.at + (first.time - song.from) / rate - lastCount, pickupBeat / rate, `${label}, 예비 4 → 첫 본박`);
+        player.pause();
+      }
+    }
+    assert.deepEqual(errors, []);
+  });
+
+  test(`양수 시각의 짧은 첫 마디 ${start}: 첫 마디만 이어 치기`, async () => {
+    // 브라우저에서만 로드되는 앱의 이어 치기 함수에 필요한 의존성만 전달한다.
+    const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+    const functions = app.slice(app.indexOf('async function chainParts('), app.indexOf('function stopChainGroup(')) +
+      app.slice(app.indexOf('function scheduleChainGroup('), app.indexOf('async function fillChain('));
+    const run = { context: { currentTime: 0 }, settings: { mode: 'mixed' }, barOffset: 0 };
+    const bars = pickupBars(start, next);
+    const calls = [];
+    const follow = async (options) => { calls.push(options); return true; };
+    run.counter = { follow };
+    const { chainParts, scheduleChainGroup } = runInNewContext(`${functions}\n({ chainParts, scheduleChainGroup });`, {
+      chain: run,
+      repo: { load: async () => ({ song: { mediaId: 'media', tempo: pickupTempo }, bars, assets: [{ id: 'media' }] }) },
+      weakRanges: () => [{ first: 0, last: 0 }],
+      layoutLines(laid) {
+        laid.lines = [{ nums: [1], first: 0, line: 0 }];
+        laid.written = [{}];
+      },
+      sheetPageImages: async () => [],
+      createLooper: () => ({ load: async () => true, duration: next + 2 * barLength }),
+      clickBpm: () => pickupTempo.bpm,
+      crop: () => ({ firstElementChild: {}, append() {} }),
+      inkLayer: () => ({}),
+      element: () => ({ style: {} }),
+      rangeName: () => '',
+      passName: () => '',
+      linesOf, endSec, leadOf, countIn, clickTimes,
+      click: { split: 1 },
+      queueMicrotask() {},
+    });
+    const group = { choice: { weak: true, item: { song: { id: 'song', loop: {} } } }, urls: [], loopers: [], metronome: { follow } };
+    group.parts = await chainParts(group, run);
+    scheduleChainGroup(run, group);
+    assert.equal(calls.length, 2);
+    const last = checkCount(calls[0], 1, '이어 치기');
+    near(group.start - last, pickupBeat, '이어 치기 예비 4 → 첫 본박');
+    near(calls[1].clicks[0].time, 0, '이어 치기 첫 본박');
+    near(group.until - group.start, next - start, '이어 치기 재생 길이');
+    assert.equal(group.barCount, 1);
+  });
+}
+
+test('짧은 첫 마디의 전주는 같은 박으로 세고 둘째 마디와 가까운 클릭은 뺀다', () => {
+  for (const [start, next] of [...pickupStarts, [1.7, 2.8]]) {
+    const bars = pickupBars(start, next);
+    const duration = next + 2 * barLength;
+    const clicks = clickTimes(bars, 4, duration, 1, true);
+    const intro = clicks.filter(({ time }) => time < start);
+    assert.equal(intro.length, Math.floor(start / pickupBeat));
+    assert.deepEqual(clickTimes(bars, 4, duration, 2, true).filter(({ time }) => time < start), intro);
+    const beforeNext = clicks.filter(({ time }) => time >= start && time < next);
+    assert.equal(beforeNext.length, 2);
+    near(beforeNext[0].time, start, '첫 마디 시작');
+    near(beforeNext[1].time, start + pickupBeat, '첫 마디 다음 박');
+    near(clicks[intro.length + beforeNext.length].time, next, '둘째 마디 시작');
+    for (let i = 0; i < intro.length; i++) near(clicks[i + 1].time - clicks[i].time, pickupBeat, '전주 간격');
+    near(clickTimes(bars, 4, duration)[1].time, start + (next - start) / 4, 'BPM 없는 곡');
+    near(beatMap(bars, 4, duration, true).time(1), start + (next - start) / 4, '저장 마디의 박 위치');
+  }
 });

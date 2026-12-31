@@ -1246,6 +1246,7 @@ function abortSheetRead() {
 
 function cancelPhotoRead(request) {
   request.controller.abort();
+  if (photoReads.delete(request)) keepAwake();
   if (request.job) void cancelJob(request.connection, request.kind, request.job).catch(() => {});
 }
 
@@ -1292,6 +1293,9 @@ async function readNewSheet() {
   }
 }
 
+const photoReads = new Set();
+const KEEP_SCREEN_ON = '몇 분 걸릴 수 있으니 화면을 켜 두세요.';
+
 async function readPhotoSheet(pages, request, status) {
   const { connection, controller: { signal } } = request;
   const read = async (kind, body) => {
@@ -1305,9 +1309,11 @@ async function readPhotoSheet(pages, request, status) {
     request.job = null;
     return result;
   };
-  status('악보의 줄과 마디를 읽는 중입니다…', 'busy');
   const readingImages = new Map();
+  photoReads.add(request);
   try {
+    keepAwake();
+    status(`악보의 줄과 마디를 읽는 중입니다… ${KEEP_SCREEN_ON}`, 'busy');
     if (pages.length > 12) throw new Error('악보는 12쪽까지 새로 그릴 수 있습니다.');
     for (const { id, image, readingFile } of pages) {
       if (readingFile) {
@@ -1325,7 +1331,7 @@ async function readPhotoSheet(pages, request, status) {
     let { meter } = structure;
     for (const [index, batch] of batches.entries()) {
       signal.throwIfAborted();
-      status(`음표를 읽는 중입니다… ${index + 1} / ${batches.length}`, 'busy');
+      status(`음표를 읽는 중입니다… ${index + 1} / ${batches.length}. ${KEEP_SCREEN_ON}`, 'busy');
       const lines = pages.flatMap(({ id, image }) => {
         const onPage = batch.filter(({ pageId }) => pageId === id);
         return onPage.length ? staffJpegs(readingImages.get(id) ?? image, onPage) : [];
@@ -1338,6 +1344,7 @@ async function readPhotoSheet(pages, request, status) {
     signal.throwIfAborted();
     return { score, printed: finishPrintedSheet(structure, meter, rows, pages.map(({ id }) => id)) };
   } finally {
+    if (photoReads.delete(request)) keepAwake();
     for (const image of readingImages.values()) URL.revokeObjectURL(image.src);
   }
 }
@@ -2555,8 +2562,10 @@ function renderAi() {
 function abortAi() {
   const request = aiRequest;
   aiRequest = null;
-  if (request) request.song.aiNote = null;
-  request?.abort();
+  if (!request) return;
+  request.song.aiNote = null;
+  request.abort();
+  keepAwake();
 }
 
 // 사진을 화면에 보이는 방향 그대로 JPEG로 다시 그려 보낸다.
@@ -2584,11 +2593,12 @@ async function fillByAi() {
     return renderAi();
   }
   const request = aiRequest = Object.assign(new AbortController(), { song });
-  song.aiNote = { text: 'AI가 악보를 읽는 중입니다. 30초에서 1분쯤 걸립니다. 기다리지 않고 직접 표시해도 됩니다.', tone: 'busy' };
-  renderAi();
-  if (song.media) analyze(song.media);
-  const { pages } = song;
   try {
+    keepAwake();
+    song.aiNote = { text: `AI가 악보를 읽는 중입니다. ${KEEP_SCREEN_ON}`, tone: 'busy' };
+    renderAi();
+    if (song.media) analyze(song.media);
+    const { pages } = song;
     const { score } = await runJob(connection, 'score', { pages: pages.map(({ image }) => pageJpeg(image)) }, request.signal);
     // 손가락이 줄을 끌고 있는 동안에는 바꾸지 않는다.
     while (drag && aiRequest === request) await new Promise((resolve) => setTimeout(resolve, 100));
@@ -2622,6 +2632,8 @@ async function fillByAi() {
     if (cur !== song || step !== 'lines') return;
     renderAi();
     if (error.status === 401) openConnect(error.message, 'warning');
+  } finally {
+    keepAwake();
   }
 }
 on('#ai-start', 'click', () => void fillByAi());
@@ -5456,9 +5468,9 @@ for (const [key, min, max] of [['bpm', 20, 400], ['beats', 1, 12], ['split', 1, 
 click.rest = click.rest === true;
 preload(click.sound);
 
-// 소리가 나는 동안 화면이 꺼지지 않게 한다. 안 되는 기기에서는 그냥 둔다.
+// 재생하거나 악보를 읽는 동안 화면이 꺼지지 않게 한다.
 function keepAwake() {
-  const want = Boolean(player?.playing || clicker?.running || chain);
+  const want = !document.hidden && Boolean(player?.playing || clicker?.running || chain || aiRequest || photoReads.size);
   if (want === Boolean(awake)) return;
   if (want) {
     // 거절되면 비워 두어 다음에 다시 청한다. iOS는 누름을 뗀 뒤에야 허락한다.
@@ -5470,6 +5482,7 @@ function keepAwake() {
     awake = null;
   }
 }
+document.addEventListener('visibilitychange', keepAwake);
 
 function saveClick(changes) {
   Object.assign(click, changes);
@@ -6319,7 +6332,7 @@ async function chainParts(group, run) {
       from = bars[0].start;
       end = endSec(savedBars, last, duration);
       if (choice.weak) bars[bars.length - 1] = { ...bars.at(-1), end };
-      if (last === 0 && from === 0 && savedBars[1]?.start === end) {
+      if (last === 0 && savedBars[1]?.start === end) {
         // 첫 마디만 재생해도 못갖춘마디의 박 간격은 다음 마디에서 잰다.
         timingEnd = endSec(savedBars, 1, duration);
         timingBars = [bars[0], { ...savedBars[1], end: timingEnd }];

@@ -86,7 +86,7 @@ test('쓸 수 없는 줄과 빠르기는 버린다', () => {
 });
 
 const connection = { endpoint: 'https://server.example/drum/mp3', key: 'k' };
-async function job(t, replies, signal) {
+async function job(t, replies, signal, path = 'score') {
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     calls.push([url, options]);
@@ -94,10 +94,24 @@ async function job(t, replies, signal) {
     if (!next) throw new TypeError('offline');
     return new Response(JSON.stringify(next[1]), { status: next[0] });
   });
-  return { calls, result: runJob(connection, 'score', { pages: [] }, signal, { every: 1 }) };
+  return { calls, result: runJob(connection, path, { pages: [] }, signal, { every: 1 }) };
 }
 const ok = [200, {}];
 const started = [202, { job: 'abc' }];
+
+for (const path of ['score', 'sheetnotes']) {
+  for (const method of ['GET', 'POST']) {
+    test(`${path}의 ${method}가 한 번 끊겨도 일을 끝까지 읽는다`, async (t) => {
+      const done = { state: 'done' };
+      const replies = method === 'GET' ? [null, ok, started] : [ok, null, started];
+      const { calls, result } = await job(t, [...replies, [200, done]], undefined, path);
+      assert.deepEqual(await result, done);
+      assert.deepEqual(calls.map(([, options]) => options.method ?? 'GET'),
+        method === 'GET' ? ['GET', 'GET', 'POST', 'GET'] : ['GET', 'POST', 'POST', 'GET']);
+      if (method === 'POST') assert.equal(calls[1][1].body, calls[2][1].body);
+    });
+  }
+}
 
 test('일을 맡기고 끝날 때까지 묻는다. 잠깐 끊겨도 이어서 묻는다', async (t) => {
   const { calls, result } = await job(t, [ok, started, [200, { state: 'running' }], null, [200, { state: 'done', score: 1 }]]);
@@ -130,6 +144,16 @@ test('취소하면 묻기를 멈춘다', async (t) => {
   const { result } = await job(t, [ok, started], abort.signal);
   abort.abort();
   await assert.rejects(result, { name: 'AbortError' });
+});
+
+test('첫 연결을 다시 시도하기 전에 취소할 수 있다', async (t) => {
+  const abort = new AbortController();
+  const fetch = t.mock.method(globalThis, 'fetch', async () => {
+    setTimeout(() => abort.abort(), 0);
+    throw new TypeError('offline');
+  });
+  await assert.rejects(runJob(connection, 'sheetnotes', {}, abort.signal, { every: 1000 }), { name: 'AbortError' });
+  assert.equal(fetch.mock.callCount(), 1);
 });
 
 // 120 BPM, 한 마디 2초. 첫 박은 first, 네 마디마다 크기가 바뀐다.
