@@ -138,7 +138,7 @@ export function readSheetBatch(rows, raw, meterHint) {
         const half = new Set(marks.filter((mark) => mark.kind === 'half' && !mark.below).map(({ tick }) => tick));
         return { ...bar, ...Array.isArray(item?.marks) && { marks }, notes: bar.symbol ? [] : notes.map((read) => {
           const note = !half.has(read.tick) ? read
-            : { ...read, on: read.on.map((name) => (name === 'hihat' || name === 'hihat_open' ? 'hihat_half' : name)) };
+            : { ...read, on: [...new Set(read.on.map((name) => (name === 'hihat' || name === 'hihat_open' ? 'hihat_half' : name)))] };
           const dur = durs.get(note.tick);
           return !unsure && PRINTED_DURATIONS.has(dur) ? { ...note, dur } : note;
         }), ...issue && { issue } };

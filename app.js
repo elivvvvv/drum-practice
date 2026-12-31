@@ -7271,7 +7271,9 @@ function pencilItems(target) {
       { icon: 'remove', label: ['음표 빼기'], danger: true, tip: '음표 빼기', message: `${where} · 음표를 뺐어요` },
       toggle('L', ['왼손'], item.hand === 'L', { hand: item.hand === 'L' ? '' : 'L' }),
       tieReason ? { ...tie, off: true, tip: tieReason } : tie,
-      { ...toggle('half', ['하프오픈'], half, { on: halfOn }), drum: 'hihat_half' },
+      // 끄면 닫힌 하이햇이 남으므로 '끄기'라고 하지 않는다.
+      { ...toggle('half', ['하프오픈'], half, { on: halfOn }), drum: 'hihat_half',
+        ...half && { tip: '닫힌 하이햇으로 바꾸기', message: `${where} · 닫힌 하이햇으로 바꿨어요` } },
     ];
   }
   if (kind === 'empty') return ['crash', 'ride', 'snare', 'kick', 'hihat_half', 'hihat_open', 'hihat'].map((drum) => {

@@ -539,7 +539,12 @@ test('한 기기에서 별표하고 다른 기기에서 고쳐도 둘 다 남고
       await mac.repo.setStar(id, on);
       ipad.edit(id, setStart(0.5));
       await devices[first].sync();
-      await (first === 'mac' ? ipad : mac).sync();
+      const second = first === 'mac' ? ipad : mac;
+      // 별표만 받은 쪽도 목록을 다시 그려야 하니 changed가 참이어야 한다.
+      const had = Boolean(second.songs.get(id).song.star);
+      const result = await second.once();
+      if (had !== Boolean(second.songs.get(id).song.star)) assert.equal(result.changed, true);
+      await second.sync();
       await devices[first].sync();
       for (const device of [mac, ipad]) {
         assert.equal(device.songs.size, 1);

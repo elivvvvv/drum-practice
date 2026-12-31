@@ -802,7 +802,7 @@ body:has(#click-dialog[open]:not(.practice)) .bottom-nav {
   #click-dialog { --top: max(20px, var(--inset-top), 50dvh - 330px); }
   #mark-dialog { --top: max(var(--inset-top), 50dvh - 370px); }
 }
-#click-sounds [aria-pressed='true'] { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); color: var(--blue); }
+#click-sounds [aria-pressed='true'] { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); background: var(--selected); color: var(--blue); }
 .screen-header { display: flex; align-items: center; gap: 12px; }
 #scan-heading { font-size: 22px; }
 #scan-step { margin-left: 6px; color: var(--sub); font-size: 15px; font-weight: 500; }
@@ -891,7 +891,7 @@ body:has(#click-dialog[open]:not(.practice)) .bottom-nav {
   #click-dialog:not(.practice) { width: min(800px, 100% - 40px); }
   #click-dialog:not(.practice) #click-body { grid-template: auto auto auto 1fr auto / minmax(0, 1fr) minmax(0, 1fr); gap: 16px 32px; }
   #click-dialog:not(.practice) #click-options { grid-area: 1 / 2; }
-  #click-dialog:not(.practice) #click-delay-options { grid-area: 1 / 2; align-self: start; margin-top: 112px; } /* 소리 버튼 바로 아래 */
+  #click-dialog:not(.practice) #click-delay-options { grid-area: 1 / 2; align-self: start; margin-top: 168px; } /* 소리 버튼 바로 아래 */
   .scan-body { grid-template-columns: minmax(0, 1fr) minmax(0, 28%); }
   .scan-controls { align-self: center; }
 }

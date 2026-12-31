@@ -184,6 +184,7 @@ export async function syncSongs({ repo, connection, state, saveState, lock, skip
     if (star !== mine.star) {
       await lock(id, () => repo.setStar(id, star));
       again = !skip(id);
+      if (again) changed = true;
       return;
     }
     // 받은 곡에 내 별표를 얹었으면 한 번 더 돌아 맥에도 올린다.

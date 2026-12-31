@@ -9,20 +9,24 @@
   h1 { font-size: 20px; } h2 { font-size: 16px; margin: 24px 0 8px; }
   div { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
   button { min-height: 56px; border: 2px solid #6b7482; border-radius: 12px; background: #1c2431; color: inherit; font: inherit; touch-action: manipulation; }
-  button[aria-pressed='true'] { border-color: #82b2ff; color: #82b2ff; }
+  button[aria-pressed='true'] { border-color: #82b2ff; box-shadow: inset 0 0 0 1px #82b2ff; background: #303c45; color: #82b2ff; }
 </style>
 <h1>메트로놈 소리 고르기</h1>
 <p>안 좋은 스피커에 연결하고 하나씩 눌러 들어 보세요. 다시 누르면 멈춥니다. 소리가 안 나면 무음 모드를 끄세요. 앱에는 지금 <b>C 최대</b>가 들어 있습니다.</p>
-<h2>우드블록</h2><div data-kind="woodblock"></div>
-<h2>카우벨</h2><div data-kind="cowbell"></div>
+<h2>우드블록</h2><div data-kind="woodblock" role="group" aria-label="우드블록"></div>
+<h2>카우벨</h2><div data-kind="cowbell" role="group" aria-label="카우벨"></div>
 <p id="error" role="alert"></p>
 <script type="module">
-let context, timer, pressed;
+let context, timer, pressed, turn = 0;
 const cache = new Map();
+const sources = new Set();
 const load = (name) => cache.get(name) ?? cache.set(name, fetch(name).then((r) => { if (!r.ok) throw new Error(name); return r.arrayBuffer(); })
   .then((data) => context.decodeAudioData(data))).get(name);
 function stop() {
+  turn++;
   clearInterval(timer);
+  for (const source of sources) source.stop();
+  sources.clear();
   pressed?.setAttribute('aria-pressed', 'false');
   pressed = null;
 }
@@ -30,24 +34,29 @@ async function play(button, base) {
   const again = pressed === button;
   stop();
   if (again) return;
+  const mine = turn;
   context ??= new AudioContext();
   await context.resume();
+  if (turn !== mine) return;
   pressed = button;
   button.setAttribute('aria-pressed', 'true');
   try {
     const [hard, soft] = await Promise.all([load(`${base}.wav`), load(`${base}_weak.wav`)]);
-    if (pressed !== button) return;
+    if (turn !== mine) return;
     let beat = 0, next = context.currentTime + 0.05;
     const schedule = () => {
       for (; next < context.currentTime + 0.6; next += 0.5, beat++) {
         const source = new AudioBufferSourceNode(context, { buffer: beat % 4 ? soft : hard });
         source.connect(context.destination);
         source.start(next);
+        sources.add(source);
+        source.onended = () => sources.delete(source);
       }
     };
     schedule();
     timer = setInterval(schedule, 100);
   } catch {
+    if (turn !== mine) return;
     stop();
     document.getElementById('error').textContent = '소리를 읽지 못했습니다. 새로고침해 주세요.';
   }
