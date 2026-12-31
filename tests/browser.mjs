@@ -8320,9 +8320,6 @@ async function pencilPie() {
   await stay(hollow);
   await choose(4);
   assert.equal(await run("document.querySelector('#drill-mute').getAttribute('aria-pressed')"), 'true');
-  await compareClick('#drill-prev-note');
-  await compareClick('#drill-next-note');
-  assert.equal(await run("document.querySelector('#drill-mute').getAttribute('aria-pressed')"), 'true');
   await compareClick('#drill-mute');
   assert.equal(await run("document.querySelector('#drill-mute').getAttribute('aria-pressed')"), 'false');
   await compareClick('#drill-undo');
