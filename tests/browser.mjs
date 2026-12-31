@@ -8308,7 +8308,47 @@ async function pencilPie() {
   await hold(reopened, 4, /2마디 메뉴/);
   await stay(reopened);
   assert.equal(await run("document.querySelector('#pie-menu [data-n=\"0\"]').getAttribute('aria-checked')"), 'true');
-  await key('Escape', 27);
+  await choose(0);
+  await until("document.querySelector('#chart-edit-state').textContent.includes('해제하고 바로 저장')");
+  assert.deepEqual((await stored(title)).song.loop.weak, before.song.loop.weak, '해제한 것이 저장된다');
+
+  // 약한 마디만 치기의 마지막 조각을 보다가 고치기로 들어와 구간을 줄여도 저장된다.
+  const lastBar = async () => {
+    await compareClick('#chart-next');
+    await compareClick('#chart-next');
+    const point = await sheetPoint(2, 0, 0, -4);
+    await hold(point, 4, /8마디 메뉴/);
+    await stay(point);
+    await choose(0);
+    await until("document.querySelector('#chart-edit-state').textContent.includes('바로 저장')");
+  };
+  // 묶음 쉼표(5~6마디)도 표시하고 해제할 수 있다.
+  await compareClick('#chart-next');
+  for (const word of ['지정', '해제']) {
+    const rest = await sheetPoint(1, 0, 0, -4);
+    await hold(rest, 4, /5마디 메뉴/);
+    await stay(rest);
+    await choose(0);
+    await until(`document.querySelector('#chart-edit-state').textContent.includes('${word}하고 바로 저장')`);
+  }
+  assert.deepEqual((await stored(title)).song.loop.weak, before.song.loop.weak);
+  await compareClick('#chart-prev');
+  const first = await sheetPoint(0, 1, 0, -4);
+  await hold(first, 4, /2마디 메뉴/);
+  await stay(first);
+  await choose(0);
+  await until("document.querySelector('#chart-edit-state').textContent.includes('지정하고 바로 저장')");
+  const kept = (await stored(title)).song.loop.weak;
+  await lastBar();
+  assert.equal((await stored(title)).song.loop.weak.length, kept.length + 1);
+  await compareClick('#drill-list-back');
+  await practiceReady();
+  await tap('#weak-only');
+  await tap('.weak-card:last-child');
+  assert.equal(await run("document.querySelectorAll('.weak-card').length"), 2);
+  await beginCompare();
+  await lastBar();
+  assert.deepEqual((await stored(title)).song.loop.weak, kept, '조각이 줄어도 해제가 저장된다');
 
   for (const dense of [false, true]) {
     const chartTitle = `펜슬 채보 ${dense ? '빽빽한 쪽' : '보통 쪽'}`;
