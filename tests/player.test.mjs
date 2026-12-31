@@ -931,3 +931,8 @@ test('짧은 첫 마디의 전주는 같은 박으로 세고 둘째 마디와 �
     near(beatMap(bars, 4, duration, true).time(1), start + (next - start) / 4, '저장 마디의 박 위치');
   }
 });
+
+test('첫 마디가 몇 ms만 짧으면 전주의 쪼개기를 그대로 둔다', () => {
+  const clicks = clickTimes([{ start: 4 }, { start: 5.99 }, { start: 7.99 }], 4, 10, 2, true);
+  assert.ok(clicks.filter(({ bar }) => bar < 0).every(({ split }) => split === 2));
+});
