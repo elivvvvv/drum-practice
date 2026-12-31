@@ -1,5 +1,5 @@
 // 채보 마디의 음표와 곡 시각을 보통 곡의 악보·재생 정보로 묶는다.
-import { barTicks, beatsOf, METERS, readBar } from './drill.js';
+import { barTicks, beatsOf, cuesIn, METERS, readBar, toggleCue } from './drill.js';
 import { drawDrill, layoutDrill, PRINTED_DURATIONS, printedTies } from './drill-score.js';
 import { linesFromScore } from './autofill.js';
 import { problemOf } from './repeats.js';
@@ -553,7 +553,11 @@ export function comparePrintedSheets(current, reading, sourcePages) {
 
 export function usePrintedReading(drill, { bar, read }) {
   const { issue, ...current } = drill.bars[bar];
-  return { ...drill, bars: drill.bars.with(bar, { ...current, notes: read.notes }) };
+  // 다시 읽어 사라진 음표의 뮤트는 끈다. 처음부터 쉼표 위에 있던 뮤트는 그대로 둔다.
+  const now = new Set(read.notes.map(({ tick }) => tick));
+  const next = current.notes.filter(({ tick }) => !now.has(tick)).reduce((bar, { tick }) =>
+    (cuesIn(bar, 'M', tick, tick + 1).length ? toggleCue({ bars: [bar] }, 0, 'M', tick, tick + 1).bars[0] : bar), current);
+  return { ...drill, bars: drill.bars.with(bar, { ...next, notes: read.notes }) };
 }
 
 const PHOTO_ROW = 4;

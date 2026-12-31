@@ -7275,7 +7275,8 @@ function pencilWeakBar(drill, bar) {
 // 뮤트를 찾고 넣을 칸: 그 음표나 쉼표의 길이만큼이다. 묶음 쉼표와 마디 반복은 마디 전체다.
 function cueSlot(drill, bar, tick) {
   const { notes, symbol } = drill.bars[bar];
-  if (symbol) return [0, Infinity];
+  // 빈 마디는 M을 가운데 하나만 그리므로 마디 전체가 한 칸이다.
+  if (symbol || !notes.length) return [0, Infinity];
   const rest = pieces(notes, drill.meter, { printed: true }).find((event) => tick >= event.tick && tick < event.tick + event.len);
   return rest ? [rest.tick, rest.tick + rest.len] : [tick, tick + 1];
 }

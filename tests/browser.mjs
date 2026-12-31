@@ -8314,7 +8314,28 @@ async function pencilPie() {
   await stay(second);
   await choose(3);
   assert.match(await text('#drill-note'), /2마디 · 빈 자리/);
+  // 빈 마디의 뮤트는 가운데에서 넣어도 하나뿐이고 버튼으로 바로 뺀다.
+  const hollow = await sheetPoint(0, 1, 48, 2);
+  await hold(hollow, 8, /2마디 빈 곳/);
+  await stay(hollow);
+  await choose(4);
+  assert.equal(await run("document.querySelector('#drill-mute').getAttribute('aria-pressed')"), 'true');
+  await compareClick('#drill-prev-note');
+  await compareClick('#drill-next-note');
+  assert.equal(await run("document.querySelector('#drill-mute').getAttribute('aria-pressed')"), 'true');
+  await compareClick('#drill-mute');
+  assert.equal(await run("document.querySelector('#drill-mute').getAttribute('aria-pressed')"), 'false');
   await compareClick('#drill-undo');
+  await compareClick('#drill-undo');
+  await compareClick('#drill-undo');
+
+  if (shots) {
+    const bar = await sheetPoint(0, 0, 0, -4);
+    await hold(bar, 5, /1마디 메뉴/);
+    await stay(bar);
+    await writeFile(path.join(shots, `${view}-마디 메뉴.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+    await key('Escape', 27);
+  }
 
   const last = await sheetPoint(0, 3, 0, -4);
   await hold(last, 5, /4마디 메뉴/);

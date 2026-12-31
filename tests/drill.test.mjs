@@ -5,6 +5,7 @@ import { barTicks, beatsOf, confirmBars, drillBundle, dropBar, LEAD, METERS, rea
 import { HEADS, layoutDrill, noteAt, pieces } from '../drill-score.js';
 import { renderDrill, wavOf, RATE } from '../drill-sound.js';
 import { barsForRange } from '../timing.js';
+import { sheetPage, usePrintedReading } from '../chart.js';
 
 const note = (tick, dur, on = ['snare'], extra = {}) => ({ tick, dur, on, hand: '', accent: false, flam: false, seen: true, ...extra });
 // 한 마디를 같은 간격으로 채운다.
@@ -313,4 +314,18 @@ test('뮤트: 음표를 빼면 같이 꺼지고, ↓Break는 있던 자리에 �
   assert.equal(cuesIn(removed.bars[0], 'M').length, 0);
   assert.equal(removed.bars[0].marks.length, 2);
   assert.deepEqual(toggleCue(toggleCue(drill, 0, 'Break'), 0, 'Break').bars[0].marks, marks);
+});
+
+test('다시 읽어 사라진 음표의 뮤트만 끄고, 저장할 쪽의 줄은 표시를 바꿔도 그대로다', () => {
+  const note = { tick: 0, dur: 24, on: ['crash'], hand: '', accent: false, flam: false, seen: true };
+  const m = (tick) => ({ kind: 'text', text: 'M', tick, below: false });
+  const drill = { meter: '4/4', bars: [{ src: 0, span: 1, symbol: '', notes: [note], marks: [m(0), m(48)] }] };
+  const read = usePrintedReading(drill, { bar: 0, read: { notes: [] } });
+  assert.deepEqual(cuesIn(read.bars[0], 'M').map(({ tick }) => tick), [48]);
+  const sheet = (bars) => ({ meter: '4/4', bpm: 100, pages: [[{ bars }]] });
+  const shape = (bars) => { const { layout } = sheetPage(sheet(bars), 't', 0); return [layout.height, layout.rows]; };
+  const plain = [{ src: 0, span: 1, symbol: '', signs: [], notes: [note] }];
+  const label = [{ ...plain[0], marks: [{ kind: 'text', text: 'Break', tick: 0, below: false }] }];
+  assert.deepEqual(shape(toggleCue({ bars: plain }, 0, 'Break').bars), shape(plain));
+  assert.deepEqual(shape(toggleCue({ bars: label }, 0, 'Break').bars), shape(label));
 });

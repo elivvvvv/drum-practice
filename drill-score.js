@@ -436,7 +436,7 @@ export function drawDrill(context, drill, layout, { selected, selectedBars, mark
         face, style, weight: 'bold', align: 'left', maxWidth,
       });
       textBoxes.push(shift ? lower : box);
-      left = start + w * scale;
+      left = at + maxWidth + 0.3 * S * scale;
     }
   }
   for (const { x, y, end, kind, below, fromPrevious, toNext } of hairpins) {
