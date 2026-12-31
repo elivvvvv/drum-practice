@@ -73,7 +73,7 @@ export function layoutDrill(drill, { width = WIDTH, compact = false, per: fixed,
   const annotations = [];
   const annotated = printed && drill.bars.some(({ marks }) => marks?.some(({ kind, added }) =>
     !added && ['text', 'dynamic', 'crescendo', 'decrescendo'].includes(kind)));
-  const firstTop = comparison ? (annotated ? 13.5 : 10) : compact ? 12 : 20;
+  const firstTop = comparison ? (annotated ? 13.5 : 12) : compact ? 12 : 20;
   const bottom = comparison && !annotated ? 7 : annotated ? 10 : dense ? 7.5 : 11.5;
   const spacing = annotated ? 23 : printed ? 17 : dense ? 14.5 : 19.5;
   const contentHeight = (firstTop + spacing * (rowCount - 1) + bottom) * S;
@@ -110,7 +110,8 @@ export function layoutDrill(drill, { width = WIDTH, compact = false, per: fixed,
         // 뮤트는 원본처럼 그 음표 바로 위에, 음표가 없는 자리면 보표 바로 위에 적는다.
         if (isCue(mark, 'M')) {
           if (list.some((event) => event.tick === tick && event.note)) mutes.add(tick);
-          else annotations.push({ x, y: top - 1.2 * S, text: 'M', kind: 'mute', minX: STAFF });
+          // 빈 마디는 온쉼표가 가운데에 있다.
+          else annotations.push({ x: drill.bars[bar].notes.length ? x : (left + right) / 2, y: top - 1.2 * S, text: 'M', kind: 'mute' });
           continue;
         }
         const glyph = Object.hasOwn(HAT_GLYPHS, kind) && HAT_GLYPHS[kind];
@@ -125,8 +126,11 @@ export function layoutDrill(drill, { width = WIDTH, compact = false, per: fixed,
           const nav = drill.bars[bar].signs?.some(({ kind }) => kind === 'segno' || kind === 'coda');
           const minX = nav ? at(drill.bars[bar].notes[0]?.tick ?? 0) - 0.65 * S : STAFF;
           // 표시 줄이 따로 없는 쪽은 직접 넣은 브레이크가 줄 상자 안에 들어오게 낮춰 적는다.
-          const above = annotated ? -10.35 : -8;
-          annotations.push({ x, y: top + (below ? 9.35 : above) * S, text, kind, below, minX });
+          // 1.·2. 괄호가 있는 마디는 괄호 선 아래, 번호 오른쪽에 둔다.
+          const volta = !annotated && drill.bars[bar].volta;
+          const above = annotated ? -10.35 : volta ? -6.5 : -8;
+          annotations.push({ x: volta ? Math.max(x, left + 2.8 * S) : x, y: top + (below ? 9.35 : above) * S, text, kind, below, minX,
+            ...!below && isCue(mark, 'Break') && { clear: right } });
         }
       }
       // 반 마디가 8분음표 넷이면 한 보로 묶는다.
@@ -370,16 +374,17 @@ export function drawDrill(context, drill, layout, { selected, selectedBars, mark
 
   const labelsAt = new Map();
   const hairpins = [];
-  for (const { x, y, end, kind, below, fromPrevious, toNext, text, glyph, minX } of layout.annotations) {
+  for (const { x, y, end, kind, below, fromPrevious, toNext, text, glyph, minX, clear } of layout.annotations) {
     if (glyph) hatMark(glyph, x, y);
+    else if (kind === 'mute') write(text, x, y, PRINTED_HAND_SIZE, { weight: 'bold' });
     else if (text) {
       if (!labelsAt.has(y)) labelsAt.set(y, []);
       const face = kind === 'dynamic' ? 'serif' : 'sans-serif';
       const style = kind === 'dynamic' ? 'italic' : '';
-      const size = kind === 'dynamic' ? 1.9 : kind === 'mute' ? PRINTED_HAND_SIZE : 2.2;
+      const size = kind === 'dynamic' ? 1.9 : 2.2;
       g.font = font(size, face, 'bold', style);
       const measured = g.measureText(text);
-      labelsAt.get(y).push({ x, text, face, style, size, below, minX, w: (measured?.width ?? size * S * text.length) + 0.6 * S,
+      labelsAt.get(y).push({ x, text, face, style, size, below, minX, clear, w: (measured?.width ?? size * S * text.length) + 0.6 * S,
         ascent: measured?.actualBoundingBoxAscent ?? size * S, descent: measured?.actualBoundingBoxDescent ?? 0 });
     } else {
       hairpins.push({ x, y, end, kind, below, fromPrevious, toNext });
@@ -412,10 +417,18 @@ export function drawDrill(context, drill, layout, { selected, selectedBars, mark
       limit = label.latest;
     }
     let left = STAFF;
-    for (const { x, text, face, style, size, below, w, latest, minX, ascent, descent } of labels) {
+    for (const { x, text, face, style, size, below, w, latest, minX, ascent, descent, clear } of labels) {
       const start = Math.max(left, minX, Math.min(x, latest));
-      const at = start + 0.3 * S * scale;
+      let at = start + 0.3 * S * scale;
       const maxWidth = (w - 0.6 * S) * scale;
+      // 브레이크는 높이 쌓인 손 글자·뮤트를 피해 마디 안에서 오른쪽으로 비킨다.
+      if (clear) {
+        const hit = (from) => roomAbove.some((other) => !signsAbove.includes(other) &&
+          overlaps({ left: from, right: from + maxWidth, top: y - ascent, bottom: y + descent }, other));
+        let free = at;
+        while (hit(free) && free + maxWidth < clear) free += 0.5 * S;
+        if (!hit(free)) at = free;
+      }
       const box = { left: at, right: at + maxWidth, top: y - ascent, bottom: y + descent };
       const lower = { ...box, top: box.top + 2.25 * S, bottom: box.bottom + 2.25 * S };
       const shift = !below && text.startsWith('[') && !roomAbove.some((other) => overlaps(lower, other)) ? 2.25 * S : 0;

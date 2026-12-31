@@ -7,7 +7,7 @@ const ICONS = {
   remove: '<path d="M-10-6h20M-4-6v-4h8v4M-7-6l1 16h12l1-16M-2-1v6m4-6v6"/>',
   before: '<path d="M-14 0H-3m-5-5 5 5-5 5M2-9h12V9H2Z"/>', after: '<path d="M3 0h11M9-5l5 5-5 5M-14-9h12V9h-12Z"/>',
   weak: '<path d="M-7 11V-10H8L4-4l4 6H-7"/>',
-  mute: '<text y="8">M</text>', break: '<path d="M-6-9V9M6-9V9"/>',
+  mute: '<text y="8">M</text>', break: '<text y="6" style="font-size:15px">Break</text>',
 };
 
 const OUT = 144, IN = 46, MID = 98, SIZE = 296;
@@ -80,12 +80,14 @@ export function pencilMenu(canvas, { redraw, choose }) {
     };
     ring.innerHTML = items.map((item, n) => {
       const angle = n * arc - Math.PI / 2, two = item.label.length > 1;
+      // 여덟 칸은 좁아 글자를 바깥으로 밀고, 왼쪽 칸의 ✓는 반대편에 둔다.
+      const mid = items.length > 7 ? MID + 6 : MID, tick = Math.cos(angle) < -0.01 ? 0.3 : -0.3;
       const state = `${item.on ? ' on' : ''}${item.danger ? ' danger' : ''}${item.off ? ' off' : ''}`;
       return `<g class="pie-item${state}" data-n="${n}" tabindex="-1" role="${item.on === undefined ? 'menuitem' : 'menuitemcheckbox'}">
         <path class="wedge" d="${wedge(angle)}"/>
-        <g class="pie-icon" transform="translate(${point(MID, angle)}) translate(0 ${two ? -20 : -13})">${ICONS[item.icon] ?? ''}</g>
-        <text transform="translate(${point(MID, angle)})">${item.label.map((line, k) => `<tspan x="0" y="${(two ? 13 : 21) + k * 18}"></tspan>`).join('')}</text>
-        ${item.on ? `<text transform="translate(${point(OUT - 18, angle - arc * .3)})" y="5" aria-hidden="true">✓</text>` : ''}</g>`;
+        <g class="pie-icon" transform="translate(${point(mid, angle)}) translate(0 ${two ? -20 : -13})">${ICONS[item.icon] ?? ''}</g>
+        <text transform="translate(${point(mid, angle)})">${item.label.map((line, k) => `<tspan x="0" y="${(two ? 13 : 21) + k * 18}"></tspan>`).join('')}</text>
+        ${item.on ? `<text transform="translate(${point(OUT - 18, angle + arc * tick)})" y="5" aria-hidden="true">✓</text>` : ''}</g>`;
     }).join('') + '<circle id="pie-dot" r="6" hidden/>';
     ring.querySelectorAll('.pie-item').forEach((cell, i) => {
       const item = items[i];
@@ -137,7 +139,10 @@ export function pencilMenu(canvas, { redraw, choose }) {
     const dx = x - opened.x, dy = y - opened.y, far = Math.hypot(dx, dy);
     const count = opened.items.length;
     if (far > IN) opened.left = true;
-    const n = far <= IN ? null : Math.round((Math.atan2(dy, dx) + Math.PI / 2) / (2 * Math.PI / count) + count) % count;
+    // 두 칸의 경계에서는 아무것도 고르지 않는다. 마디 메뉴는 6시가 경계다.
+    const turn = (Math.atan2(dy, dx) + Math.PI / 2) / (2 * Math.PI / count) + count;
+    const edge = Math.abs(turn % 1 - 0.5) * (360 / count) < 5;
+    const n = far <= IN || edge ? null : Math.round(turn) % count;
     const dot = get('dot'), pull = Math.min(1, (IN - 10) / (far || 1));
     dot.removeAttribute('hidden');
     dot.setAttribute('cx', dx * pull);
