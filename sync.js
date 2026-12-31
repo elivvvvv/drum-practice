@@ -23,12 +23,13 @@ export async function describeSong({ song, assets, bars }) {
   requireSourcePhotos({ song, assets });
   const files = assets.map(({ id, mime, blob, size = blob.size }) => ({ id, mime, size }));
   const ordered = bars.toSorted((a, b) => (a.id < b.id ? -1 : 1));
-  const { loop, ...rest } = song;
+  // 별표는 내용에서 빼서, 별만 달라졌을 때 곡의 사본이 생기지 않게 한다.
+  const { loop, star, ...rest } = song;
   const text = canonical({ song, assets: files, bars: ordered });
   const plain = { song: rest, assets: files, bars: ordered };
   const weak = loop?.weak?.length ? canonical(loop.weak) : '';
   const legacyContent = await hash(canonical(plain));
-  return { text, rev: await hash(text), weak, legacyContent, content: weak ? await hash(canonical({ ...plain, weak })) : legacyContent };
+  return { text, rev: await hash(text), star: Boolean(star), weak, legacyContent, content: weak ? await hash(canonical({ ...plain, weak })) : legacyContent };
 }
 
 export class SyncError extends Error {}
@@ -61,7 +62,7 @@ export async function syncSongs({ repo, connection, state, saveState, lock, skip
   let failure = null;
 
   const setBase = (id, base) => {
-    if (base) state.base[id] = { rev: base.rev, content: base.content };
+    if (base) state.base[id] = { rev: base.rev, content: base.content, ...base.star && { star: true } };
     else delete state.base[id];
     delete state.sent[id];
     saveState();
@@ -73,7 +74,7 @@ export async function syncSongs({ repo, connection, state, saveState, lock, skip
       await call('PUT', `/files/${file}`, blob);
       files[file] = blob.size;
     }
-    state.sent[id] = { rev: mine.rev, content: mine.content };
+    state.sent[id] = { rev: mine.rev, content: mine.content, ...mine.star && { star: true } };
     saveState();
     const response = await call('PUT', `/songs/${id}`, mine.text, remote[id]);
     if (response.status === 409) again = true;
@@ -178,6 +179,17 @@ export async function syncSongs({ repo, connection, state, saveState, lock, skip
     if (!theirRev || theirRev === deletedRev || theirRev === base?.rev) return push(id, bundle, mine);
     const theirs = await fetchSong(id);
     if (base?.rev === mine.rev) return pull(id, theirs, mine);
+    // 별표는 내용과 따로 합친다. 마지막으로 맞춘 뒤에 바꾼 쪽이 이긴다.
+    const star = mine.star !== Boolean(base?.star) ? mine.star : theirs.info.star;
+    if (star !== mine.star) {
+      await lock(id, () => repo.setStar(id, star));
+      again = !skip(id);
+      return;
+    }
+    // 받은 곡에 내 별표를 얹었으면 한 번 더 돌아 맥에도 올린다.
+    if (star !== theirs.info.star) again = true;
+    if (star) theirs.song.star = true;
+    else delete theirs.song.star;
     // v78까지는 약한 위치를 content에 넣지 않았다. 양쪽 위치가 같을 때 옛 기준도 쓸 수 있다.
     const atBase = (info) => info.content === base?.content ||
       (mine.weak === theirs.info.weak && info.legacyContent === base?.content);

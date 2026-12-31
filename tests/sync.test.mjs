@@ -53,6 +53,10 @@ function makeDevice() {
     saveSong: async (bundle) => { validateBundle(bundle); songs.set(bundle.song.id, { ...bundle, bars: bundle.bars.toSorted((a, b) => a.start - b.start) }); },
     addAll: async (bundles) => { for (const bundle of bundles) await repo.saveSong(bundle); },
     deleteSong: async (id) => { songs.delete(id); },
+    setStar: async (id, on) => {
+      const { star, ...song } = songs.get(id).song;
+      songs.set(id, { ...songs.get(id), song: on ? { ...song, star: true } : song });
+    },
   };
   const device = {
     songs, repo, state: { base: {}, sent: {}, removed: [] }, open: new Set(), beforeLock: null,
@@ -511,4 +515,37 @@ test('잘못된 곡은 충돌 사본을 만들지 않고 건너뛰고 무음원 
   const after = await mac.repo.load(song.id);
   assert.deepEqual(after.song, { ...song, mediaId: audio.id });
   assert.deepEqual(await Promise.all(after.assets.map(({ blob }) => blob.text())), ['photo', 'audio']);
+});
+
+test('별표는 곡 내용으로 치지 않지만 저장본에는 실린다', async () => {
+  const bundle = printedBundle();
+  const plain = await describeSong(bundle);
+  const starred = await describeSong({ ...bundle, song: { ...bundle.song, star: true } });
+  assert.equal(starred.content, plain.content);
+  assert.notEqual(starred.rev, plain.rev);
+  assert.match(starred.text, /"star":true/);
+});
+
+test('한 기기에서 별표하고 다른 기기에서 고쳐도 둘 다 남고 사본이 생기지 않는다', async (t) => {
+  for (const first of ['mac', 'ipad']) {
+    for (const on of [true, false]) {
+      const devices = await pair(t);
+      const { mac, ipad, id } = devices;
+      if (!on) {
+        await mac.repo.setStar(id, true);
+        await mac.sync();
+        await ipad.sync();
+      }
+      await mac.repo.setStar(id, on);
+      ipad.edit(id, setStart(0.5));
+      await devices[first].sync();
+      await (first === 'mac' ? ipad : mac).sync();
+      await devices[first].sync();
+      for (const device of [mac, ipad]) {
+        assert.equal(device.songs.size, 1);
+        assert.equal(Boolean(device.songs.get(id).song.star), on, `${first} ${on}`);
+        assert.equal(device.songs.get(id).bars[0].start, 0.5);
+      }
+    }
+  }
 });

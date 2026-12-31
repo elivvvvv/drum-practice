@@ -358,7 +358,8 @@ function renderRecords() {
 
 function renderSongs() {
   const list = $('#song-list');
-  songs.sort((a, b) => a.song.title.localeCompare(b.song.title, 'ko'));
+  // 별표한 곡이 위, 그 안에서는 이름순.
+  songs.sort((a, b) => Boolean(b.song.star) - Boolean(a.song.star) || a.song.title.localeCompare(b.song.title, 'ko'));
   for (const { song } of songs) if (exerciseSide(song)) exercises.names[song.id] = song.title;
   saveExercises();
   const own = songs.filter(({ song }) => !exerciseSide(song));
@@ -375,13 +376,30 @@ function renderSongs() {
     remove.addEventListener('click', () => removeSong(item));
     const add = element('button', { type: 'button', className: 'plain', textContent: '음원 넣기' });
     add.addEventListener('click', () => openSong(item, add, true));
-    return element('li', {}, open, ...song.mediaId ? [] : [add], remove);
+    // 연습 목록의 별과 같은 글자를 쓴다.
+    const star = element('button', { type: 'button', className: 'plain star', textContent: song.star ? '★' : '☆', ariaPressed: String(Boolean(song.star)), ariaLabel: `${song.title} 별표` });
+    star.dataset.id = song.id;
+    star.addEventListener('click', () => toggleStar(item));
+    return element('li', {}, star, open, ...song.mediaId ? [] : [add], remove);
   }));
   list.hidden = !own.length;
   renderWeakAll();
   renderRecords();
   if (!$('#drills').hidden) renderPracticeLists();
   showStatus($('#library-state'), own.length ? '' : '아직 곡이 없습니다. 악보 사진과 유튜브 링크만 있으면 됩니다.');
+}
+
+async function toggleStar(item) {
+  const { id } = item.song;
+  try {
+    item.song = await repo.setStar(id, !item.song.star);
+  } catch (error) {
+    return showStatus($('#library-state'), error.message, 'error');
+  }
+  renderSongs();
+  // 줄이 옮겨 가도 누른 별을 따라간다.
+  $(`#song-list .star[data-id="${id}"]`)?.focus();
+  scheduleSync();
 }
 
 const weakSongs = () => songs.filter(({ song, ready }) => ready && song.mediaId && song.loop.weak?.length);

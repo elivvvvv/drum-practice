@@ -331,6 +331,10 @@ export async function openRepo() {
       });
     },
 
+    async setStar(songId, on) {
+      return updateSong(songId, ({ star, ...old }) => (on ? { ...old, star: true } : old));
+    },
+
     async saveNotes(songId, notes, page) {
       await updateSong(songId, (old) => {
         if (page) {

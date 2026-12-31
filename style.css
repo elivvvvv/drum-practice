@@ -277,6 +277,8 @@ fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .songs li { display: flex; align-items: center; padding-right: 4px; border-top: 1px solid var(--line); }
 .song { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; min-height: 48px; padding: 6px 8px 6px 12px; border: 0; background: none; text-align: start; }
 .song-name { min-width: 0; }
+#song-list .star { flex: none; min-width: 48px; min-height: 48px; padding: 0; color: var(--sub); font-size: 22px; }
+#song-list .star[aria-pressed='true'] { color: var(--warn); }
 .song b { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 15px; }
 .best { display: block; color: var(--sub); font-size: 13px; font-weight: 500; white-space: nowrap; }
 .song span, .songs .plain { flex: none; font-size: 13px; }

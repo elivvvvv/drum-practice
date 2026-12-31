@@ -7870,6 +7870,29 @@ async function B() {
   await resize(width, height);
 }
 
+// 별표한 곡은 위로 올라오고 다시 열어도 남는다.
+async function songStar() {
+  await compareSong('별표 가', true);
+  await tap('#back-to-songs');
+  await compareSong('별표 나', true);
+  await tap('#back-to-songs');
+  const names = () => run(`[...document.querySelectorAll('#song-list .song-name b')].map((b) => b.textContent).filter((t) => t.startsWith('별표'))`);
+  assert.deepEqual(await names(), ['별표 가', '별표 나']);
+  await tap('#song-list .star[aria-label="별표 나 별표"]');
+  await until(`document.querySelector('#song-list .star[aria-label="별표 나 별표"]').ariaPressed === 'true'`);
+  assert.equal(await run(`document.querySelector('#song-list .song-name b').textContent`), '별표 나');
+  assert.equal((await stored('별표 나')).song.star, true);
+  const [box] = await positions('#song-list .star');
+  assert.ok(box.right - box.left >= 44 && box.bottom - box.top >= 44);
+  await check('곡 별표');
+  await send('Page.reload');
+  await until(`document.querySelector('#song-list .star[aria-pressed="true"]')`);
+  assert.equal(await run(`document.querySelector('#song-list .song-name b').textContent`), '별표 나');
+  await tap('#song-list .star[aria-pressed="true"]');
+  await until(`!document.querySelector('#song-list .star[aria-pressed="true"]')`);
+  assert.equal('star' in (await stored('별표 나')).song, false);
+}
+
 async function B2() {
   const title = '전화에서 드럼과 마디 선택';
   await resize(390, 844);
@@ -9457,7 +9480,7 @@ try {
   await resize(width, height);
   await open();
   await touchSettings();
-  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, jumpPreview, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, negativeFirst, holdBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, barMenu, weakParts, weakDrag, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, chainSettings, searchAndReplace, printedSong, compare, pencil, pencilPie, compareRead, marks, noAudio, photoRedraw, v71cFirstBeat, v71cTimingEdits, B, B2].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, jumpPreview, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, negativeFirst, holdBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, barMenu, weakParts, weakDrag, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, chainSettings, searchAndReplace, printedSong, compare, pencil, pencilPie, compareRead, marks, noAudio, photoRedraw, v71cFirstBeat, v71cTimingEdits, B, B2, songStar].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }
