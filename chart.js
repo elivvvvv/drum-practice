@@ -688,6 +688,8 @@ export function undoChartFix(chart, changes) {
     }
     const old = ticksOf(before);
     const fixed = ticksOf(after);
+    // 사진으로 바꾼 음표가 하나도 안 남았으면 그 마디는 통째로 다시 쓴 것이라 그대로 둔다.
+    if (after.notes.length && !after.notes.some((note) => current.notes.includes(note))) continue;
     const now = ticksOf(current);
     for (const tick of new Set([...old.keys(), ...fixed.keys()])) {
       if (now.get(tick) !== fixed.get(tick)) continue;

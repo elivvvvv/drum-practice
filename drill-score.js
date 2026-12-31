@@ -264,9 +264,9 @@ export function drawDrill(context, drill, layout, { selected, selectedBars, mark
     paint(ink);
     g.save();
     g.setLineDash([S, 0.5 * S]);
-    for (const row of rows) {
+    for (const [index, row] of rows.entries()) {
       for (const [i, cell] of row.cells.entries()) {
-        if (selectedBars.includes(row.first + i)) {
+        if (selectedBars.includes((row.first ?? index * layout.per) + i)) {
           const y = Math.min((cell.y + cell.h) * height, height) - 0.2 * S;
           line(cell.x * width + S / 2, y, (cell.x + cell.w) * width - S / 2, y, 0.25 * S);
         }

@@ -3,9 +3,10 @@ import { pack, rekey, unpack } from './backup.js';
 import { follow, steadyBpm } from './beat.js';
 import { applyChartFix, chartInkHistory, comparePrintedSheets, finishPrintedSheet, printedSheet, readSheetBatch, reflowChart, renderChartPages, renderSheetPages, replaceChartPages, replaceSheetPages, samePrintedNote, sheetBatches, sheetBundle, sheetIssues, sheetPageImages, sheetScore, undoChartFix, usePrintedReading } from './chart.js';
 import { MissingSourceError, openRepo } from './db.js';
-import { barTicks, beatsOf, beatTicks, confirmBars, drillBundle, dropBar, LEAD, readDrills, removeNote, reviewBars, setNote, splitBeat, undoDrillEdit } from './drill.js';
+import { barTicks, beatsOf, beatTicks, confirmBars, drillBundle, dropBar, LEAD, readDrills, removeNote, replaceBarNotes, reviewBars, setNote, splitBeat, undoDrillEdit } from './drill.js';
 import { drawDrill, layoutDrill, noteAt, PRINTED_DURATIONS, printedTies, scoreBarAt, S } from './drill-score.js';
 import { classifyStroke, pencilInstrument, pencilPosition, rubbedHeads } from './pencil.js';
+import { pencilMenu } from './pie.js';
 import { RATE, renderDrill, wavOf } from './drill-sound.js';
 import { PRESETS } from './drill-presets.js';
 import { addLog, dayKey, exerciseSide, logDays, logLine, passName, swipeRow } from './exercises.js';
@@ -4636,6 +4637,7 @@ async function setLoop(changes, menu = null) {
     renderWeakAll();
     if ('weak' in changes) renderPracticeLists();
     scheduleSync();
+    return true;
   } catch (error) {
     if (cur === song && song.loop === loop) {
       if (menu?.range) player.pause();
@@ -4651,6 +4653,7 @@ async function setLoop(changes, menu = null) {
       updateTime();
     }
     toast(saveFailed(error));
+    return false;
   }
 }
 
@@ -4713,12 +4716,12 @@ function toggleWeak(index) {
   const weak = weakPicked.includes(first)
     ? points.filter((saved) => barForPoint(cur.bars, pageIds, saved) !== first)
     : [...points, point];
-  saveWeakSelection(weak);
+  return saveWeakSelection(weak);
 }
 
 function saveWeakSelection(weak) {
   layoutWeak(weak);
-  void setLoop({ weak });
+  return setLoop({ weak });
 }
 
 function pageAtTime(time = player.time) {
@@ -6748,7 +6751,13 @@ function drawPracticeScore(drill, selected) {
   drillCanvas.height = Math.round(drillLayout.height * zoom * ratio);
   const context = drillCanvas.getContext('2d');
   context.scale(zoom * ratio, zoom * ratio);
-  const selectedBars = chartEdit?.selection?.filter(({ line }) => line === drillWork.at).map(({ bar }) => bar);
+  const held = pie.target;
+  const selectedBars = chartEdit?.selection?.filter(({ line }) => line === drillWork.at).map(({ bar }) => bar) ?? [];
+  if (held?.kind === 'bar' || held?.kind === 'empty') {
+    selectedBars.push(held.bar);
+    selected = null;
+  }
+  if (held?.kind === 'note') selected = held;
   const shown = chartEdit?.sheet ? {
     ...drill, ...printedTies(drillWork.list[drillWork.at - 1], drillWork.list[drillWork.at + 1]),
   } : drill;
@@ -6758,6 +6767,14 @@ function drawPracticeScore(drill, selected) {
 const correctingScore = () => (chartEdit || (drillMore.open && drillCorrection.open)) && !$('#drill-edit').disabled;
 
 const drumNames = (note) => note.on.map((name) => $(`#drill-drums [data-drum="${name}"] span`).textContent).join('+');
+const editBarNumber = (drill, bar) => chartEdit?.sheet
+  ? chartEdit.sheet[drillWork.at].first + drill.bars.slice(0, bar).reduce((sum, { span }) => sum + span, 1)
+  : (chartEdit?.original.pages[drillWork.at].first ?? 0) + bar + 1;
+
+// 곡의 첫 음은 이을 앞 음이 없다. 이미 붙어 있으면 뺄 수 있게 둔다.
+const mayTie = (drill, bar, order, note) => Boolean(note && (note.tie || order > 0 ||
+  drill.bars.slice(0, bar).some(({ notes }) => notes.length) ||
+  drillWork.list.slice(0, drillWork.at).some(({ bars }) => bars.some(({ notes }) => notes.length))));
 
 function renderReview() {
   clearPencil();
@@ -6833,8 +6850,7 @@ function renderReview() {
     select.value = lengths.some(([ticks]) => ticks === note.dur) ? note.dur : 0;
     $('#sheet-duration').hidden = false;
   }
-  const barNumber = sheet ? sheet[at].first + drill.bars.slice(0, selected.bar).reduce((sum, { span }) => sum + span, 1)
-    : (chartEdit?.original.pages[at].first ?? 0) + selected.bar + 1;
+  const barNumber = editBarNumber(drill, selected.bar);
   $('#sheet-confirm-bar').hidden = !sheet || chartEdit.selecting || !(picked.issue || picked.notes.some(({ seen }) => !seen));
   $('#drill-splits').hidden = Boolean(picked.symbol);
   $('#drill-note').textContent = [`${barNumber}마디`, ...note
@@ -6856,10 +6872,7 @@ function renderReview() {
   $('#drill-remove').disabled = !note;
   $('#sheet-tie').hidden = !sheet; // 붙임줄은 사진 악보에만 있다.
   $('#sheet-tie').setAttribute('aria-pressed', String(Boolean(note?.tie)));
-  // 곡의 첫 음은 이을 앞 음이 없다. 이미 붙어 있으면 뺄 수 있게 둔다.
-  const opening = !order && drill.bars.slice(0, selected.bar).every(({ notes }) => !notes.length) &&
-    drillWork.list.slice(0, at).every(({ bars }) => bars.every(({ notes }) => !notes.length));
-  $('#sheet-tie').disabled = !note || (opening && !note.tie);
+  $('#sheet-tie').disabled = !mayTie(drill, selected.bar, order, note);
   for (const button of $('#drill-splits').querySelectorAll('button')) button.hidden = beatTicks(drill.meter) % button.dataset.split !== 0;
   $('#drill-drop-bar').hidden = chart || drill.bars.length === 1;
   $('#drill-undo').disabled = !undo.has(at);
@@ -7166,8 +7179,142 @@ function selectScoreAt({ x, y }) {
 
 let pencilStroke, pencilClick;
 const canPencil = () => chartEdit && correctingScore() && !chartEdit.selecting && !chartEdit.pendingPhoto && !drillWork.saving;
+const redrawPencil = () => {
+  const drill = currentDrill();
+  if (drill) drawPracticeScore(drill, drillWork.selected);
+};
+const pie = pencilMenu(drillCanvas, { redraw: redrawPencil, choose: choosePencilItem });
+
 function clearPencil() {
+  clearTimeout(pencilStroke?.timer);
   pencilStroke = null;
+  pie.close(false);
+  pie.stop();
+}
+
+function pencilTarget(point) {
+  const drill = currentDrill();
+  const place = pencilPosition(drillLayout, drill, point);
+  if (!place) return null;
+  const { bar, tick, y } = place;
+  const number = editBarNumber(drill, bar);
+  const title = `${number}마디`;
+  const { notes, symbol } = drill.bars[bar];
+  const head = symbol ? null : drillLayout.notes.reduce((best, item) => {
+    if (item.bar !== bar || Math.abs(item.x - point.x) > 1.5 * S) return best;
+    const dy = Math.min(...item.heads.map((head) => Math.abs(head.y - point.y)));
+    const distance = Math.hypot(item.x - point.x, dy);
+    return dy <= 1.4 * S && (!best || distance < best.distance) ? { item, distance } : best;
+  }, null)?.item;
+  const order = head ? notes.findIndex((note) => note.tick === head.tick) : -1;
+  if (order >= 0) return { kind: 'note', bar, tick: head.tick, title: `${title} ${order + 1}번째 음표` };
+  // 빽빽한 쪽에서도 보표 위에는 마디, 오선 안에는 빈 자리 메뉴를 열 수 있다.
+  if (symbol || y < -2.4 || y > (drillLayout.dense ? 5.25 : 6)) return { kind: 'bar', bar, title };
+  return { kind: 'empty', bar, tick, title: `${title} 빈 곳` };
+}
+
+function pencilWeakBar(drill, bar) {
+  if (chartEdit.newSheet || chartEdit.redraw) return { reason: '악보를 저장하고 첫 박을 맞춘 뒤 표시할 수 있어요' };
+  if (!cur.bars.length) return { reason: '시각을 맞춘 마디가 없어요' };
+  const nums = cur.lines.flatMap(({ nums }) => nums ?? []);
+  if (nums.length !== cur.bars.length) return { reason: '이 마디의 연주 시각을 찾을 수 없어요' };
+  const first = editBarNumber(drill, bar) - 1;
+  const span = drill.bars[bar].span ?? 1;
+  // 묶음 쉼표는 마디마다 따로 표시할 수 있어 묶음 전체를 본다.
+  const positions = printedBars(cur.written, nums, cur.bars).slice(first, first + span).flatMap((item) => item.positions);
+  if (!positions.length) return { reason: '이 마디의 연주 시각을 찾을 수 없어요' };
+  const picked = weakIndices(cur, cur.loop.weak ?? []);
+  return { index: positions[0], positions, marked: positions.some((index) => picked.includes(index)) };
+}
+
+// 첫 칸은 12시. 그 뒤로는 시계 방향이다.
+function pencilItems(target) {
+  const drill = currentDrill();
+  const { kind, bar, tick } = target;
+  const { notes, symbol } = drill.bars[bar];
+  const order = notes.findIndex((note) => note.tick === tick);
+  const item = notes[order];
+  const where = `${editBarNumber(drill, bar)}마디`;
+  if (kind === 'note') {
+    const toggle = (icon, label, on, patch, name = label.join(' ')) => {
+      return { icon, label, on: Boolean(on), tip: on ? `${name} 끄기` : name, patch,
+        message: `${where} · ${name} ${on ? '껐어요' : '넣었어요'}` };
+    };
+    const tie = toggle('tie', ['앞 음과', '붙임줄'], item.tie, { tie: !item.tie || undefined });
+    const tieReason = !chartEdit.sheet ? '사진 악보에서만 붙임줄을 넣을 수 있어요'
+      : !mayTie(drill, bar, order, item) ? '이을 앞 음이 없어요' : '';
+    return [
+      toggle('accent', ['세게 치기'], item.accent, { accent: !item.accent }),
+      toggle('flam', ['작게 한 번', '먼저'], item.flam, { flam: !item.flam }, '작게 한 번 먼저 치기'),
+      toggle('R', ['오른손'], item.hand === 'R', { hand: item.hand === 'R' ? '' : 'R' }),
+      { icon: 'remove', label: ['음표 빼기'], danger: true, tip: '음표 빼기', message: `${where} · 음표를 뺐어요` },
+      toggle('L', ['왼손'], item.hand === 'L', { hand: item.hand === 'L' ? '' : 'L' }),
+      tieReason ? { ...tie, off: true, tip: tieReason } : tie,
+    ];
+  }
+  if (kind === 'empty') return ['crash', 'ride', 'snare', 'kick', 'hihat_open', 'hihat'].map((drum) => {
+    const name = drumNames({ on: [drum] });
+    const on = item?.on ?? [];
+    const reason = symbol ? '마디 반복이나 묶음 쉼표에는 음표를 넣을 수 없어요'
+      : on.includes(drum) ? `${name} 음표가 이미 있어요` : '';
+    return { drum, label: drum.startsWith('hihat') ? name.split(' ') : [name], off: Boolean(reason), tip: reason || `${name} 넣기`,
+      patch: { on: [...on, drum], ...item && { seen: item.seen } }, message: `${where} · ${name} 넣었어요` };
+  });
+  const { at, list } = drillWork;
+  const previous = bar ? drill : list[at - 1];
+  const fromBar = bar ? bar - 1 : (previous?.bars.length ?? 0) - 1;
+  const measure = (icon, label, to, source, from, tip, message, missing) => {
+    const next = missing ? drill : replaceBarNotes(drill, to, source, from);
+    const off = Boolean(missing) || next === drill;
+    const reason = icon === 'remove' ? (symbol ? '마디 반복이나 묶음 쉼표는 비울 수 없어요' : '이미 빈 마디예요')
+      : '같은 박자표의 일반 마디끼리만 음표를 복사할 수 있어요';
+    return { icon, label, to, next, message, off, danger: icon === 'remove',
+      tip: missing || (off ? reason : tip) };
+  };
+  const weak = pencilWeakBar(drill, bar);
+  return [
+    { icon: 'weak', label: ['약한 마디'], on: Boolean(weak.marked), off: Boolean(weak.reason), weak,
+      tip: weak.reason || (weak.marked ? '약한 마디 표시 끄기 · 즉시 저장' : '약한 마디로 표시 · 즉시 저장') },
+    measure('after', ['다음 마디에', '복사'], bar + 1, drill, bar, `${editBarNumber(drill, bar + 1)}마디에 복사`,
+      '다음 마디에 복사했어요', bar === drill.bars.length - 1 && (list[at + 1]
+        ? `다음 마디는 다음 ${chartEdit.sheet ? '줄' : '쪽'}에 있어요` : '다음 마디가 없어요')),
+    measure('remove', ['마디 비우기'], bar, null, null, '마디 비우기', `${where}를 비웠어요`),
+    measure('before', ['앞 마디와', '똑같이'], bar, previous, fromBar, '앞 마디와 똑같이', `${where}를 앞 마디와 똑같이 했어요`,
+      !previous && '앞 마디가 없어요'),
+  ];
+}
+
+function choosePencilItem(target, item) {
+  if (!canPencil()) return;
+  if (item.off) return drillSay(item.tip, 'warning');
+  const { bar, tick } = target;
+  if (item.weak) {
+    const work = drillWork;
+    const { index, marked } = item.weak;
+    // 약한 마디만 치던 상태가 남아 있으면 구간이 줄 때 저장 전에 멈춘다. 고치기를 닫으면 어차피 풀린다.
+    weakOnly = choosing = false;
+    weakReturn = null;
+    weakAt = weakRound = 0;
+    weakPicked = weakIndices(cur, cur.loop.weak ?? []);
+    const pageIds = cur.pages.map(({ id }) => id);
+    const saving = marked
+      ? saveWeakSelection((cur.loop.weak ?? []).filter((point) => !item.weak.positions.includes(barForPoint(cur.bars, pageIds, point))))
+      : toggleWeak(index);
+    void saving.then((saved) => {
+      if (saved && work === drillWork) drillSay(`약한 마디 표시를 ${marked ? '해제' : '지정'}하고 바로 저장했어요.`, 'good');
+    });
+    return;
+  }
+  editDrill((drill) => {
+    if (item.next) {
+      drillWork.selected = { bar: item.to, tick: item.next.bars[item.to].notes[0]?.tick ?? 0 };
+      return item.next;
+    }
+    if (drill.bars[bar].symbol) return drill;
+    drillWork.selected = { bar, tick };
+    return item.patch ? setNote(drill, bar, tick, item.patch) : removeNote(drill, bar, tick);
+  }, true, true);
+  drillSay(item.message, 'good');
 }
 
 function drawInk(points) {
@@ -7218,38 +7365,63 @@ function applyPencil(stroke) {
     // 읽기가 불확실했던 음표의 물음표는 악기를 더해도 남긴다.
     return setNote(current, bar, tick, { on: [...on, drum], ...existing && { seen: existing.seen } });
   }, true, true);
-  const { at } = drillWork;
-  const number = chartEdit.sheet ? chartEdit.sheet[at].first + drill.bars.slice(0, bar).reduce((sum, item) => sum + item.span, 1)
-    : chartEdit.original.pages[at].first + bar + 1;
+  const number = editBarNumber(drill, bar);
   drillSay(`${number}마디 · ${drumNames({ on: [drum] })} 넣었어요`, 'good');
 }
 
 drillCanvas.addEventListener('pointerdown', (event) => {
   pencilClick = Boolean(event.pointerType === 'pen' && canPencil());
-  if (!pencilClick || !drillLayout || pencilStroke) return;
+  if (!pencilClick || !drillLayout || pencilStroke || pie.target || event.button !== 0) return;
   drillCanvas.setPointerCapture(event.pointerId);
   // 긋는 도중 화면이 밀려도 처음 댄 때의 악보 자리를 끝까지 쓴다.
   const box = drillCanvas.getBoundingClientRect();
-  pencilStroke = { id: event.pointerId, box, points: [scorePoint(event, box)] };
+  const { clientX: x, clientY: y } = event;
+  const stroke = pencilStroke = { id: event.pointerId, box, x, y, points: [scorePoint(event, box)] };
+  pie.start(x, y);
+  stroke.timer = setTimeout(() => {
+    if (pencilStroke !== stroke) return;
+    if (!canPencil()) return clearPencil();
+    const target = pencilTarget(stroke.points[0]);
+    if (!target) return pie.stop();
+    stroke.menu = true;
+    pie.open(target, pencilItems(target), x, y);
+  }, 400);
 });
 function extendPencil(event) {
-  const { points, box } = pencilStroke;
+  const { points, box, x, y } = pencilStroke;
   // Safari의 getCoalescedEvents 좌표는 믿지 않고 pointermove만 쓴다.
   points.push(scorePoint(event, box));
-  drawInk(points.slice(-2));
+  if (pencilStroke.drawing) drawInk(points.slice(-2));
+  else if (Math.hypot(event.clientX - x, event.clientY - y) > 7) {
+    pencilStroke.drawing = true;
+    clearTimeout(pencilStroke.timer);
+    pie.stop();
+    drawInk(points);
+  }
 }
 drillCanvas.addEventListener('pointermove', (event) => {
-  if (pencilStroke?.id === event.pointerId && canPencil()) extendPencil(event);
+  if (pencilStroke?.id !== event.pointerId || !canPencil()) return;
+  if (pencilStroke.menu) pie.drag(event.clientX, event.clientY);
+  else extendPencil(event);
 });
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) drillCanvas.addEventListener(type, (event) => {
   if (pencilStroke?.id !== event.pointerId) return;
   const finished = type === 'pointerup' && canPencil();
-  const { points, box } = pencilStroke;
-  if (finished) points.push(scorePoint(event, box));
+  if (finished && !pencilStroke.menu) extendPencil(event);
+  const { points, drawing, menu, timer } = pencilStroke;
+  clearTimeout(timer);
   pencilStroke = null;
-  drawPracticeScore(currentDrill(), drillWork.selected);
-  if (finished) applyPencil(points);
+  pie.stop();
+  if (menu) {
+    if (!finished) return pie.close();
+    pie.drag(event.clientX, event.clientY);
+    pie.release();
+  } else if (drawing) {
+    redrawPencil();
+    if (finished) applyPencil(points);
+  } else if (finished) selectScoreAt(points[0]);
 });
+drillCanvas.addEventListener('contextmenu', (event) => event.preventDefault());
 for (const type of ['touchstart', 'touchmove']) drillCanvas.addEventListener(type, (event) => {
   if (event.cancelable && canPencil() && [...event.changedTouches].some(({ touchType }) => touchType === 'stylus')) event.preventDefault();
 }, { passive: false });

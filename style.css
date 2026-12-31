@@ -1195,3 +1195,50 @@ body:has(#click-dialog[open]:not(.practice)) .bottom-nav {
 .compare-read-scores figure { margin: 0; }
 #compare-read-results img { display: block; width: 100%; border-radius: 8px; background: #fff; }
 #compare-read-results > li > img { max-height: 112px; object-fit: contain; }
+
+/* 펜슬 원형 메뉴 */
+#pie-layer { position: fixed; inset: 0; z-index: 20; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; color: var(--ink); pointer-events: none; overflow: visible; }
+/* 보이지 않는 여백 값만 둔다. pie.js가 읽어 노치·홈 막대를 피한다. */
+#pie-layer { scroll-margin: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+#pie-layer::backdrop { pointer-events: none; background: transparent; }
+#pie-hold { position: fixed; width: 44px; height: 44px; margin: -22px; border: 3px solid var(--paper-blue); border-radius: 50%; pointer-events: none; opacity: 0; animation: pie-hold .16s .14s ease-out forwards; }
+@keyframes pie-hold { from { opacity: 0; transform: scale(.4); } to { opacity: .8; transform: none; } }
+#pie-veil { position: fixed; inset: 0; pointer-events: auto; background: rgb(8 11 16 / 38%); }
+#pie-menu { position: fixed; width: var(--pie-size); height: var(--pie-size); margin: 0; translate: -50% -50%; pointer-events: auto; animation: pie-open .12s ease-out; }
+@keyframes pie-open { from { opacity: 0; transform: scale(.86); } }
+#pie-menu:focus { outline: none; }
+#pie-menu .pie-ring { display: block; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 6px 18px rgb(0 0 0 / 45%)); }
+.pie-item { cursor: pointer; outline: none; }
+.pie-item .wedge { fill: var(--raised); stroke: color-mix(in srgb, var(--line), var(--sub) 30%); stroke-width: 1.5; }
+.pie-item text { fill: var(--ink); font: 600 15px/1 system-ui, sans-serif; text-anchor: middle; }
+.pie-item .pie-icon { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.pie-item .pie-icon :is(.playing-surface, .drum-hoop, .dome) { fill: var(--button); }
+.pie-item .pie-icon .solid { fill: var(--ink); }
+.pie-item .pie-icon text { stroke: none; font-size: 21px; font-weight: 700; }
+.pie-item.on .wedge { fill: color-mix(in srgb, var(--raised), var(--blue) 12%); }
+.pie-item.on text, .pie-item.on .pie-icon text { fill: var(--blue); }
+.pie-item.on .pie-icon { stroke: var(--blue); }
+.pie-item.danger text { fill: var(--red); }
+.pie-item.danger .pie-icon { stroke: var(--red); }
+.pie-item.off > :not(.wedge) { opacity: .4; }
+.pie-item.hot .wedge, .pie-item:focus-visible .wedge { fill: var(--selected); stroke: var(--blue); stroke-width: 3; }
+.pie-item.on:is(.hot, :focus-visible) text { fill: var(--ink); }
+.pie-item.on:is(.hot, :focus-visible) .pie-icon { stroke: var(--ink); }
+.pie-item.danger:is(.hot, :focus-visible) .wedge { fill: color-mix(in srgb, var(--raised), var(--red) 25%); stroke: var(--red); }
+#pie-dot { fill: var(--blue); stroke: var(--bg); stroke-width: 2; pointer-events: none; }
+#pie-tip {
+  position: fixed; translate: -50% 0; width: max-content; max-width: var(--pie-tip-width);
+  padding: 6px 12px; border: 1px solid var(--control); border-radius: 12px;
+  background: var(--raised); text-align: center; word-break: keep-all; pointer-events: none;
+}
+#pie-tip b { display: block; font-size: 17px; line-height: 1.3; }
+#pie-tip span { color: var(--sub); font-size: 14px; }
+#pie-shut {
+  position: absolute; left: 50%; top: 50%; translate: -50% -50%;
+  width: max(44px, 19%); aspect-ratio: 1; min-height: 44px; min-width: 44px; padding: 0; border-radius: 50%;
+}
+#pie-shut svg { width: 22px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; vertical-align: middle; }
+@media (prefers-reduced-motion: reduce) {
+  #pie-hold { animation: none; opacity: .8; }
+  #pie-menu { animation: none; }
+}

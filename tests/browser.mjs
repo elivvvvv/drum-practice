@@ -7074,9 +7074,11 @@ async function chartSong() {
       const canvas = document.querySelector('#drill-score canvas');
       canvas.scrollIntoView({ block: 'start' });
       const box = canvas.getBoundingClientRect();
+      // 전화의 축소된 악보에서도 7px 탭 범위를 벗어나는 획을 그린다.
+      const radius = Math.max(S, 5 * layout.width / box.width);
       return Array.from({ length: 13 }, (_, i) => [
-        box.left + (left + LEADIN + 48 * (right - left - LEADIN - TAIL) / 96 + S * Math.cos(i / 12 * 2 * Math.PI)) * box.width / layout.width,
-        box.top + (row.top + (HEADS.snare + Math.sin(i / 12 * 2 * Math.PI)) * S) * box.height / layout.height]);
+        box.left + (left + LEADIN + 48 * (right - left - LEADIN - TAIL) / 96 + radius * Math.cos(i / 12 * 2 * Math.PI)) * box.width / layout.width,
+        box.top + (row.top + HEADS.snare * S + radius * Math.sin(i / 12 * 2 * Math.PI)) * box.height / layout.height]);
     })()`);
     const pen = (type, [x, y]) => send('Input.dispatchMouseEvent', {
       type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, pointerType: 'pen', force: .5,
@@ -8138,6 +8140,220 @@ async function pencil() {
   await practiceReady();
 }
 
+async function pencilPie() {
+  const title = '펜슬 원형 메뉴';
+  const pen = (type, [x, y]) => send('Input.dispatchMouseEvent', {
+    type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1,
+    clickCount: 1, pointerType: 'pen', force: type === 'mouseReleased' ? 0 : .5,
+  });
+  const key = async (key, windowsVirtualKeyCode) => {
+    for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, windowsVirtualKeyCode });
+  };
+  const openMenu = compareVisible('#pie-menu');
+  const hold = async (point, count, label) => {
+    await pen('mousePressed', point);
+    await until(compareVisible('#pie-hold'));
+    await until(openMenu);
+    assert.equal(await run("document.querySelectorAll('#pie-menu [data-n]').length"), count);
+    assert.match(await run("document.querySelector('#pie-menu').getAttribute('aria-label')"), label);
+  };
+  const stay = async (point) => {
+    await pen('mouseReleased', point);
+    await until(compareVisible('#pie-shut'));
+  };
+  const choose = async (n) => {
+    const cell = await run(`(() => {
+      const ring = document.querySelector('.pie-ring');
+      const angle = 2 * Math.PI * ${n} / ring.querySelectorAll('[data-n]').length - Math.PI / 2;
+      const p = new DOMPoint(98 * Math.cos(angle), 98 * Math.sin(angle)).matrixTransform(ring.getScreenCTM());
+      return [p.x, p.y];
+    })()`);
+    await pen('mousePressed', cell);
+    await pen('mouseReleased', cell);
+    await until(`!(${openMenu})`);
+  };
+  const at = (bars, bar, tick, y, options) => run(`(async () => {
+    const { layoutDrill, LEADIN, S, TAIL } = await import('./drill-score.js');
+    const bars = ${JSON.stringify(bars)}, options = ${JSON.stringify(options)};
+    const layout = layoutDrill({ meter: '4/4', bars }, {
+      chart: true, ...options, ...options.comparison && { compact: true, printed: [bars.length] },
+      ...options.comparison && bars.length <= 2 && { width: 56 * S * bars.length },
+    });
+    const rowIndex = Math.floor(${bar} / layout.per);
+    const row = layout.rows[rowIndex];
+    const { left, right } = row.bars[${bar} - (row.first ?? rowIndex * layout.per)];
+    const canvas = document.querySelector('#drill-score canvas');
+    const scroll = canvas.closest(options.comparison ? '.drill-paper' : '#drill-score');
+    for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+    const point = () => {
+      const box = canvas.getBoundingClientRect();
+      return [box.left + (left + LEADIN + ${tick} * (right - left - LEADIN - TAIL) / 96) * box.width / layout.width,
+        box.top + (row.top + ${y} * S) * box.height / layout.height];
+    };
+    const box = scroll.getBoundingClientRect(), [x, y] = point();
+    if (x < box.left + 6 || x > box.right - 6) scroll.scrollLeft += x - (box.left + box.width / 2);
+    if (y < box.top + 6 || y > box.bottom - 6) scroll.scrollTop += y - (box.top + box.height / 2);
+    await new Promise(requestAnimationFrame);
+    const p = point();
+    if (document.elementFromPoint(...p) !== canvas) throw new Error('펜슬로 누를 악보가 보이지 않아요: ' + p.join(', '));
+    return p;
+  })()`);
+  const bounds = async () => {
+    await run("Promise.all(document.querySelector('#pie-menu').getAnimations().map(({ finished }) => finished))");
+    const [ring, tip, shut] = await positions('#pie-menu', '#pie-tip', '#pie-shut');
+    for (const box of [ring, tip]) assert.ok(box.left >= 0 && box.right <= width && box.top >= 0 && box.bottom <= height, JSON.stringify(box));
+    assert.ok(shut.width >= 44 && shut.height >= 44);
+  };
+
+  await compareSong(title, true);
+  const before = await stored(title);
+  const rows = before.song.printed.pages[0];
+  const sheetPoint = (line, bar, tick, y) => at(rows[line].bars, bar, tick, y, { comparison: true });
+  await beginCompare();
+
+  const note = await sheetPoint(0, 1, 0, 1.5);
+  await hold(note, 6, /2마디.*음표/);
+  const up = [note[0], note[1] - 55];
+  await pen('mouseMoved', up);
+  await pen('mouseReleased', up);
+  await until(`!(${openMenu})`);
+  assert.equal(await run("document.querySelector('#drill-accent').getAttribute('aria-pressed')"), 'true');
+  await compareClick('#drill-undo');
+  await compareClick('#drill-next-note');
+  assert.equal(await run("document.querySelector('#drill-accent').getAttribute('aria-pressed')"), 'false');
+
+  const empty = await sheetPoint(0, 0, 48, 2);
+  await hold(empty, 6, /1마디 빈 곳/);
+  await stay(empty);
+  await bounds();
+  await choose(2);
+  assert.match(await text('#drill-note'), /1마디 · 2번째 · 스네어/);
+  await compareClick('#drill-undo');
+
+  const edge = await sheetPoint(0, 0, 0, -4);
+  await hold(edge, 4, /1마디 메뉴/);
+  await pen('mouseMoved', [edge[0] + 58, edge[1]]);
+  await pen('mouseMoved', edge);
+  await pen('mouseReleased', edge);
+  await until(`!(${openMenu})`);
+  assert.equal(await run("document.querySelector('#drill-save').disabled"), true, '가운데로 돌아오면 복사하지 않는다');
+
+  await hold(edge, 4, /1마디 메뉴/);
+  await stay(edge);
+  await bounds();
+  const close = await center('#pie-shut');
+  await pen('mousePressed', close);
+  await pen('mouseReleased', close);
+  await until(`!(${openMenu})`);
+
+  const second = await sheetPoint(0, 1, 0, -4);
+  await hold(second, 4, /2마디 메뉴/);
+  await stay(second);
+  await choose(2);
+  assert.match(await text('#drill-note'), /2마디 · 빈 자리/);
+  await compareClick('#drill-undo');
+
+  const last = await sheetPoint(0, 3, 0, -4);
+  await hold(last, 4, /4마디 메뉴/);
+  await stay(last);
+  assert.match(await run("document.querySelector('#pie-menu [data-n=\"1\"][aria-disabled=true]').getAttribute('aria-label')"), /다음 줄/);
+  await key('Escape', 27);
+  await until(`!(${openMenu})`);
+
+  await compareClick('#chart-next');
+  const rest = await sheetPoint(1, 0, 0, 2);
+  await hold(rest, 4, /5마디 메뉴/);
+  await stay(rest);
+  assert.equal(await run("document.querySelector('#pie-menu [data-n=\"1\"]').getAttribute('aria-disabled')"), 'true');
+  await key('Escape', 27);
+  await compareClick('#chart-next');
+  const newLine = await sheetPoint(2, 0, 0, 0.5);
+  await hold(newLine, 6, /8마디.*음표/);
+  await stay(newLine);
+  assert.equal(await run("document.querySelector('#pie-menu [data-n=\"5\"]').hasAttribute('aria-disabled')"), false);
+  await key('Escape', 27);
+  const firstOnLine = await sheetPoint(2, 0, 0, -4);
+  await hold(firstOnLine, 4, /8마디 메뉴/);
+  await stay(firstOnLine);
+  await choose(3);
+  assert.match(await text('#drill-note'), /8마디.*하이햇/);
+  await compareClick('#drill-undo');
+  await compareClick('#chart-prev');
+  await compareClick('#chart-prev');
+
+  const repeat = await sheetPoint(0, 1, 0, -4);
+  await hold(repeat, 4, /2마디 메뉴/);
+  await stay(repeat);
+  await choose(0);
+  await until("document.querySelector('#chart-edit-state').textContent.includes('바로 저장')");
+  const marked = (await stored(title)).song.loop.weak;
+  assert.ok(marked.length > before.song.loop.weak.length, '음표 저장 전에 약한 마디가 저장된다');
+
+  const repeatNote = await sheetPoint(0, 1, 0, 1.5);
+  await hold(repeatNote, 6, /2마디.*음표/);
+  await stay(repeatNote);
+  await key('ArrowRight', 39);
+  await key('ArrowRight', 39);
+  await key(' ', 32);
+  await until(`!(${openMenu})`);
+  assert.equal(await run("document.querySelector('#drill-flam').getAttribute('aria-pressed')"), 'true');
+  await compareClick('#drill-save');
+  await practiceReady();
+  await until("document.querySelector('#sheet [data-num=\"2\"].is-weak')", '연습 화면의 2마디에 약한 표시');
+  const after = await stored(title);
+  assert.deepEqual(after.song.loop.weak, marked);
+  assert.equal(after.song.printed.pages[0][0].bars[1].notes[0].flam, true);
+  await beginCompare();
+  const reopened = await sheetPoint(0, 1, 0, -4);
+  await hold(reopened, 4, /2마디 메뉴/);
+  await stay(reopened);
+  assert.equal(await run("document.querySelector('#pie-menu [data-n=\"0\"]').getAttribute('aria-checked')"), 'true');
+  await key('Escape', 27);
+
+  for (const dense of [false, true]) {
+    const chartTitle = `펜슬 채보 ${dense ? '빽빽한 쪽' : '보통 쪽'}`;
+    const bars = await run(`(async () => {
+      const { chartBundle, readChart, renderChartPages } = await import('./chart.js');
+      const repo = await (await import('./db.js')).openRepo();
+      const newId = () => crypto.randomUUID();
+      const chart = readChart({ meter: '4/4', bpm: 120, bars: Array.from({ length: 4 }, (_, i) => ({
+        start: i * 2, beats: [0, .5, 1, 1.5, 2].map((beat) => i * 2 + beat),
+        notes: [{ tick: 0, dur: 96, on: ['kick'], seen: true }],
+      })) });
+      chart.title = ${JSON.stringify(chartTitle)};
+      chart.pages = [{ first: 0, count: 4, per: 4, dense: ${dense} }];
+      const pages = await renderChartPages(chart, newId);
+      const media = { id: newId(), mime: 'audio/wav', blob: makeSound(10).slice(0, undefined, 'audio/wav') };
+      await repo.addAll([chartBundle({ id: newId(), chart, title: chart.title, pages, media, duration: 10, newId })]);
+      return chart.bars;
+    })()`);
+    await open();
+    await openSong(chartTitle);
+    await practiceReady();
+    await compareClick('#open-fix');
+    await compareClick('#fix-chart');
+    await until(compareVisible('#drill-score canvas'));
+    for (const [tick, y, count, label] of [[0, 3.5, 6, /음표/], [48, 2, 6, /빈 곳/], [0, -4, 4, /1마디 메뉴/]]) {
+      const point = await at(bars, 0, tick, y, { dense });
+      await hold(point, count, label);
+      await stay(point);
+      if (tick === 0 && y === 3.5) {
+        assert.match(await run("document.querySelector('#pie-menu [data-n=\"5\"][aria-disabled=true]').getAttribute('aria-label')"), /사진 악보/);
+      }
+      await key('Escape', 27);
+    }
+    // 실제 누름 도중 화면을 바꾸면 예약된 메뉴가 뜨지 않는다.
+    const point = await at(bars, 0, 0, 3.5, { dense });
+    await pen('mousePressed', point);
+    await compareClick('#drill-list-back');
+    await pen('mouseReleased', point);
+    await practiceReady();
+    await wait(450);
+    assert.equal(await run(openMenu), false);
+    assert.equal(await run(compareVisible('#pie-hold')), false);
+  }
+}
+
 async function compareBackdropClick() {
   await settled();
   await mouse('mousePressed', [1, 1]);
@@ -9180,7 +9396,7 @@ try {
   await resize(width, height);
   await open();
   await touchSettings();
-  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, jumpPreview, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, negativeFirst, holdBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, barMenu, weakParts, weakDrag, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, chainSettings, searchAndReplace, printedSong, compare, pencil, compareRead, marks, noAudio, photoRedraw, v71cFirstBeat, v71cTimingEdits, B, B2].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+  for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, jumpPreview, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, negativeFirst, holdBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, barMenu, weakParts, weakDrag, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, chainSettings, searchAndReplace, printedSong, compare, pencil, pencilPie, compareRead, marks, noAudio, photoRedraw, v71cFirstBeat, v71cTimingEdits, B, B2].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
     await part();
     console.log(`${view} ${part.name} 통과`);
   }

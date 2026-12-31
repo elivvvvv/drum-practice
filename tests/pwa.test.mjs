@@ -92,8 +92,8 @@ test('하위 경로에서 시작 URL, 아이콘, 앱의 모든 자산을 찾고 
 test('캐시가 갱신되면 이 설치 경로의 이전 버전만 삭제한다', async () => {
   const { handlers, caches } = await worker();
   const [current] = caches.keys();
-  assert.equal(current, 'drum-practice:/drum/:v92');
-  const previous = 'drum-practice:/drum/:v91';
+  assert.equal(current, 'drum-practice:/drum/:v93');
+  const previous = 'drum-practice:/drum/:v92';
   caches.set(previous, {});
   const otherScope = 'drum-practice:/other/:v1';
   caches.set(otherScope, {});
@@ -143,14 +143,17 @@ test('홈 화면 앱에서 영구 저장이 거절되면 한국어로 안내한�
   });
   globalThis.document = {
     addEventListener() {},
+    getElementById(id) { return this.querySelector(`#${id}`); },
     querySelectorAll: () => [],
     querySelector(selector) {
       if (!nodes.has(selector)) nodes.set(selector, { addEventListener() {}, querySelector: () => null });
       return nodes.get(selector);
     },
   };
+  globalThis.window = { addEventListener() {} };
   t.after(() => {
     delete globalThis.document;
+    delete globalThis.window;
     if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
     else delete globalThis.navigator;
   });

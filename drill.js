@@ -112,6 +112,19 @@ export const setNote = (drill, bar, tick, patch) => change(drill, bar, (notes) =
 });
 export const removeNote = (drill, bar, tick) => change(drill, bar, (notes) => notes.filter((note) => note.tick !== tick));
 
+// 마디의 자리와 기호는 두고 음표만 바꾼다. source가 없으면 음표를 비운다.
+export function replaceBarNotes(drill, bar, source, from) {
+  const regular = (item) => item && !item.symbol && (item.span ?? 1) === 1;
+  const target = drill.bars[bar];
+  const original = source?.bars[from];
+  if (!regular(target) || (source && (!regular(original) || source.meter !== drill.meter))) return drill;
+  const linked = drill.bars.filter(({ src }) => src === target.src);
+  if (!linked.every(regular) || (source ? source === drill && original.src === target.src : linked.every(({ notes }) => !notes.length))) return drill;
+  return change(drill, bar, () => (original?.notes ?? []).map((note, i) => ({
+    ...note, on: [...note.on], ...!i && note.tie && { tie: undefined },
+  })));
+}
+
 // 쉼만 있는 박도 다시 나눌 수 있게 틱으로 박을 고른다. x/8의 점4분음표는 8로 나눠지지 않는다.
 export const SPLITS = [1, 2, 3, 4, 6, 8];
 export function splitBeat(drill, bar, tick, n) {

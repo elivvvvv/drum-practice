@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { validateBundle } from '../db.js';
-import { barTicks, beatsOf, confirmBars, drillBundle, dropBar, LEAD, METERS, readDrills, removeNote, reviewBars, setNote, splitBeat, readBar } from '../drill.js';
+import { barTicks, beatsOf, confirmBars, drillBundle, dropBar, LEAD, METERS, readDrills, removeNote, replaceBarNotes, reviewBars, setNote, splitBeat, readBar } from '../drill.js';
 import { HEADS, layoutDrill, noteAt, pieces } from '../drill-score.js';
 import { renderDrill, wavOf, RATE } from '../drill-sound.js';
 import { barsForRange } from '../timing.js';
@@ -10,6 +10,37 @@ const note = (tick, dur, on = ['snare'], extra = {}) => ({ tick, dur, on, hand: 
 // 한 마디를 같은 간격으로 채운다.
 const even = (step, meter = '4/4', extra = () => ({})) => ({ notes: Array.from({ length: barTicks(meter) / step }, (_, i) => note(i * step, step, ['snare'], extra(i))) });
 const read = (bars, extra = {}) => readDrills({ drills: [{ title: '싱글', bpm: 90, meter: '4/4', unsure: '', bars, ...extra }] }).drills[0];
+
+test('마디 복사와 비우기는 연결된 마디를 함께 고치고 채보에 수동 편집 표시를 남긴다', () => {
+  const target = { src: 1, start: 3, notes: [note(0, 96)], issue: '원본을 확인해 주세요' };
+  const source = { src: 0, notes: [note(0, 24, ['kick'], { seen: false }), note(24, 72, ['kick'], { tie: true })] };
+  const drill = { meter: '4/4', pages: [], bars: [source, target, { ...target, start: 5 }] };
+  const copied = replaceBarNotes(drill, 1, drill, 0);
+  assert.equal(copied.bars[0], source);
+  for (const [i, bar] of copied.bars.slice(1).entries()) {
+    assert.deepEqual(bar, { ...drill.bars[i + 1], notes: source.notes, manual: true });
+    assert.notEqual(bar.notes[0].on, source.notes[0].on);
+  }
+  assert.deepEqual(replaceBarNotes(copied, 2).bars, [source, ...copied.bars.slice(1).map((bar) => ({ ...bar, notes: [] }))]);
+  assert.equal(target.notes.length, 1);
+});
+
+test('앞 줄 음표를 복사하고, 마디 밖에서 시작한 붙임줄과 기호는 옮기지 않는다', () => {
+  const drill = { meter: '4/4', bars: [
+    { src: 0, span: 1, notes: [], signs: [{ kind: 'start' }] },
+    { src: 1, span: 2, symbol: 'rest', notes: [] },
+    { src: 2, span: 1, symbol: 'same', notes: [] },
+  ] };
+  const source = { meter: '4/4', bars: [{ src: 0, span: 1, notes: [note(0, 96, ['ride'], { tie: true })] }] };
+  const copied = replaceBarNotes(drill, 0, source, 0);
+  assert.deepEqual(copied.bars[0], { ...drill.bars[0], notes: [note(0, 96, ['ride'], { tie: undefined })] });
+  assert.equal(replaceBarNotes(drill, 0), drill);
+  assert.equal(replaceBarNotes(drill, 1, source, 0), drill);
+  assert.equal(replaceBarNotes(drill, 2, source, 0), drill);
+  assert.equal(replaceBarNotes(drill, 0, drill, 1), drill);
+  assert.equal(replaceBarNotes(drill, 0, { ...source, meter: '3/4' }, 0), drill);
+  assert.equal(replaceBarNotes(drill, 0, source, 1), drill);
+});
 
 test('모든 박자표의 마디 길이와 박 수', () => {
   assert.deepEqual(METERS.map(barTicks), [48, 72, 96, 120, 72, 108, 144]);
@@ -211,4 +242,13 @@ test('붙임줄은 읽고, 고치고, 저장해도 남고 한 번 치는 음의 
   const drill = { meter: '4/4', bars: [{ src: 0, notes }] };
   assert.equal(setNote(drill, 0, 36, { accent: true }).bars[0].notes[1].tie, true);
   assert.equal(JSON.parse(JSON.stringify(setNote(drill, 0, 36, { tie: undefined }))).bars[0].notes[1].tie, undefined);
+});
+
+test('사진 수정 되돌리기는 비운 마디에 옛 음표를 섞지 않는다', async () => {
+  const { undoChartFix } = await import('../chart.js');
+  const note = (tick, on) => ({ tick, on: [on] });
+  const before = { notes: [note(0, 'snare'), note(24, 'snare')] };
+  const after = { notes: [note(0, 'kick')] };
+  const chart = { bars: [{ notes: [] }] };
+  assert.deepEqual(undoChartFix(chart, [{ at: 0, before, after }]).bars[0].notes, []);
 });
