@@ -711,6 +711,7 @@ export function createPlayer(video, { onTime, onCount, onLead, onRate, onStart, 
     },
     setSound(id) {
       chosen.sound = id;
+      counter?.setSound(id).catch(() => {}); // 들어가는 중에 바꿔도 남은 박부터 새 소리.
       return metronome.setSound(id);
     },
     setLevels(level) {

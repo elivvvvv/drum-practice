@@ -4345,6 +4345,17 @@ async function mixing() {
   await until('sounds.some(({ on }) => on)', '크기를 들려준다');
   await wait(600);
   near(await run('sounds.filter(({ on }) => on).map(({ out }) => out.gain.value)'), [clicks / Math.max(1, music + clicks)], 0.01);
+  // [메트로놈 최대]는 막대를 끝에 잠그고, 끄면 원래 값으로 돌아온다.
+  const toggleMax = async () => {
+    await run(`document.querySelector('#click-max').scrollIntoView({ block: 'center' })`);
+    await tap('#click-max');
+    await run(`document.querySelector('#click-body').scrollTop = 0`);
+  };
+  await toggleMax();
+  assert.deepEqual(await run(`[document.querySelector('#mix-click').disabled, document.querySelector('#mix-click').valueAsNumber]`), [true, 1]);
+  await check('메트로놈 최대와 함께');
+  await toggleMax();
+  assert.deepEqual(await values(), [music, clicks]);
   await tap('#close-click');
   // 다시 열어도 기억하고, 망가진 값이면 원래 크기로 듣는다.
   const reopen = async (change) => {

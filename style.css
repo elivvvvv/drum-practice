@@ -797,6 +797,8 @@ body:has(#click-dialog[open]:not(.practice)) .bottom-nav {
 #click-dots.accent .on:first-child { background: var(--red); }
 #click-sounds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 #click-sounds button { min-width: 0; padding-inline: 4px; font-size: 15px; }
+#click-sounds { margin-bottom: 8px; }
+#click-mix label:has(input:disabled) { opacity: 0.5; }
 @media (min-width: 620px) {
   #click-dialog { width: 560px; }
   #click-dialog { --top: max(20px, var(--inset-top), 50dvh - 330px); }
@@ -891,7 +893,7 @@ body:has(#click-dialog[open]:not(.practice)) .bottom-nav {
   #click-dialog:not(.practice) { width: min(800px, 100% - 40px); }
   #click-dialog:not(.practice) #click-body { grid-template: auto auto auto 1fr auto / minmax(0, 1fr) minmax(0, 1fr); gap: 16px 32px; }
   #click-dialog:not(.practice) #click-options { grid-area: 1 / 2; }
-  #click-dialog:not(.practice) #click-delay-options { grid-area: 1 / 2; align-self: start; margin-top: 168px; } /* 소리 버튼 바로 아래 */
+  #click-dialog:not(.practice) #click-delay-options { grid-area: 1 / 2; align-self: start; margin-top: 148px; } /* 소리 버튼과 [메트로놈 최대] 바로 아래 */
   .scan-body { grid-template-columns: minmax(0, 1fr) minmax(0, 28%); }
   .scan-controls { align-self: center; }
 }

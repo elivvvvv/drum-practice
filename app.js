@@ -5549,7 +5549,8 @@ function renderClick() {
   const mixing = mode === 'mixed' && !unavailable;
   $('#click-mix').hidden = !mixing;
   $('#click-mode [data-mode="mixed"]').disabled = Boolean(unavailable);
-  const why = unavailable || (mixing ? '' : '[함께]를 고르면 음악과 메트로놈 소리 크기를 따로 바꿀 수 있습니다.');
+  const why = unavailable || (!mixing ? '[함께]를 고르면 음악과 메트로놈 소리 크기를 따로 바꿀 수 있습니다.'
+    : click.max ? '[메트로놈 최대]를 끄면 메트로놈 소리 크기를 바꿀 수 있습니다.' : '');
   if ($('#click-why').textContent !== why) showStatus($('#click-why'), why); // 그대로면 다시 읽어 주지 않는다.
   for (const [id, key] of mixBars) {
     const full = key === 'click' && click.max; // [최대]는 막대와 상관없이 끝까지 낸다.
