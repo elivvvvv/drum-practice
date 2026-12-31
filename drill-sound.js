@@ -11,6 +11,7 @@ const VOICES = {
   rim: [0.04, 1700, 1700, 0.7, 0.1],
   hihat: [0.05, 0, 0, 0, 0.45],
   hihat_open: [0.35, 0, 0, 0, 0.4],
+  hihat_half: [0.16, 0, 0, 0, 0.43],
   hihat_pedal: [0.03, 0, 0, 0, 0.35],
   ride: [0.5, 3100, 3100, 0.12, 0.2],
   crash: [1.2, 0, 0, 0, 0.5],
@@ -18,7 +19,7 @@ const VOICES = {
   tom2: [0.24, 150, 128, 0.9, 0.05],
   floor: [0.28, 100, 80, 0.9, 0.05],
 };
-const HIGH = new Set(['hihat', 'hihat_open', 'hihat_pedal', 'ride', 'crash']);
+const HIGH = new Set(['hihat', 'hihat_open', 'hihat_half', 'hihat_pedal', 'ride', 'crash']);
 
 function add(out, at, name, gain) {
   const [length, from, to, tone, noise] = VOICES[name];

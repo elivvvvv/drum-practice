@@ -3,7 +3,7 @@ import { soundSide } from './exercises.js';
 import { buildBars, endSec, timeLines } from './timing.js';
 
 export const METERS = ['2/4', '3/4', '4/4', '5/4', '6/8', '9/8', '12/8'];
-export const INSTRUMENTS = ['kick', 'snare', 'rim', 'hihat', 'hihat_open', 'hihat_pedal', 'ride', 'crash', 'tom1', 'tom2', 'floor'];
+export const INSTRUMENTS = ['kick', 'snare', 'rim', 'hihat', 'hihat_open', 'hihat_half', 'hihat_pedal', 'ride', 'crash', 'tom1', 'tom2', 'floor'];
 export const HANDS = ['R', 'L', 'B', ''];
 export const MAX_DRILLS = 16;
 export const MAX_BARS = 8;
@@ -104,12 +104,26 @@ const change = (drill, bar, edit) => {
   return { ...drill, bars: drill.bars.map((item) => (item.src === src ? { ...item, notes: edit(item.notes), ...drill.pages && { manual: true } } : item)) };
 };
 
-export const setNote = (drill, bar, tick, patch) => change(drill, bar, (notes) => {
-  if (patch.on?.length && !notes.some((note) => note.tick === tick)) {
-    return [...notes, { tick, hand: '', accent: false, flam: false, ...patch, seen: true }].sort((a, b) => a.tick - b.tick);
-  }
-  return notes.map((note) => note.tick === tick ? { ...note, seen: true, ...patch } : note);
-});
+// 손으로 치는 하이햇은 닫힘·열림·하프오픈 중 하나다. 새로 넣은 것이 앞의 것을 밀어낸다.
+export const HATS = ['hihat', 'hihat_open', 'hihat_half'];
+const isHatMark = ({ kind }) => ['open', 'half', 'closed'].includes(kind);
+export function setNote(drill, bar, tick, patch) {
+  const before = drill.bars[bar].notes.find((note) => note.tick === tick)?.on ?? [];
+  const added = patch.on?.findLast((name) => HATS.includes(name) && !before.includes(name));
+  const on = added ? patch.on.filter((name) => name === added || !HATS.includes(name)) : patch.on;
+  const next = change(drill, bar, (notes) => {
+    if (on?.length && !notes.some((note) => note.tick === tick)) {
+      return [...notes, { tick, hand: '', accent: false, flam: false, ...patch, on, seen: true }].sort((a, b) => a.tick - b.tick);
+    }
+    return notes.map((note) => note.tick === tick ? { ...note, seen: true, ...patch, ...on && { on } } : note);
+  });
+  if (!on || HATS.every((name) => on.includes(name) === before.includes(name))) return next;
+  // 그 자리에 인쇄에서 읽은 o·ø·+ 표시가 남으면 고친 음표 대신 그 표시가 보인다.
+  const { src } = drill.bars[bar];
+  return { ...next, bars: next.bars.map((item) => item.src === src && item.marks
+    ? { ...item, marks: item.marks.filter((mark) => mark.tick !== tick || !isHatMark(mark)) }
+    : item) };
+}
 export const removeNote = (drill, bar, tick) => change(drill, bar, (notes) => notes.filter((note) => note.tick !== tick));
 
 // 마디의 자리와 기호는 두고 음표만 바꾼다. source가 없으면 음표를 비운다.
@@ -120,9 +134,14 @@ export function replaceBarNotes(drill, bar, source, from) {
   if (!regular(target) || (source && (!regular(original) || source.meter !== drill.meter))) return drill;
   const linked = drill.bars.filter(({ src }) => src === target.src);
   if (!linked.every(regular) || (source ? source === drill && original.src === target.src : linked.every(({ notes }) => !notes.length))) return drill;
-  return change(drill, bar, () => (original?.notes ?? []).map((note, i) => ({
+  const next = change(drill, bar, () => (original?.notes ?? []).map((note, i) => ({
     ...note, on: [...note.on], ...!i && note.tie && { tie: undefined },
   })));
+  // 하이햇 o·ø·+ 표시는 음표를 따라간다. 받는 마디에 옛 표시가 남으면 복사한 소리와 어긋난다.
+  const hats = (original?.marks ?? []).filter(isHatMark);
+  return { ...next, bars: next.bars.map((item) => item.src === target.src && (item.marks || hats.length)
+    ? { ...item, marks: [...(item.marks ?? []).filter((mark) => !isHatMark(mark)), ...hats] }
+    : item) };
 }
 
 // 쉼만 있는 박도 다시 나눌 수 있게 틱으로 박을 고른다. x/8의 점4분음표는 8로 나눠지지 않는다.

@@ -226,7 +226,7 @@ fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .drill-wrap [aria-pressed='true'] { border-color: var(--blue); background: var(--selected); box-shadow: inset 0 0 0 1px var(--blue); }
 #drill-drums {
   display: grid; grid-template-columns: repeat(4, minmax(44px, 1fr));
-  grid-template-areas: "crash tom1 tom2 ride" "hat snare . floor" "open rim kick floor" "pedal . kick .";
+  grid-template-areas: "crash tom1 tom2 ride" "hat snare . floor" "open rim kick floor" "pedal half kick .";
   gap: 8px; align-items: stretch;
   padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--inset);
 }
@@ -248,6 +248,7 @@ fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 #drill-drums [data-drum="ride"] { grid-area: ride; --piece-height: 54px; align-self: start; }
 #drill-drums [data-drum="hihat"] { grid-area: hat; }
 #drill-drums [data-drum="hihat_open"] { grid-area: open; }
+#drill-drums [data-drum="hihat_half"] { grid-area: half; }
 #drill-drums [data-drum="hihat_pedal"] { grid-area: pedal; }
 #drill-drums [data-drum="snare"] { grid-area: snare; --piece-height: 30px; }
 #drill-drums [data-drum="rim"] { grid-area: rim; }

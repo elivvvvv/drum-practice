@@ -252,3 +252,25 @@ test('사진 수정 되돌리기는 비운 마디에 옛 음표를 섞지 않는
   const chart = { bars: [{ notes: [] }] };
   assert.deepEqual(undoChartFix(chart, [{ at: 0, before, after }]).bars[0].notes, []);
 });
+
+test('손 하이햇은 하나만 남고, 바꾼 자리의 인쇄 표시는 지운다', async () => {
+  const { setNote } = await import('../drill.js');
+  const note = { tick: 0, on: ['kick', 'hihat'], hand: '', accent: true, flam: false, seen: true };
+  const drill = { meter: '4/4', bars: [{ src: 0, notes: [note], marks: [{ kind: 'open', tick: 0 }, { kind: 'open', tick: 24 }, { kind: 'text', tick: 0 }] }] };
+  const half = setNote(drill, 0, 0, { on: ['kick', 'hihat', 'hihat_half'] });
+  assert.deepEqual(half.bars[0].notes[0].on, ['kick', 'hihat_half']);
+  assert.equal(half.bars[0].notes[0].accent, true);
+  assert.deepEqual(half.bars[0].marks, [{ kind: 'open', tick: 24 }, { kind: 'text', tick: 0 }]);
+  assert.deepEqual(setNote(half, 0, 0, { on: ['kick', 'hihat_half', 'hihat'] }).bars[0].notes[0].on, ['kick', 'hihat']);
+  assert.equal(setNote(drill, 0, 0, { accent: false }).bars[0].marks.length, 3);
+});
+
+test('마디를 복사하면 받는 마디의 옛 하이햇 표시가 남지 않는다', async () => {
+  const { replaceBarNotes } = await import('../drill.js');
+  const note = { tick: 0, on: ['hihat_half'], hand: '', accent: false, flam: false, seen: true };
+  const drill = { meter: '4/4', bars: [
+    { src: 0, notes: [note] },
+    { src: 1, notes: [], marks: [{ kind: 'open', tick: 0 }, { kind: 'text', tick: 0 }] },
+  ] };
+  assert.deepEqual(replaceBarNotes(drill, 1, drill, 0).bars[1].marks, [{ kind: 'text', tick: 0 }]);
+});

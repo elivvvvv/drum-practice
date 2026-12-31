@@ -9,10 +9,10 @@ export const TAIL = 0.8 * S; // 마지막 16분음표 뒤, 마디줄 앞
 // 첫 줄은 박자표만큼 더 들어간다.
 const starts = (row) => (row ? 1.9 : 4.9) * S;
 // 맨 윗줄에서 잰 음표 머리 높이(S)
-export const HEADS = { crash: -0.6, hihat: -0.6, hihat_open: -0.6, ride: -1.1, tom1: 0.5, tom2: 1, snare: 1.5, rim: 1.5, floor: 2.5, kick: 3.5, hihat_pedal: 4.5 };
+export const HEADS = { crash: -0.6, hihat: -0.6, hihat_open: -0.6, hihat_half: -0.6, ride: -1.1, tom1: 0.5, tom2: 1, snare: 1.5, rim: 1.5, floor: 2.5, kick: 3.5, hihat_pedal: 4.5 };
 const HAT_GLYPHS = { open: 'o', half: 'ø', closed: '+' };
 const PRINTED_HAND_SIZE = 1.7;
-const CROSS = new Set(['crash', 'hihat', 'hihat_open', 'hihat_pedal', 'ride', 'rim']);
+const CROSS = new Set(['crash', 'hihat', 'hihat_open', 'hihat_half', 'hihat_pedal', 'ride', 'rim']);
 const FLAGS = { 18: 1, 12: 1, 8: 1, 9: 2, 6: 2, 4: 2, 3: 3, 2: 3 };
 const DOTTED = new Set([72, 36, 18, 9]);
 const BINARY = [36, 24, 18, 12, 9, 6, 3];
@@ -149,7 +149,7 @@ export function layoutDrill(drill, { width = WIDTH, compact = false, per: fixed,
         }));
         const flagged = items.filter((item) => FLAGS[item.len]);
         const triplet = members.some((event) => event.triplet);
-        const open = list.some((event) => event.note?.on.includes('hihat_open'));
+        const open = list.some((event) => event.note?.on.some((name) => name === 'hihat_open' || name === 'hihat_half'));
         const beamAt = (set) => Math.min(...set.flatMap((item) => item.heads.map((head) => head.y))) - 3.3 * S;
         const shared = flagged.length > 1 ? beamAt(flagged) : null;
         for (const item of items) {
@@ -163,7 +163,7 @@ export function layoutDrill(drill, { width = WIDTH, compact = false, per: fixed,
             cursor -= tall * S;
           };
           if (accent) put('>', 0.9);
-          const hat = hats.get(item.tick) ?? (on.includes('hihat_open') ? 'o'
+          const hat = hats.get(item.tick) ?? (on.includes('hihat_half') ? 'ø' : on.includes('hihat_open') ? 'o'
             : !printedMarks && open && on.includes('hihat') ? '+' : '');
           if (hat) put(hat, printed ? 1.55 : dense ? 1 : 1.2);
           if (showHands) for (const letter of hand === 'B' ? ['L', 'R'] : hand ? [hand] : []) put(letter, printed ? PRINTED_HAND_SIZE : dense ? 1.15 : 1.7);

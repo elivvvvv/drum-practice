@@ -135,7 +135,7 @@ test('함께 고른 악기를 다시 읽을 수 있고 같은 곡·마디의 기
   bundle.song.loop = { ...loop, weak: [{ page: 0, x: x + w / 2, y: y + h / 2 }] };
   const changed = structuredClone(bundle.song.printed);
   const row = changed.pages[0][0];
-  const on = ['kick', 'rim', 'hihat', 'hihat_open', 'hihat_pedal'];
+  const on = ['kick', 'rim', 'hihat_half', 'hihat_pedal'];
   row.bars = setNote({ bars: row.bars }, 0, 0, { on }).bars;
   const updated = replaceSheetPages(bundle, changed, pages.map(({ id }) => assets(id + '-new', 'image/png')));
   validateBundle(updated);

@@ -7852,9 +7852,11 @@ async function B() {
     return { id: button.dataset.drum, label: button.innerText.trim(), large: width >= 44 && height >= 44,
       icon: Boolean(button.querySelector('svg')) };
   })`);
-  assert.equal(drums.length, 11);
+  assert.equal(drums.length, 12);
   assert.ok(drums.every(({ label, large, icon }) => label && large && icon));
-  const choices = ['hihat', 'hihat_open', 'hihat_pedal', 'rim'];
+  const choices = ['hihat_half', 'hihat_pedal', 'rim'];
+  // 손 하이햇은 하나만 남는다.
+  await tap('#drill-drums [data-drum="hihat_open"]');
   for (const drum of choices) await tap(`#drill-drums [data-drum="${drum}"]`);
   assert.deepEqual(await run(`[...document.querySelectorAll('#drill-drums [aria-pressed="true"]')].map(({ dataset }) => dataset.drum).sort()`),
     ['kick', ...choices].sort());
@@ -7897,7 +7899,7 @@ async function B2() {
       reachable: button.contains(document.elementFromPoint(left + width / 2, top + height / 2)) }];
   }))`);
   const buttons = Object.values(pieces);
-  assert.equal(buttons.length, 11);
+  assert.equal(buttons.length, 12);
   for (const [i, a] of buttons.entries()) {
     assert.ok(a.width >= 44 && a.height >= 44 && a.legible && a.reachable);
     assert.ok(buttons.slice(i + 1).every((b) =>
@@ -8212,7 +8214,7 @@ async function pencilPie() {
   await beginCompare();
 
   const note = await sheetPoint(0, 1, 0, 1.5);
-  await hold(note, 6, /2마디.*음표/);
+  await hold(note, 7, /2마디.*음표/);
   const up = [note[0], note[1] - 55];
   await pen('mouseMoved', up);
   await pen('mouseReleased', up);
@@ -8222,8 +8224,27 @@ async function pencilPie() {
   await compareClick('#drill-next-note');
   assert.equal(await run("document.querySelector('#drill-accent').getAttribute('aria-pressed')"), 'false');
 
+  await hold(note, 7, /2마디.*음표/);
+  await stay(note);
+  await choose(6);
+  assert.match(await text('#drill-note'), /2마디 · 1번째 · .*하프오픈/);
+  assert.doesNotMatch(await text('#drill-note'), /[+]하이햇|열린 하이햇/);
+  await compareClick('#drill-undo');
+
+  // 7px이 안 되는 짧은 사선도 하이햇이다.
+  const [sx, sy] = await sheetPoint(0, 0, 48, -0.4);
+  const [, high] = await sheetPoint(0, 0, 48, -1);
+  const rise = sy - high;
+  assert.ok(rise * Math.hypot(1, 0.6) < 7, `시험 획이 7px보다 길어요: ${rise}`);
+  await pen('mousePressed', [sx, sy]);
+  await pen('mouseMoved', [sx + rise * 0.3, sy - rise / 2]);
+  await pen('mouseReleased', [sx + rise * 0.6, sy - rise]);
+  await until("!document.querySelector('#drill-save').disabled");
+  assert.match(await text('#drill-note'), /1마디 · .*하이햇/);
+  await compareClick('#drill-undo');
+
   const empty = await sheetPoint(0, 0, 48, 2);
-  await hold(empty, 6, /1마디 빈 곳/);
+  await hold(empty, 7, /1마디 빈 곳/);
   await stay(empty);
   await bounds();
   await choose(2);
@@ -8268,7 +8289,7 @@ async function pencilPie() {
   await key('Escape', 27);
   await compareClick('#chart-next');
   const newLine = await sheetPoint(2, 0, 0, 0.5);
-  await hold(newLine, 6, /8마디.*음표/);
+  await hold(newLine, 7, /8마디.*음표/);
   await stay(newLine);
   assert.equal(await run("document.querySelector('#pie-menu [data-n=\"5\"]').hasAttribute('aria-disabled')"), false);
   await key('Escape', 27);
@@ -8290,7 +8311,7 @@ async function pencilPie() {
   assert.ok(marked.length > before.song.loop.weak.length, '음표 저장 전에 약한 마디가 저장된다');
 
   const repeatNote = await sheetPoint(0, 1, 0, 1.5);
-  await hold(repeatNote, 6, /2마디.*음표/);
+  await hold(repeatNote, 7, /2마디.*음표/);
   await stay(repeatNote);
   await key('ArrowRight', 39);
   await key('ArrowRight', 39);
@@ -8373,7 +8394,7 @@ async function pencilPie() {
     await compareClick('#open-fix');
     await compareClick('#fix-chart');
     await until(compareVisible('#drill-score canvas'));
-    for (const [tick, y, count, label] of [[0, 3.5, 6, /음표/], [48, 2, 6, /빈 곳/], [0, -4, 4, /1마디 메뉴/]]) {
+    for (const [tick, y, count, label] of [[0, 3.5, 7, /음표/], [48, 2, 7, /빈 곳/], [0, -4, 4, /1마디 메뉴/]]) {
       const point = await at(bars, 0, tick, y, { dense });
       await hold(point, count, label);
       await stay(point);

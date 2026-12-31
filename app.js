@@ -3,7 +3,7 @@ import { pack, rekey, unpack } from './backup.js';
 import { follow, steadyBpm } from './beat.js';
 import { applyChartFix, chartInkHistory, comparePrintedSheets, finishPrintedSheet, printedSheet, readSheetBatch, reflowChart, renderChartPages, renderSheetPages, replaceChartPages, replaceSheetPages, samePrintedNote, sheetBatches, sheetBundle, sheetIssues, sheetPageImages, sheetScore, undoChartFix, usePrintedReading } from './chart.js';
 import { MissingSourceError, openRepo } from './db.js';
-import { barTicks, beatsOf, beatTicks, confirmBars, drillBundle, dropBar, LEAD, readDrills, removeNote, replaceBarNotes, reviewBars, setNote, splitBeat, undoDrillEdit } from './drill.js';
+import { barTicks, beatsOf, beatTicks, confirmBars, drillBundle, dropBar, HATS, LEAD, readDrills, removeNote, replaceBarNotes, reviewBars, setNote, splitBeat, undoDrillEdit } from './drill.js';
 import { drawDrill, layoutDrill, noteAt, PRINTED_DURATIONS, printedTies, scoreBarAt, S } from './drill-score.js';
 import { classifyStroke, pencilInstrument, pencilPosition, rubbedHeads } from './pencil.js';
 import { pencilMenu } from './pie.js';
@@ -7243,6 +7243,9 @@ function pencilItems(target) {
     const tie = toggle('tie', ['앞 음과', '붙임줄'], item.tie, { tie: !item.tie || undefined });
     const tieReason = !chartEdit.sheet ? '사진 악보에서만 붙임줄을 넣을 수 있어요'
       : !mayTie(drill, bar, order, item) ? '이을 앞 음이 없어요' : '';
+    const half = item.on.includes('hihat_half');
+    // 끄면 음표가 사라지지 않게 닫힌 하이햇으로 되돌린다.
+    const halfOn = [...item.on.filter((name) => !HATS.includes(name)), half ? 'hihat' : 'hihat_half'];
     return [
       toggle('accent', ['세게 치기'], item.accent, { accent: !item.accent }),
       toggle('flam', ['작게 한 번', '먼저'], item.flam, { flam: !item.flam }, '작게 한 번 먼저 치기'),
@@ -7250,9 +7253,10 @@ function pencilItems(target) {
       { icon: 'remove', label: ['음표 빼기'], danger: true, tip: '음표 빼기', message: `${where} · 음표를 뺐어요` },
       toggle('L', ['왼손'], item.hand === 'L', { hand: item.hand === 'L' ? '' : 'L' }),
       tieReason ? { ...tie, off: true, tip: tieReason } : tie,
+      { ...toggle('half', ['하프오픈'], half, { on: halfOn }), drum: 'hihat_half' },
     ];
   }
-  if (kind === 'empty') return ['crash', 'ride', 'snare', 'kick', 'hihat_open', 'hihat'].map((drum) => {
+  if (kind === 'empty') return ['crash', 'ride', 'snare', 'kick', 'hihat_half', 'hihat_open', 'hihat'].map((drum) => {
     const name = drumNames({ on: [drum] });
     const on = item?.on ?? [];
     const reason = symbol ? '마디 반복이나 묶음 쉼표에는 음표를 넣을 수 없어요'
@@ -7416,10 +7420,11 @@ for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) drillCa
     if (!finished) return pie.close();
     pie.drag(event.clientX, event.clientY);
     pie.release();
-  } else if (drawing) {
-    redrawPencil();
+  } else {
+    // 7px 안 되는 짧은 사선도 판독에 맡긴다. 누르기였으면 applyPencil이 그 자리를 고른다.
+    if (drawing) redrawPencil();
     if (finished) applyPencil(points);
-  } else if (finished) selectScoreAt(points[0]);
+  }
 });
 drillCanvas.addEventListener('contextmenu', (event) => event.preventDefault());
 for (const type of ['touchstart', 'touchmove']) drillCanvas.addEventListener(type, (event) => {
