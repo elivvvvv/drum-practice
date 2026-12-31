@@ -115,8 +115,8 @@ export const isCue = (mark, name) => mark.kind === 'text' && CUES[name].test(mar
 export const cuesIn = (bar, name, from = 0, to = Infinity) =>
   (bar.marks ?? []).filter((mark) => !mark.hidden && isCue(mark, name) && mark.tick >= from && mark.tick < to);
 const dropCues = (marks, found) => marks.flatMap((mark) => !found.includes(mark) ? [mark] : mark.added ? [] : [{ ...mark, hidden: true }]);
-const addCue = (marks, name, tick) => {
-  const old = marks.find((mark) => mark.hidden && mark.tick === tick && isCue(mark, name));
+const addCue = (marks, name, tick, to = tick + 1) => {
+  const old = marks.find((mark) => mark.hidden && mark.tick >= tick && mark.tick < to && isCue(mark, name));
   if (!old) return [...marks, { kind: 'text', text: name, tick, below: false, added: true }];
   const { hidden, ...shown } = old;
   return marks.map((mark) => (mark === old ? shown : mark));
@@ -126,7 +126,7 @@ export function toggleCue(drill, bar, name, from = 0, to = Infinity) {
   return { ...drill, bars: drill.bars.map((item) => {
     if (item.src !== src) return item;
     const found = cuesIn(item, name, from, to);
-    const marks = found.length ? dropCues(item.marks, found) : addCue(item.marks ?? [], name, from);
+    const marks = found.length ? dropCues(item.marks, found) : addCue(item.marks ?? [], name, from, to);
     return { ...item, marks };
   }), ...drill.pages && { manual: true } };
 }
@@ -147,7 +147,14 @@ export function setNote(drill, bar, tick, patch) {
     ? { ...item, marks: item.marks.filter((mark) => mark.tick !== tick || !isHatMark(mark)) }
     : item) };
 }
-export const removeNote = (drill, bar, tick) => change(drill, bar, (notes) => notes.filter((note) => note.tick !== tick));
+// 뺀 음표의 뮤트는 함께 끈다. 남으면 보이지 않는 음표 대신 앞에서 울리던 심벌을 끊는다.
+export function removeNote(drill, bar, tick) {
+  const next = change(drill, bar, (notes) => notes.filter((note) => note.tick !== tick));
+  const { src } = drill.bars[bar];
+  return { ...next, bars: next.bars.map((item) => item.src === src && item.marks
+    ? { ...item, marks: dropCues(item.marks, cuesIn(item, 'M', tick, tick + 1)) }
+    : item) };
+}
 
 // 마디의 자리와 기호는 두고 음표만 바꾼다. source가 없으면 음표를 비운다.
 export function replaceBarNotes(drill, bar, source, from) {
@@ -156,7 +163,7 @@ export function replaceBarNotes(drill, bar, source, from) {
   const original = source?.bars[from];
   if (!regular(target) || (source && (!regular(original) || source.meter !== drill.meter))) return drill;
   const linked = drill.bars.filter(({ src }) => src === target.src);
-  if (!linked.every(regular) || (source ? source === drill && original.src === target.src : linked.every(({ notes }) => !notes.length))) return drill;
+  if (!linked.every(regular) || (source ? source === drill && original.src === target.src : linked.every((item) => !item.notes.length && !cuesIn(item, 'M').length))) return drill;
   const next = change(drill, bar, () => (original?.notes ?? []).map((note, i) => ({
     ...note, on: [...note.on], ...!i && note.tie && { tie: undefined },
   })));

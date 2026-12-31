@@ -6910,7 +6910,7 @@ function renderReview() {
     const slot = name === 'M' ? cueSlot(drill, selected.bar, selected.tick) : [];
     $(id).hidden = !sheet;
     $(id).setAttribute('aria-pressed', String(cuesIn(picked, name, ...slot).length > 0));
-    $(id).disabled = name === 'M' && Boolean(picked.symbol);
+    $(id).disabled = name === 'M' && Boolean(picked.symbol) && !cuesIn(picked, name).length;
   }
   $('#sheet-tie').hidden = !sheet; // 붙임줄은 사진 악보에만 있다.
   $('#sheet-tie').setAttribute('aria-pressed', String(Boolean(note?.tie)));
@@ -7269,11 +7269,10 @@ function pencilWeakBar(drill, bar) {
   return { index: positions[0], positions, marked: positions.some((index) => picked.includes(index)) };
 }
 
-// 뮤트를 찾고 넣을 칸: 음표는 다음 음표 앞까지, 빈 곳은 그 쉼표 한 칸이다.
+// 뮤트를 찾고 넣을 칸: 그 음표나 쉼표의 길이만큼이다. 묶음 쉼표와 마디 반복은 마디 전체다.
 function cueSlot(drill, bar, tick) {
-  const { notes } = drill.bars[bar];
-  const order = notes.findIndex((note) => note.tick === tick);
-  if (order >= 0) return [tick, notes[order + 1]?.tick ?? barTicks(drill.meter)];
+  const { notes, symbol } = drill.bars[bar];
+  if (symbol) return [0, Infinity];
   const rest = pieces(notes, drill.meter, { printed: true }).find((event) => tick >= event.tick && tick < event.tick + event.len);
   return rest ? [rest.tick, rest.tick + rest.len] : [tick, tick + 1];
 }
@@ -7289,7 +7288,7 @@ function pencilItems(target) {
   const cue = (icon, name, label, from, to) => {
     const on = cuesIn(drill.bars[bar], name, from, to).length > 0;
     const reason = !chartEdit.sheet ? `사진 악보에서만 ${label} 표시를 넣을 수 있어요`
-      : symbol && name === 'M' ? '마디 반복이나 묶음 쉼표에는 뮤트를 넣을 수 없어요' : '';
+      : symbol && name === 'M' && !on ? '마디 반복이나 묶음 쉼표에는 뮤트를 넣을 수 없어요' : '';
     return { icon, label: [label], on, off: Boolean(reason), cue: { name, from, to },
       tip: reason || (on ? `${label} 표시 끄기` : `${label} 표시 넣기`), message: `${where} · ${label} 표시를 ${on ? '껐어요' : '넣었어요'}` };
   };
@@ -7345,6 +7344,7 @@ function pencilItems(target) {
       '다음 마디에 복사했어요', bar === drill.bars.length - 1 && (list[at + 1]
         ? `다음 마디는 다음 ${chartEdit.sheet ? '줄' : '쪽'}에 있어요` : '다음 마디가 없어요')),
     cue('break', 'Break', '브레이크'),
+    ...symbol && cuesIn(drill.bars[bar], 'M').length ? [mute()] : [],
     measure('remove', ['마디 비우기'], bar, null, null, '마디 비우기', `${where}를 비웠어요`),
     measure('before', ['앞 마디와', '똑같이'], bar, previous, fromBar, '앞 마디와 똑같이', `${where}를 앞 마디와 똑같이 했어요`,
       !previous && '앞 마디가 없어요'),
@@ -7534,7 +7534,7 @@ on('#drill-accent', 'click', () => editNote((note) => ({ accent: !note.accent })
 on('#drill-flam', 'click', () => editNote((note) => ({ flam: !note.flam })));
 on('#drill-mute', 'click', () => editDrill((drill) => {
   const { bar, tick } = drillWork.selected;
-  return drill.bars[bar].symbol ? drill : toggleCue(drill, bar, 'M', ...cueSlot(drill, bar, tick));
+  return drill.bars[bar].symbol && !cuesIn(drill.bars[bar], 'M').length ? drill : toggleCue(drill, bar, 'M', ...cueSlot(drill, bar, tick));
 }));
 on('#drill-break', 'click', () => editDrill((drill) => toggleCue(drill, drillWork.selected.bar, 'Break')));
 on('#sheet-tie', 'click', () => editNote((note) => ({ tie: !note.tie || undefined })));

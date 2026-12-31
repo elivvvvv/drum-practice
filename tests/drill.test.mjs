@@ -304,3 +304,13 @@ test('뮤트는 앞 마디에서 울리던 크래시까지 끊는다', () => {
   assert.equal(energy(muted, at + 0.05, at + 0.3), 0);
   assert.equal(energy(muted, LEAD + 1.5, at - 0.05), energy(drill, LEAD + 1.5, at - 0.05));
 });
+
+test('뮤트: 음표를 빼면 같이 꺼지고, ↓Break는 있던 자리에 다시 켜진다', () => {
+  const marks = [{ kind: 'text', text: 'M', tick: 0, below: false }, { kind: 'text', text: '↓Break', tick: 48, below: false }];
+  const drill = { meter: '4/4', bpm: 100, pages: 1, bars: [{ src: 0, span: 1, symbol: '', marks,
+    notes: [{ tick: 0, dur: 24, on: ['crash'], hand: '', accent: false, flam: false, seen: true }] }] };
+  const removed = removeNote(drill, 0, 0);
+  assert.equal(cuesIn(removed.bars[0], 'M').length, 0);
+  assert.equal(removed.bars[0].marks.length, 2);
+  assert.deepEqual(toggleCue(toggleCue(drill, 0, 'Break'), 0, 'Break').bars[0].marks, marks);
+});

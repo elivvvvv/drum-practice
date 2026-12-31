@@ -54,8 +54,9 @@ export function renderDrill(drill, bpm = drill.bpm) {
       const at = LEAD + struck * spt;
       const gain = (accent ? 0.8 : 0.5);
       // 뮤트는 울리던 심벌을 그 자리에서 끊는다. 같은 음표에 적혀 있으면 음길이만큼 울리고 끊는다.
-      const mute = mutes.find((point) => point >= struck);
-      const stop = mute === undefined ? Infinity : LEAD + (mute === struck ? struck + (dur ?? beatTicks(drill.meter) / 2) : mute) * spt;
+      const after = mutes.find((point) => point > struck) ?? Infinity;
+      const own = mutes.includes(struck) ? struck + (dur ?? beatTicks(drill.meter) / 2) : Infinity;
+      const stop = LEAD + Math.min(after, own) * spt;
       for (const name of on) {
         const end = CHOKED.has(name) ? stop : Infinity;
         add(out, at, name, gain, end);
