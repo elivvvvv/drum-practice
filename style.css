@@ -149,7 +149,7 @@ fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 #chain-status:empty { display: none; }
 #chain-pick, #chain-play { flex: 1; display: grid; gap: 6px; min-height: 0; min-width: 0; }
 #chain-pick { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
-#chain-play { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
+#chain-play { grid-template: auto minmax(0, 1fr) 2.25rem auto / minmax(0, 1fr); }
 #chain-pick-body, #chain-start { width: min(100%, 720px); justify-self: center; }
 #chain-pick-body { place-items: start stretch; align-content: start; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 4px; overflow-x: hidden; }
 #chain-controls { display: grid; gap: 8px; }
@@ -162,15 +162,35 @@ fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
   #chain-controls { grid-template-columns: auto minmax(0, 1fr); grid-auto-flow: column; align-items: center; }
 }
 #chain-info { display: flex; align-items: baseline; gap: 0 12px; flex-wrap: wrap; min-width: 0; }
-#chain-now, #chain-count-info { display: flex; gap: 4px; min-width: 0; max-width: 100%; font-weight: 700; color: var(--ink); }
-#chain-info span { flex: none; }
-#chain-info .chain-name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#chain-now, #chain-count-info, #chain-next { display: flex; gap: 4px; min-width: 0; max-width: 100%; font-weight: 700; color: var(--ink); }
+#chain-now:empty { display: none; }
+:is(#chain-info, #chain-next) span { flex: none; }
+:is(#chain-info, #chain-next) .chain-name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #chain-listening { font-size: 13px; }
+#chain-paper, #chain-count { grid-area: 2 / 1; }
 #chain-paper { display: flex; flex-direction: column; justify-content: safe center; min-height: 0; overflow: auto; border-radius: 8px; background: #fff; container-type: size; }
 #chain-paper > * { display: block; width: 100%; height: auto; flex: none; margin-inline: auto; }
 #chain-paper > .crop { width: min(100%, 100cqh * var(--ratio)); }
 #chain-paper:has(> .crop:nth-child(2)) { justify-content: start; }
 #chain-paper:has(> .crop:nth-child(2)) > .crop { width: min(100%, 100cqh * var(--chain-pair-ratio)); }
+#chain-count {
+  place-self: center; z-index: 1; pointer-events: none; padding: 0 .2em;
+  border-radius: 8px; background: rgb(255 255 255 / 40%); color: var(--paper-ink);
+  font-size: clamp(56px, 16vmin, 112px); font-weight: 800; line-height: 1;
+}
+#chain-next {
+  grid-area: 3 / 1; align-items: center; padding-inline: 8px; overflow: hidden; white-space: nowrap;
+  font-size: 16px;
+}
+#chain-next .chain-name { min-width: 3em; }
+#chain-stop { grid-area: 4 / 1; }
+/* 낮은 화면에서는 다음 연습을 멈추기 옆에 두어 악보 높이를 지킨다. */
+@media (max-height: 500px) {
+  #chain-play { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) minmax(8rem, 30%); }
+  #chain-info, #chain-paper, #chain-count { grid-column: 1 / -1; }
+  #chain-next { grid-area: 3 / 1; }
+  #chain-stop { grid-area: 3 / 2; }
+}
 .chain-bar { position: absolute; border-radius: 4px; background: var(--bar-now); box-shadow: inset 0 0 0 3px var(--bar-edge); mix-blend-mode: multiply; pointer-events: none; }
 .whole { position: relative; }
 .whole > :first-child { display: block; width: 100%; height: auto; }

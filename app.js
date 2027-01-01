@@ -6408,6 +6408,7 @@ function stopChain() {
   run.counter?.stop();
   for (const group of run.groups) stopChainGroup(group);
   if (run.loading) stopChainGroup(run.loading);
+  $('#chain-count').hidden = true;
   $('#chain-paper').replaceChildren();
   $('#chain-pick').hidden = false;
   $('#chain-play').hidden = true;
@@ -6569,9 +6570,12 @@ async function startChain() {
   $('#chain-pick').hidden = true;
   $('#chain-play').hidden = false;
   $('#chain-stop').focus({ preventScroll: true });
+  const count = $('#chain-count');
+  count.hidden = true;
   $('#chain-count-info').hidden = true;
   $('#chain-now').textContent = '소리를 준비하는 중입니다.';
   $('#chain-listening').textContent = `${chainModeName(mode)} · 소리와 BPM은 멈춘 뒤 바꿀 수 있습니다.`;
+  showChainNext(run, 1);
   keepAwake();
   try {
     await wake();
@@ -6579,7 +6583,12 @@ async function startChain() {
     run.context = audio();
     const volume = run.volume = mode === 'mixed' ? mixVolumes(click) : { music: 1, click: 1 };
     const counter = run.counter = createMetronome({
-      onBeat: (beat) => { $('#chain-now').textContent = run.count - beat; },
+      onBeat: (beat) => {
+        if (chain !== run || run.counter !== counter) return;
+        count.textContent = run.count - beat;
+        count.hidden = false;
+        $('#chain-now').textContent = '';
+      },
       onStop: () => chainFailed(run),
     });
     counter.setLevels(clickLevel);
@@ -6604,10 +6613,12 @@ function showChain(run) {
     void fillChain(run);
   }
   if (!group) {
+    $('#chain-count').hidden = true;
     if (run.loading || run.next < run.choices.length) {
       $('#chain-now').textContent = '다음 연습을 준비하는 중입니다.';
       $('#chain-count-info').hidden = true;
       $('#chain-paper').replaceChildren();
+      showChainNext(run, run.finished + 1);
       return;
     }
     stopChain();
@@ -6644,14 +6655,21 @@ function showChain(run) {
     }
   }
   const counting = Boolean(run.counter) && now < group.start;
-  if (!counting && run.counter) {
-    run.counter.stop();
-    run.counter = null;
+  if (!counting) {
+    $('#chain-count').hidden = true;
+    if (run.counter) {
+      run.counter.stop();
+      run.counter = null;
+    }
   }
   const label = counting ? $('#chain-count-info') : $('#chain-now');
   $('#chain-count-info').hidden = !counting;
   const upcoming = shown !== part || (!counting && now < group.start);
-  chainLabel(label, run, shown, run.finished + (shown.key === group.choice.key ? 1 : 2), upcoming);
+  const order = run.finished + (shown === part ? 1 : 2);
+  chainLabel(label, run, shown, order, upcoming);
+  // 아래 줄은 지금 치는 연습 기준이다. 악보를 한 박 먼저 넘겨도 앞서 바뀌지 않는다.
+  const own = group.parts[group.logged + 1];
+  showChainNext(run, run.finished + (own ? 1 : 2), own ?? run.groups[1]?.parts[0]);
   const weak = shown.weakPapers?.[shownBar];
   const paper = weak ? shown.weakRows[weak.row] : shown.papers.get(shown.bars[shownBar].pageId);
   const sheet = $('#chain-paper');
@@ -6676,16 +6694,28 @@ function showChain(run) {
   run.timer = setTimeout(() => showChain(run), Math.max(4, (next - now) * 1000) + 10);
 }
 
+function showChainNext(run, order, part) {
+  const node = $('#chain-next');
+  const choice = run.loading?.choice ?? run.choices[run.next];
+  if (part || choice) {
+    const { name } = part ?? choice;
+    const bpm = part ? part.bpm : run.settings.fixed ? run.settings.bpm : choice.bpm;
+    chainLabel(node, run, { name, bpm, weakName: part?.weakName }, order, true);
+  } else if (node.textContent !== '마지막 연습') {
+    node.textContent = '마지막 연습';
+  }
+}
+
 function chainLabel(node, run, { name, bpm, weakName }, order, upcoming) {
   const total = run.choices.length - run.skipped.length;
   const lead = `${upcoming ? '다음 · ' : ''}${order}/${total} · `;
-  const tail = ` · ${Math.round(bpm)} BPM`;
+  const tail = Number.isFinite(bpm) && bpm > 0 ? ` · ${Math.round(bpm)} BPM` : '';
   const range = weakName ? ` · ${weakName}` : '';
   if (node.textContent === lead + name + range + tail) return;
   node.replaceChildren(element('span', { textContent: lead }),
     element('span', { className: 'chain-name', textContent: name, title: name }),
     ...range ? [element('span', { textContent: range })] : [],
-    element('span', { textContent: tail }));
+    ...tail ? [element('span', { textContent: tail })] : []);
 }
 
 const chainEntry = ({ key, item, name, bpm, weakName, pass }) => ({

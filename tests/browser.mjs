@@ -7246,10 +7246,17 @@ async function practiceList() {
   assert.deepEqual(await run(`[...document.querySelectorAll('#chain-items .order')].slice(0, 2).map((node) => node.textContent)`), ['2', '1']);
   assert.equal(await text('#chain-start'), '2개 시작');
   await check('연습 시작');
+  const countStarted = `!document.querySelector('#chain-count').hidden && document.querySelector('#chain-count').textContent === '4'`;
   await tap('#chain-start');
-  await until(`document.querySelector('#chain-now').textContent === '4'`, '한 마디 세기 시작');
+  await until(countStarted, '한 마디 세기 시작');
+  assert.equal(await text('#chain-now'), '');
+  await tap('#chain-stop');
+  assert.equal(await run(`document.querySelector('#chain-count').hidden`), true);
+  await tap('#chain-start');
+  await until(countStarted, '다시 시작하면 새로 한 마디를 센다');
   assert.equal(await run(`document.querySelector('#chain-paper').childElementCount`), 1);
   await until(`/^1\\/2 · /.test(document.querySelector('#chain-now').textContent)`);
+  assert.equal(await run(`document.querySelector('#chain-count').hidden && !document.querySelector('#chain-count').checkVisibility()`), true);
   await check('이어 치는 중');
   await tap('#chain-stop');
   await tap('#close-chain');
@@ -7312,7 +7319,9 @@ async function practiceList() {
   await tap('#chain-start');
   await until(`document.querySelector('#chain-count-info').textContent === ${JSON.stringify(`1/2 · ${designated} · 240 BPM`)}`);
   for (const bar of [1, 3]) {
+    const next = bar === 1 ? '다음 · 2/2 · 약한 곡 · 3번 마디 · 240 BPM' : '마지막 연습';
     await until(`document.querySelector('#chain-now').textContent === '2/2 · 약한 곡 · ${bar}번 마디 · 240 BPM' &&
+      document.querySelector('#chain-next').textContent === ${JSON.stringify(next)} &&
       document.querySelector('#chain-paper .chain-bar')`);
     const [crop, image] = await positions('#chain-paper > .crop', '#chain-paper > .crop img');
     assert.ok(Math.abs(crop.width / image.width - .8) < .02 && crop.height < image.height, '마디가 속한 악보 줄 전체를 보여 준다');
@@ -7379,7 +7388,7 @@ async function chainSettings() {
         const node = document.querySelector(id); return node.scrollWidth <= node.clientWidth;
       })`));
       if (playing) {
-        assert.ok(paper.height > h * .46, '악보가 남는 높이를 쓴다');
+        assert.ok(paper.height > h * .46, `악보가 남는 높이를 쓴다 ${w}x${h} ${paper.height}`);
         const info = await positions('#chain-info');
         assert.ok(info[0].height > 0 && info[0].bottom <= paper.top);
       } else {
@@ -7445,15 +7454,18 @@ async function chainSettings() {
     await pickChoice(title);
     await pickChoice(preset);
     await tap('#chain-start');
-    await until(`document.querySelector('#chain-paper img')`);
+    await until(`document.querySelector('#chain-paper img') &&
+      document.querySelector('#chain-next').textContent === ${JSON.stringify(`다음 · 2/2 · ${preset} · 240 BPM`)}`);
     const first = await run(`document.querySelector('#chain-paper img').src`);
     await until(`document.querySelector('#chain-paper img') && document.querySelector('#chain-paper img').src !== ${JSON.stringify(first)}`);
     const elapsed = () => run(`chainClock.currentTime - (chainClock.outputLatency || chainClock.baseLatency) - chainStarts[0].args[0]`);
     near([await elapsed()], [1.75], .13, '같은 연습의 다음 쪽을 한 박 먼저 표시한다');
     await until(`document.querySelector('#chain-paper canvas') &&
-      document.querySelector('#chain-now').textContent === ${JSON.stringify(`다음 · 2/2 · ${preset} · 240 BPM`)}`);
+      document.querySelector('#chain-now').textContent === ${JSON.stringify(`다음 · 2/2 · ${preset} · 240 BPM`)} &&
+      document.querySelector('#chain-next').textContent === ${JSON.stringify(`다음 · 2/2 · ${preset} · 240 BPM`)}`);
     near([await elapsed()], [2.75], .13, '다음 연습의 악보와 이름을 한 박 먼저 표시한다');
-    await until(`document.querySelector('#chain-now').textContent === ${JSON.stringify(`2/2 · ${preset} · 240 BPM`)}`);
+    await until(`document.querySelector('#chain-now').textContent === ${JSON.stringify(`2/2 · ${preset} · 240 BPM`)} &&
+      document.querySelector('#chain-next').textContent === '마지막 연습'`);
     await checkLayout(true);
     await until(`!document.querySelector('#chain-pick').hidden`);
     const starts = await run(`chainStarts`);
@@ -7508,6 +7520,8 @@ async function chainSettings() {
     await tap('#chain-start');
     await until(`chainDecodes.length >= 3 && document.querySelector('#chain-status').textContent.includes(${JSON.stringify(broken)})`);
     assert.deepEqual(await run('chainDecodes'), [40044, 3, 48044], '지금 항목과 다음에 칠 항목까지만 음원을 푼다');
+    await until(`document.querySelector('#chain-next').textContent === ${JSON.stringify(`다음 · 2/3 · ${second} · 240 BPM`)}`,
+      '건너뛴 연습은 다음 순서와 전체 개수에서 빠진다');
     await until(`chainDecodes.includes(56044)`, '첫 항목이 끝난 뒤 세 번째 음원을 푼다');
     await until(`document.querySelector('#chain-status').textContent.includes('연습을 마쳤습니다.')`);
     assert.match(await text('#chain-status'), new RegExp(broken));
