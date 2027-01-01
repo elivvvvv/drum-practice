@@ -92,7 +92,7 @@ test('하위 경로에서 시작 URL, 아이콘, 앱의 모든 자산을 찾고 
 test('캐시가 갱신되면 이 설치 경로의 이전 버전만 삭제한다', async () => {
   const { handlers, caches } = await worker();
   const [current] = caches.keys();
-  assert.equal(current, 'drum-practice:/drum/:v102');
+  assert.equal(current, 'drum-practice:/drum/:v103');
   const previous = 'drum-practice:/drum/:v92';
   caches.set(previous, {});
   const otherScope = 'drum-practice:/other/:v1';
@@ -166,10 +166,13 @@ test('홈 화면 앱에서 영구 저장이 거절되면 한국어로 안내한�
   assert.match(nodes.get('#storage-state').textContent, /백업/);
 });
 
-test('연습 때는 메트로놈이 늘 같이 난다: 음악만 듣는 선택이 없고 기본이 함께다', async () => {
+test('곡은 음악으로 시작하고 이어 치기에서만 음악 선택을 비활성화한다', async () => {
   const read = (name) => readFile(new URL(`../${name}`, import.meta.url), 'utf8');
   const [html, app] = await Promise.all([read('index.html'), read('app.js')]);
-  assert.doesNotMatch(html, /data-mode="music"/);
-  assert.match(app, /let clickMode = 'mixed';/);
+  assert.match(html, /data-mode="music">음악<\/button>/);
+  assert.match(html, /id="mix-click" min="0"/);
+  assert.match(app, /let clickMode = 'music';/);
+  assert.match(app, /musicButton\.disabled = chaining;/);
+  assert.match(app, /chainSettings\.mode === 'music' \? 'mixed' : chainSettings\.mode/);
   assert.match(app, /savedChain\.mode : 'mixed',/);
 });

@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { beforeEach, test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { clickTimes } from '../player.js';
+import { endSec, linesOf } from '../timing.js';
 
 // 손으로 돌리는 시계와 타이머. 난 소리(시작 시각까지 취소되지 않은 것)만 모은다.
 let sources = [];
@@ -34,7 +38,13 @@ globalThis.AudioBufferSourceNode = class extends FakeNode {
   start(time) { this.time = time; this.asked = context.currentTime; sources.push(this); }
   stop() { if (this.time > context.currentTime) this.cancelled = true; }
 };
-globalThis.OfflineAudioContext = class { async decodeAudioData(bytes) { return bytes; } };
+globalThis.OfflineAudioContext = class {
+  async decodeAudioData(bytes) { return bytes; }
+  createBuffer(_channels, length, sampleRate) {
+    const samples = new Float32Array(length);
+    return { getChannelData: () => samples, duration: length / sampleRate };
+  }
+};
 globalThis.fetch = async (url) => {
   await gate;
   return { ok: !broken, arrayBuffer: async () => url };
@@ -43,7 +53,7 @@ globalThis.setInterval = (run) => { ticks.add(run); return run; };
 globalThis.clearInterval = (run) => ticks.delete(run);
 
 const { CLICKS, createMetronome } = await import('../metronome.js');
-const { setMasterVolume } = await import('../sound.js');
+const { leadOf, setMasterVolume, wake } = await import('../sound.js');
 const run = (seconds, step = 0.0151) => {
   for (const end = context.currentTime + seconds; context.currentTime < end;) {
     context.currentTime += step;
@@ -307,6 +317,29 @@ test('소리를 못 읽으면 알리고, 다음에는 다시 읽는다. 읽는 �
   assert.equal(sources.length, 0);
 });
 
+test('드릴과 이어 치기는 클릭 파일을 읽지 못해도 강박과 약박을 낸다', async () => {
+  const { createMetronome } = await import('../metronome.js?backup-click');
+  const metro = createMetronome();
+  const sound = CLICKS[1].id;
+  broken = true;
+  await metro.setSound(sound, { fallback: true });
+  metro.setVolume(0.5);
+  assert.equal(await metro.start({ bpm: 120, beats: 4 }), true);
+  const [hard, soft] = heard().map(({ buffer }) => buffer);
+  assert.equal(hard.duration, 0.04);
+  const peak = (buffer) => Math.max(...buffer.getChannelData(0));
+  assert.ok(peak(hard) > 0.5);
+  near(peak(soft), peak(hard) / 2);
+  assert.equal(heard()[0].to.to.to.gain.value, 0.5);
+  metro.stop();
+
+  broken = false;
+  await metro.setSound(sound, { fallback: true });
+  await metro.start({ bpm: 120, beats: 4 });
+  assert.equal(heard().find(({ time }) => time > context.currentTime).buffer, `sounds/${sound}.wav`);
+  metro.stop();
+});
+
 // 여린 파일은 이미 절반 크기다.
 const loud = ({ buffer, to }) => to.gain.value * to.to.to.gain.value * (buffer.includes('_weak') ? 0.5 : 1);
 const same = (x, y) => x.buffer === y.buffer && x.to.gain.value === y.to.gain.value && x.playbackRate === y.playbackRate;
@@ -440,6 +473,74 @@ test('follow: 반복하는 음악의 박을 같은 식의 시각에 바퀴마다
   assert.deepEqual(beats.slice(0, 5), [2, 3, 0, 1, 2]);
   assert.ok(heard().every((source) => strong(source) === expected.some((x, i) => i % 4 === 0 && Math.abs(x - source.time) < 1e-6)));
   metro.stop();
+});
+
+test('이어 치기: 영상 반주 로드 결과와 쉬는 마디 설정에 맞춰 재생한다', async (t) => {
+  const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+  const rest = app.slice(app.indexOf('const applyRest ='), app.indexOf('function applyClick('));
+  const functions = rest + app.slice(app.indexOf('const chainGrid ='), app.indexOf('function stopChainGroup(')) +
+    app.slice(app.indexOf('async function scheduleChainAudio('), app.indexOf('async function startChain('));
+  const tempo = { bpm: 240, beats: 4 };
+  const bars = [0, 1].map((start) => ({ pageId: 'page', start, end: start + 1 }));
+  const media = { id: 'video', mime: 'video/webm', blob: new Blob() };
+  const choice = { name: '영상 연습', item: { song: { id: 'song' } } };
+  await wake();
+  for (const [loadResult, restEnabled] of [['decoded', true], ['decoded', false], ['false', false], ['throw', false]]) {
+    await t.test(`${loadResult}, rest=${restEnabled}`, async () => {
+      sources = [];
+      const session = { context, settings: { mode: 'mixed' }, choices: [choice], next: 0, groups: [],
+        barOffset: 0, started: true, skipped: [], volume: { music: 1, click: 1 } };
+      const backing = [];
+      const fallback = [];
+      let attempts = 0;
+      let unloads = 0;
+      const { fillChain } = runInNewContext(`${functions}\n({ fillChain });`, {
+        chain: session,
+        repo: { load: async () => ({ song: { mediaId: media.id, tempo }, bars, assets: [{ id: 'page' }, media] }) },
+        readPage: async () => ({ id: 'page', image: {} }),
+        chainMarks: (paper) => ({ paper, marks: [{}] }),
+        createLooper: () => ({
+          load(blob) {
+            assert.equal(blob, media.blob);
+            attempts++;
+            if (loadResult === 'throw') throw new Error('반주 로드 실패');
+            return Promise.resolve(loadResult === 'decoded');
+          },
+          unload() { unloads++; },
+          duration: 2,
+          prepare: async () => true,
+          setVolume() {},
+          start: (...args) => backing.push(args),
+        }),
+        createMetronome, clickLevel: () => 1, clickSound: () => CLICKS[0].id,
+        clickBpm: () => tempo.bpm, linesOf, endSec, leadOf, clickTimes,
+        click: { split: 1, rest: restEnabled, restOn: 1, restOff: 1 },
+        queueMicrotask,
+        chainClickOnly: (_run, group) => fallback.push(group.choice),
+        stopChainGroup() {}, chainStatus() {}, showChain() {},
+      });
+      await fillChain(session);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(attempts, 1);
+      assert.equal(session.groups.length, 1);
+      assert.deepEqual(session.skipped, []);
+      const [group] = session.groups;
+      run(3);
+      const played = times();
+      assert.equal(played.length, restEnabled ? 4 : 8);
+      evenly(played, group.start, 0.25);
+      group.metronome.stop();
+      if (loadResult === 'decoded') {
+        assert.deepEqual(backing, [[0, group.start]]);
+        assert.equal(unloads, 0);
+        assert.deepEqual(fallback, []);
+      } else {
+        assert.deepEqual(backing, []);
+        assert.equal(unloads, 1);
+        assert.deepEqual(fallback, [choice]);
+      }
+    });
+  }
 });
 
 test('follow: 구간 가운데에서 시작해도 쉬는 마디 순번은 바퀴를 넘어 이어진다', async () => {

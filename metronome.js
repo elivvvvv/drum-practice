@@ -38,6 +38,25 @@ function load(id) {
   return decoded.get(id);
 }
 
+// 파일을 읽을 수 없어도 드릴과 이어 치기에서 박을 들을 수 있게 짧은 클릭을 만든다.
+let backupClick;
+function backupBuffers() {
+  if (backupClick) return backupClick;
+  const rate = 48000;
+  const size = Math.round(rate * 0.04);
+  const context = new OfflineAudioContext(1, size, rate);
+  backupClick = [0.9, 0.45].map((level) => {
+    const buffer = context.createBuffer(1, size, rate);
+    const samples = buffer.getChannelData(0);
+    for (let i = 0; i < size; i++) {
+      const t = i / rate;
+      samples[i] = level * Math.sin(2 * Math.PI * 1500 * t) * Math.exp(-150 * t);
+    }
+    return buffer;
+  });
+  return backupClick;
+}
+
 // 고른 소리를 누르기 전에 읽어 둔다.
 export const preload = (id) => { load(id).catch(() => {}); };
 
@@ -255,9 +274,16 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
 
   return {
     // 읽지 못하면 reject. 재생 중이면 다음 박부터 새 소리.
-    async setSound(id) {
+    async setSound(id, { fallback = false } = {}) {
       sound = id;
-      const loaded = await load(id);
+      let loaded;
+      try {
+        loaded = await load(id);
+      } catch (error) {
+        if (!fallback) throw error;
+        if (sound !== id) return;
+        loaded = backupBuffers();
+      }
       if (sound !== id) return;
       [buffers, loadedId] = [loaded, id];
       replan();

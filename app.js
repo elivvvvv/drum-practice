@@ -472,8 +472,7 @@ function goHome() {
   player?.destroy();
   clearDisplay();
   player = mounted = null;
-  clickMode = 'mixed';
-  mixWhy = '';
+  clickMode = 'music';
   keepAwake();
   const closed = cur;
   cur = step = null;
@@ -959,7 +958,6 @@ function mountMedia() {
   });
   clearDisplay();
   mounted = cur.media;
-  mixWhy = mounted.mime.startsWith('video/') ? '영상 곡은 메트로놈과 함께 들을 수 없습니다.' : '';
   const [playback, original] = playbacks.get(mounted);
   player.load(playback, original, mounted.mime.startsWith('video/') ? null : original ?? playback);
 }
@@ -4059,7 +4057,7 @@ function showPractice(time) {
   player.seek(start);
   updateControls();
   updateTime();
-  checkMix();
+  if (clickDialog.open) checkMix();
   sheet.scrollTop = 0;
   $('#practice-title').focus();
 }
@@ -4598,9 +4596,8 @@ function updateControls() {
   loop.disabled = medley ? medley.ids.length < 2 : choosing ? !weakPicked.length : !weakView() && !ready;
   loop.textContent = medley ? '다음 곡' : picking || choosing ? '선택 완료' : weakView() ? '마디 고르기' : hasLoop() ? '반복 끄기' : '마디 반복';
   loop.classList.toggle('unseen', medley?.ids.length === 1);
-  const clicksOn = clickMode === 'click' || (clickMode === 'mixed' && !mixWhy);
-  $('#click-toggle').classList.toggle('sel', clicksOn);
-  $('#click-toggle').ariaPressed = clicksOn;
+  $('#click-toggle').classList.toggle('sel', clickMode !== 'music');
+  $('#click-toggle').ariaPressed = clickMode !== 'music';
   $('#click-toggle').disabled = !ready;
   loop.classList.toggle('sel', choosing || Boolean(picking) || hasLoop());
   tip.classList.remove('order');
@@ -5444,7 +5441,7 @@ if (globalThis.ResizeObserver) {
 }
 
 /* ---------- 메트로놈 ---------- */
-let clickMode = 'mixed'; // 연습할 때 듣는 것: click, mixed. 'music'은 메트로놈을 함께 낼 수 없는 음원에만 쓴다.
+let clickMode = 'music'; // 연습할 때 듣는 것: music, click, mixed. 곡을 닫으면 음악으로 돌아온다.
 let clicker; // 시작 화면의 메트로놈
 let taster; // 고른 소리를 잠깐 들려주는 메트로놈
 let tasteEnd = 0;
@@ -5465,13 +5462,11 @@ const clickSound = () => (click.max || click.boom ? `${click.sound}_loud` : clic
 for (const key of ['music', 'click']) {
   if (!Number.isFinite(click[key]) || click[key] < 0 || click[key] > 1) click[key] = clickFirst[key];
 }
-// 예전에 메트로놈 막대를 끝까지 내려 둔 것은 되돌린다. 연습 때는 늘 들려야 한다.
-if (!click.click) click.click = clickFirst.click;
-else click.click = Math.max(0.05, click.click);
 for (const [key, min, max] of [['bpm', 20, 400], ['beats', 1, 12], ['split', 1, 4], ['restOn', 1, 8], ['restOff', 1, 8]]) {
   if (!Number.isInteger(click[key]) || click[key] < min || click[key] > max) click[key] = clickFirst[key];
 }
 click.rest = click.rest === true;
+const requiredClickMix = () => mixVolumes({ ...click, click: click.click || clickFirst.click });
 preload(clickSound());
 
 // 재생하거나 악보를 읽는 동안 화면이 꺼지지 않게 한다.
@@ -5510,36 +5505,45 @@ const applyRest = (target) => target.setRest(click.restOn, click.rest ? click.re
 
 function applyClick() {
   const video = cur.media.mime.startsWith('video/');
-  if (clickMode === 'mixed' && video) toast('영상 곡은 메트로놈을 함께 낼 수 없어 음악만 들려줍니다.');
+  if (clickMode === 'mixed' && video) toast('영상 곡은 음악만 들려줍니다.');
   player.setLevels(clickLevel); // 음악만 들을 때도 들어가기 전 한 마디에 쓴다.
   applyRest(player);
   player.setVolumes(click);
   player.setSound(clickSound()).catch(() => {}); // 못 읽으면 재생할 때 알린다.
-  if (clickMode === 'music' || (clickMode === 'mixed' && mixWhy)) return player.setMetronome(null);
+  if (clickMode === 'music' || (clickMode === 'mixed' && video)) return player.setMetronome(null);
   const beats = cur.tempo?.beats ?? 4;
   player.setMetronome({ bars: cur.bars, beats, bpm: clickBpm(cur, beats), split: click.split, mixed: clickMode === 'mixed', tempo: Boolean(cur.tempo) });
   player.setVolumes(click);
 }
 
 function renderClick() {
-  const mode = chainDialog.open ? chainSettings.mode : clickMode === 'mixed' && mixWhy ? 'music' : clickMode;
-  const unavailable = chainDialog.open ? '' : mixWhy;
+  const chaining = chainDialog.open;
+  const mode = chaining ? chainMode() : clickMode;
+  const unavailable = chaining ? '' : mixWhy;
+  const musicButton = $('#click-mode [data-mode="music"]');
+  musicButton.disabled = chaining;
+  const chainWhy = $('#chain-click-why');
+  chainWhy.hidden = !chaining;
+  if (chaining) musicButton.setAttribute('aria-describedby', chainWhy.id);
+  else musicButton.removeAttribute('aria-describedby');
   for (const button of document.querySelectorAll('#click-mode button')) button.ariaPressed = button.dataset.mode === mode;
   for (const button of document.querySelectorAll('#click-split button')) button.ariaPressed = Number(button.dataset.split) === click.split;
   for (const button of $('#click-sounds').children) button.ariaPressed = button.dataset.sound === click.sound;
   const mixing = mode === 'mixed' && !unavailable;
   $('#click-mix').hidden = !mixing;
   $('#click-mode [data-mode="mixed"]').disabled = Boolean(unavailable);
-  const why = unavailable || (!mixing ? '[함께]를 고르면 음악과 메트로놈 소리 크기를 따로 바꿀 수 있습니다.'
-    : click.boom ? '[찢어지게 더 크게]가 메트로놈 소리 크기를 최대로 고정합니다.'
-    : click.max ? '[메트로놈 최대]를 끄면 메트로놈 소리 크기를 바꿀 수 있습니다.' : '');
+  const why = unavailable || (!chaining && !mixing ? '[함께]를 고르면 음악과 메트로놈 소리 크기를 따로 바꿀 수 있습니다.'
+    : mixing && click.boom ? '[찢어지게 더 크게]가 메트로놈 소리 크기를 최대로 고정합니다.'
+    : mixing && click.max ? '[메트로놈 최대]를 끄면 메트로놈 소리 크기를 바꿀 수 있습니다.' : '');
   if ($('#click-why').textContent !== why) showStatus($('#click-why'), why); // 그대로면 다시 읽어 주지 않는다.
   for (const [id, key] of mixBars) {
     const full = key === 'click' && (click.max || click.boom); // [최대]는 막대와 상관없이 끝까지 낸다.
     const value = full ? 1 : click[key];
     $(id).disabled = full;
     $(id).value = value;
-    $(id).ariaValueText = full ? '최대' : value ? `20단계 중 ${Math.round(value * 20)}` : '소리 없음';
+    if (chaining && key === 'click') $(id).setAttribute('aria-describedby', chainWhy.id);
+    else $(id).removeAttribute('aria-describedby');
+    $(id).ariaValueText = full ? '최대' : value ? `20단계 중 ${Math.round(value * 20)}` : chaining ? '0, 기본 크기로 재생' : '소리 없음';
   }
   // 음악만 들을 때는 고를 것이 없다.
   $('#click-notes').hidden = $('#click-pattern').hidden = $('#click-options').hidden = (Boolean(cur) || chainDialog.open) && mode === 'music';
@@ -5688,16 +5692,15 @@ on('#click-toggle', 'click', () => {
 // 이어 연습은 창을 열어 둔 채로도 곡이 바뀐다.
 function checkMix() {
   const song = cur;
-  if (clickDialog.open) renderClick();
-  if (mixWhy || (clickMode !== 'mixed' && !clickDialog.open)) return;
-  const active = player;
-  void active.loadMusic().then((ok) => {
-    if (cur !== song || active !== player || practice.hidden || ok || mixWhy) return;
+  const isVideo = song.media.mime.startsWith('video/');
+  mixWhy = isVideo ? '영상 곡은 메트로놈과 함께 들을 수 없습니다.' : '';
+  renderClick();
+  if (isVideo) return;
+  void player.loadMusic().then((ok) => {
+    if (cur !== song || ok || !clickDialog.open) return;
     mixWhy = '이 음악은 메트로놈과 함께 들을 수 없습니다.';
-    if (clickMode === 'mixed') {
-      changeClick();
-      toast(mixWhy);
-    } else if (clickDialog.open) renderClick();
+    if (clickMode === 'mixed') setClickMode('music');
+    else renderClick();
   });
 }
 function stopClickSheet() {
@@ -5733,7 +5736,7 @@ function setClickMode(mode) {
 }
 on('#click-mode', 'click', ({ target }) => {
   const { mode } = target.dataset;
-  if (!mode) return;
+  if (!mode || target.disabled) return;
   if (chainDialog.open) {
     saveChainSettings({ mode });
     renderClick();
@@ -5745,7 +5748,7 @@ for (const [id, key] of mixBars) {
     player?.setVolumes(click);
     renderClick();
   };
-  const hear = () => { if (key === 'click') taste(0, mixVolumes(click).click); };
+  const hear = () => { if (key === 'click') taste(0, (chainDialog.open ? requiredClickMix() : mixVolumes(click)).click); };
   on(id, 'input', () => set($(id).valueAsNumber));
   on(id, 'change', hear);
   bindReset($(id), () => {
@@ -6169,10 +6172,11 @@ let chainPicked = [];
 let chainChoices = [];
 let chain = null;
 
+const chainMode = () => chainSettings.mode === 'music' ? 'mixed' : chainSettings.mode;
 const chainModeName = (mode) => chainModes.find(({ dataset }) => dataset.mode === mode).textContent;
 
 function renderChainSettings() {
-  $('#chain-sound').textContent = `소리 설정 · ${chainModeName(chainSettings.mode)}`;
+  $('#chain-sound').textContent = `소리 설정 · ${chainModeName(chainMode())}`;
   for (const button of $('#chain-speed-mode').children) button.ariaPressed = (button.dataset.bpm === 'fixed') === chainSettings.fixed;
   $('#chain-speed').hidden = !chainSettings.fixed;
   setNum($('#chain-bpm'), chainSettings.bpm);
@@ -6186,7 +6190,7 @@ function saveChainSettings(changes) {
   renderChainSettings();
 }
 
-on('#chain-sound', 'click', openClick);
+on('#chain-sound', 'click', () => { if (!chain) openClick(); });
 on('#chain-speed-mode', 'click', ({ target }) => {
   if (target.dataset.bpm) saveChainSettings({ fixed: target.dataset.bpm === 'fixed' });
 });
@@ -6342,41 +6346,56 @@ async function chainParts(group, run) {
     let from = 0, end, rate = 1, looper;
     let timingBars, timingEnd;
     let bpm = target ?? song.tempo?.bpm;
-    if (mode === 'click') {
-      if (bpm == null) {
-        original ??= clickBpm({ lines: linesOf(savedBars, Infinity), bars: savedBars }, beats, savedBars.at(-1).end);
-        bpm = original;
-      }
-      if (!(Number.isFinite(bpm) && bpm > 0)) bpm = click.bpm;
-      const span = beats * 60 / bpm;
-      bars = chainGrid(bars, from, span);
-      end = bars.length * span;
-    } else {
+    const media = byId.get(song.mediaId);
+    if (mode === 'mixed' && media) {
       looper = createLooper({ onStop: () => {
-        if (context.state === 'running') skipChainGroup(run, group);
+        if (context.state === 'running') chainClickOnly(run, group);
         else chainFailed(run);
       } });
       group.loopers.push(looper);
-      const media = byId.get(song.mediaId);
-      if (!media || !await looper.load(media.blob, decoded)) throw new Error('음원을 열 수 없습니다');
+      let ready;
+      try {
+        ready = await looper.load(media.blob, decoded);
+      } catch {
+        ready = false;
+      }
       if (chain !== run) return [];
-      const { duration } = looper;
-      original ??= clickBpm({ tempo: song.tempo, lines: linesOf(savedBars, duration), bars: savedBars }, beats, duration);
-      bpm = target ?? original;
-      rate = bpm / original;
-      from = bars[0].start;
-      end = endSec(savedBars, last, duration);
+      if (ready) {
+        const { duration } = looper;
+        original ??= clickBpm({ tempo: song.tempo, lines: linesOf(savedBars, duration), bars: savedBars }, beats, duration);
+        bpm = target ?? original;
+        rate = bpm / original;
+        from = bars[0].start;
+        end = endSec(savedBars, last, duration);
+      }
+      if (!ready || !Number.isFinite(end) || !(from >= 0 && end > from && end <= looper.duration) ||
+          !(Number.isFinite(rate) && rate > 0)) {
+        looper.unload();
+        looper = undefined;
+      }
+    }
+    if (looper) {
       if (choice.weak) bars[bars.length - 1] = { ...bars.at(-1), end };
       if (last === 0 && savedBars[1]?.start === end) {
         // 첫 마디만 재생해도 못갖춘마디의 박 간격은 다음 마디에서 잰다.
-        timingEnd = endSec(savedBars, 1, duration);
+        timingEnd = endSec(savedBars, 1, looper.duration);
         timingBars = [bars[0], { ...savedBars[1], end: timingEnd }];
       }
+    } else {
+      if (!(Number.isFinite(bpm) && bpm > 0)) {
+        bpm = clickBpm({ tempo: song.tempo, lines: linesOf(savedBars, Infinity), bars: savedBars }, beats, savedBars.at(-1).end);
+      }
+      if (!(Number.isFinite(bpm) && bpm > 0)) bpm = click.bpm;
+      from = 0;
+      rate = 1;
+      const span = beats * 60 / bpm;
+      bars = chainGrid(bars, from, span);
+      end = bars.length * span;
+      if (mode === 'mixed') group.clickOnly = true;
     }
-    if (!(Number.isFinite(end) && end > from && Number.isFinite(rate) && rate > 0)) throw new Error('연습 길이를 읽을 수 없습니다');
     const marks = choice.weak ? null : savedBars.slice(first, last + 1).map((bar) =>
       wholes.get(bar.pageId)[savedBars.filter(({ pageId }) => pageId === bar.pageId).indexOf(bar)]);
-    const tempo = mode !== 'click' && first === 0 ? song.tempo : null;
+    const tempo = looper && first === 0 ? song.tempo : null;
     const weakName = choice.weak ? rangeName(range, numbers) : '';
     const pass = choice.weak ? passName(numbers, first) : '';
     parts.push({ ...choice, bpm, beats, bars, from, end, rate, tempo, timingBars, timingEnd, looper, papers, weakRows, weakPapers, weakName, pass, marks });
@@ -6422,7 +6441,13 @@ function stopChain() {
 }
 
 function chainStatus(run, message = '', tone = '') {
-  showStatus($('#chain-status'), [...run.skipped, message].filter(Boolean).join(' '), tone);
+  showStatus($('#chain-status'), [...run.skipped, ...run.clickOnly, message].filter(Boolean).join(' '), tone);
+}
+
+function chainClickOnly(run, group) {
+  if (chain !== run) return;
+  run.clickOnly.add(`‘${group.choice.name}’ 반주를 함께 재생할 수 없어 메트로놈으로 칩니다.`);
+  chainStatus(run);
 }
 
 function chainFailed(run) {
@@ -6456,15 +6481,15 @@ function skipChainGroup(run, group) {
 async function scheduleChainAudio(run, group, plan, i = 0) {
   if (group.plan !== plan) return;
   const { context, volume } = run;
-  try {
-    for (; i < group.parts.length; i++) {
-      const part = group.parts[i];
-      // 음높이 보정 작업은 이 구간이 시작되기 직전에만 연다.
-      const wait = part.start - context.currentTime - Math.max(0.5, leadOf(context) + 0.2);
-      if (wait > 0.01) {
-        group.timer = setTimeout(() => void scheduleChainAudio(run, group, plan, i), wait * 1000);
-        return;
-      }
+  for (; i < group.parts.length; i++) {
+    const part = group.parts[i];
+    // 음높이 보정 작업은 이 구간이 시작되기 직전에만 연다.
+    const wait = part.start - context.currentTime - Math.max(0.5, leadOf(context) + 0.2);
+    if (wait > 0.01) {
+      group.timer = setTimeout(() => void scheduleChainAudio(run, group, plan, i), wait * 1000);
+      return;
+    }
+    try {
       if (part.looper) {
         const { from: a, end: b, rate } = part;
         const ready = await part.looper.prepare({ a, b, rate, loop: false });
@@ -6486,9 +6511,11 @@ async function scheduleChainAudio(run, group, plan, i = 0) {
           group.sources.delete(source);
         };
       }
+    } catch {
+      if (group.plan !== plan) return;
+      part.looper?.stop();
+      chainClickOnly(run, group);
     }
-  } catch {
-    if (group.plan === plan) skipChainGroup(run, group);
   }
 }
 
@@ -6542,16 +6569,15 @@ async function fillChain(run) {
     try {
       group.parts = await chainParts(group, run);
       if (chain !== run) return;
-      if (run.settings.mode !== 'music') {
-        group.metronome = createMetronome({ onStop: () => chainFailed(run) });
-        group.metronome.setLevels(clickLevel);
-        group.metronome.setVolume(run.volume.click);
-        applyRest(group.metronome);
-        await group.metronome.setSound(clickSound());
-        if (chain !== run) return;
-      }
+      group.metronome = createMetronome({ onStop: () => chainFailed(run) });
+      group.metronome.setLevels(clickLevel);
+      group.metronome.setVolume(run.volume.click);
+      applyRest(group.metronome);
+      await group.metronome.setSound(clickSound(), { fallback: true });
+      if (chain !== run) return;
       scheduleChainGroup(run, group, run.groups.at(-1));
       run.groups.push(group);
+      if (group.clickOnly) chainClickOnly(run, group);
     } catch {
       if (chain !== run) return;
       stopChainGroup(group);
@@ -6569,7 +6595,7 @@ async function startChain() {
   if (document.activeElement === $('#chain-bpm')) $('#chain-bpm').blur();
   stopPreview();
   stopClickSheet();
-  const run = chain = { settings: { ...chainSettings }, choices, groups: [], skipped: [], next: 0, finished: 0, barOffset: 0 };
+  const run = chain = { settings: { ...chainSettings, mode: chainMode() }, choices, groups: [], skipped: [], clickOnly: new Set(), next: 0, finished: 0, barOffset: 0 };
   const { mode } = run.settings;
   showStatus($('#chain-status'));
   $('#chain-pick').hidden = true;
@@ -6586,7 +6612,7 @@ async function startChain() {
     await wake();
     if (chain !== run) return;
     run.context = audio();
-    const volume = run.volume = mode === 'mixed' ? mixVolumes(click) : { music: 1, click: 1 };
+    const volume = run.volume = mode === 'mixed' ? requiredClickMix() : { music: 1, click: 1 };
     const counter = run.counter = createMetronome({
       onBeat: (beat) => {
         if (chain !== run || run.counter !== counter) return;
@@ -6597,8 +6623,8 @@ async function startChain() {
       onStop: () => chainFailed(run),
     });
     counter.setLevels(clickLevel);
-    counter.setVolume(volume.click || volume.music);
-    await counter.setSound(clickSound());
+    counter.setVolume(volume.click);
+    await counter.setSound(clickSound(), { fallback: true });
     if (chain === run) await fillChain(run);
   } catch { chainFailed(run); }
 }
@@ -6938,7 +6964,7 @@ function renderReview() {
   setNum($('#drill-bpm'), drill.bpm);
   $('#drill-slower').disabled = saving || drill.bpm <= 30;
   $('#drill-faster').disabled = saving || drill.bpm >= 300;
-  $('#drill-listen').textContent = preview ? '멈추기' : '재생';
+  $('#drill-listen').textContent = preview || previewRequest ? '멈추기' : '재생';
   $('#drill-save').disabled = done || saving || (chart && !chartEdit.newSheet && (!chartEdited() || Boolean(chartEdit.pendingPhoto)));
   $('#drill-save').textContent = done ? '저장했어요' : saving ? '작업 중…' : chartEdit?.redraw ? '새로 그린 악보 저장' : chartEdit?.newSheet ? '곡 저장하고 다음' : chart ? '고친 악보 저장' : '연습에 저장';
 
@@ -7057,10 +7083,10 @@ async function playDrill() {
     await wake();
     if (request !== previewRequest) return;
     previewClick ??= createMetronome({ onStop: stopPreview });
-    const volume = mixVolumes(click);
+    const volume = requiredClickMix();
     previewClick.setLevels(clickLevel);
     previewClick.setVolume(volume.click);
-    await previewClick.setSound(clickSound());
+    await previewClick.setSound(clickSound(), { fallback: true });
     if (request !== previewRequest) return;
     const context = audio();
     const pcm = renderDrill(drill);

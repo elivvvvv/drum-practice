@@ -599,12 +599,14 @@
     <div id="click-practice">
       <h3 id="click-mode-label">듣기</h3>
       <div class="seg" id="click-mode" role="group" aria-labelledby="click-mode-label">
+        <button type="button" data-mode="music">음악</button>
         <button type="button" data-mode="click">메트로놈</button>
         <button type="button" data-mode="mixed" aria-describedby="click-why">함께</button>
       </div>
+      <p id="chain-click-why" hidden>연습 시작에는 메트로놈이 항상 함께 납니다. 크기를 0으로 두면 기본 크기로 들립니다.</p>
       <div id="click-mix">
         <label><span>음악 소리</span><input type="range" id="mix-music" min="0" max="1" step="0.05"></label>
-        <label><span>메트로놈 소리</span><input type="range" id="mix-click" min="0.05" max="1" step="0.05"></label>
+        <label><span>메트로놈 소리</span><input type="range" id="mix-click" min="0" max="1" step="0.05"></label>
       </div>
       <p id="click-why" role="status"></p>
     </div>
@@ -705,7 +707,7 @@
     <div id="chain-pick">
       <div class="body" id="chain-pick-body">
         <div id="chain-controls">
-          <button type="button" id="chain-sound" aria-haspopup="dialog">소리 설정 · 음악</button>
+          <button type="button" id="chain-sound" aria-haspopup="dialog">소리 설정 · 함께</button>
           <div class="seg" id="chain-speed-mode" role="group" aria-label="빠르기">
             <button type="button" data-bpm="saved">저장된 BPM</button>
             <button type="button" data-bpm="fixed">같은 BPM</button>
