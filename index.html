@@ -539,10 +539,8 @@
     <div class="stack" id="bar-actions">
       <p id="bar-memo-view" hidden></p>
       <button type="button" id="bar-weak">약한 마디로 지정</button>
-      <button type="button" id="bar-loop">이 마디 반복</button>
       <button type="button" id="bar-loop-off" hidden>반복 끄기</button>
       <button type="button" id="bar-memo">메모</button>
-      <button type="button" id="bar-ramp">점점 빠르게 반복<small></small></button>
     </div>
     <form class="stack" id="bar-memo-form" hidden>
       <label for="bar-memo-text">마디 메모</label>
@@ -601,13 +599,12 @@
     <div id="click-practice">
       <h3 id="click-mode-label">듣기</h3>
       <div class="seg" id="click-mode" role="group" aria-labelledby="click-mode-label">
-        <button type="button" data-mode="music">음악</button>
         <button type="button" data-mode="click">메트로놈</button>
         <button type="button" data-mode="mixed" aria-describedby="click-why">함께</button>
       </div>
       <div id="click-mix">
         <label><span>음악 소리</span><input type="range" id="mix-music" min="0" max="1" step="0.05"></label>
-        <label><span>메트로놈 소리</span><input type="range" id="mix-click" min="0" max="1" step="0.05"></label>
+        <label><span>메트로놈 소리</span><input type="range" id="mix-click" min="0.05" max="1" step="0.05"></label>
       </div>
       <p id="click-why" role="status"></p>
     </div>
@@ -652,6 +649,7 @@
       <h3 id="click-sounds-label">소리 종류</h3>
       <div id="click-sounds" role="group" aria-labelledby="click-sounds-label"></div>
       <label class="switch-row"><span>메트로놈 최대</span><input type="checkbox" role="switch" id="click-max"></label>
+      <label class="switch-row"><span>찢어지게 더 크게</span><input type="checkbox" role="switch" id="click-boom"></label>
     </div>
     <div id="click-delay-options">
       <label class="switch-row"><span>소리 늦음 맞추기</span><input type="checkbox" role="switch" id="click-delay"></label>
@@ -744,8 +742,8 @@
         <p id="chain-listening"></p>
       </div>
       <div id="chain-paper"></div>
-      <div id="chain-count" hidden></div>
-      <div id="chain-next" role="status"></div>
+      <p class="lead" id="chain-count" aria-hidden="true" hidden></p>
+      <div id="chain-next"><div id="chain-next-text" role="status"></div><div id="chain-peek" aria-hidden="true"></div></div>
       <button type="button" class="go" id="chain-stop">멈추기</button>
     </div>
   </dialog>

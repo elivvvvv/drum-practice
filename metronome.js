@@ -41,6 +41,10 @@ function load(id) {
 // 고른 소리를 누르기 전에 읽어 둔다.
 export const preload = (id) => { load(id).catch(() => {}); };
 
+// [찢어지게 더 크게]: 박을 한계 위로 16배 밀어 아래 clickCeiling 에서 잘라 낸다.
+let boom = false;
+export const setBoom = (on) => { boom = on; };
+
 export function createMetronome({ onBeat, onWrap, onStop } = {}) {
   let sound = CLICKS[0].id;
   let loadedId;
@@ -92,7 +96,7 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
     const [hard, soft] = buffers;
     const gentle = level < 1;
     const source = new AudioBufferSourceNode(context, { buffer: gentle ? soft : hard });
-    const gain = gentle ? level * 2 : level; // 여린 파일은 이미 절반(-6dB) 크기다.
+    const gain = (gentle ? level * 2 : level) * (boom ? 16 : 1); // 여린 파일은 이미 절반(-6dB) 크기다.
     source.connect(new GainNode(context, { gain })).connect(hits);
     source.start(Math.max(0, time));
     return source;
@@ -271,7 +275,7 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
     },
     // 전체 크기 0~1. 멈춰도 남는다.
     setVolume(value) {
-      volume = value;
+      volume = boom && value ? 1 : value;
       out?.gain.setTargetAtTime(volume, context.currentTime, 0.01);
     },
     // at은 from을 낼 context 시각. 없으면 바로 낸다.

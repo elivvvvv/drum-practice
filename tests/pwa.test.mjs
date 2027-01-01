@@ -165,3 +165,11 @@ test('홈 화면 앱에서 영구 저장이 거절되면 한국어로 안내한�
   assert.equal(nodes.get('#install-hint').hidden, true);
   assert.match(nodes.get('#storage-state').textContent, /백업/);
 });
+
+test('연습 때는 메트로놈이 늘 같이 난다: 음악만 듣는 선택이 없고 기본이 함께다', async () => {
+  const read = (name) => readFile(new URL(`../${name}`, import.meta.url), 'utf8');
+  const [html, app] = await Promise.all([read('index.html'), read('app.js')]);
+  assert.doesNotMatch(html, /data-mode="music"/);
+  assert.match(app, /let clickMode = 'mixed';/);
+  assert.match(app, /savedChain\.mode : 'mixed',/);
+});

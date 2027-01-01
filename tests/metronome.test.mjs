@@ -586,3 +586,19 @@ test('겹쳐 기다리면 늦게 누른 것도 2초를 다 기다린다', async 
   frozen = false;
   await Promise.all([first, second]);
 });
+
+test('[찢어지게 더 크게]는 박마다 16배로 밀고 메트로놈 크기를 끝까지 둔다. 끄면 그대로다', async () => {
+  const { setBoom } = await import('../metronome.js');
+  for (const [on, gain, volume] of [[false, 1, 0.3], [true, 16, 1]]) {
+    setBoom(on);
+    sources = [];
+    const metro = createMetronome();
+    metro.setVolume(0.3);
+    await metro.start({ bpm: 120, beats: 4 });
+    const [first] = heard();
+    assert.equal(first.to.gain.value, gain);
+    assert.equal(first.to.to.to.gain.value, volume);
+    metro.stop();
+  }
+  setBoom(false);
+});

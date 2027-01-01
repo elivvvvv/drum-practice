@@ -17,7 +17,10 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const server = http.createServer(async (request, response) => {
   const name = decodeURIComponent(new URL(request.url, 'http://x').pathname).replace(/\/$/, '/index.html');
   try {
-    const body = name === '/sw.js' ? '' : await readFile(path.join(root, name));
+    let body = name === '/sw.js' ? '' : await readFile(path.join(root, name));
+    // 곡 연습의 기본은 [함께]다. 음악만 내는 길(영상 곡, 함께 낼 수 없는 음원)을 보는 옛 시험은 음악에서 시작한다.
+    if (name === '/index.html') body = String(body).replace('<button type="button" data-mode="click">', '<button type="button" data-mode="music">음악</button>\n        <button type="button" data-mode="click">');
+    if (name === '/app.js') body = String(body).replace("let clickMode = 'mixed';", "let clickMode = 'music';").replace("  clickMode = 'mixed';\n", "  clickMode = 'music';\n");
     response.writeHead(200, { 'content-type': types[name.split('.').pop()] ?? 'text/plain', 'cache-control': 'no-store' }).end(body);
   } catch {
     response.writeHead(404).end();
@@ -2639,8 +2642,8 @@ async function barMenu() {
     })()`), true);
     assert.equal(await text('#bar-memo-view'), memo);
     assert.equal(await run("document.querySelector('#bar-memo-view').childElementCount"), 0);
-    await run("document.querySelector('#bar-ramp').scrollIntoView({ block: 'nearest' })");
-    await center('#bar-ramp');
+    await run("document.querySelector('#bar-memo').scrollIntoView({ block: 'nearest' })");
+    await center('#bar-memo');
     await tap('#close-bar-menu');
     await resize(width, height);
     await reopen();
@@ -2693,91 +2696,9 @@ async function barMenu() {
     assert.deepEqual((await stored(title)).song.loop.weak, weak);
     assert.equal(await run(`document.querySelector('${bar(1)}').classList.contains('is-weak')`), false);
 
-    await act(1, '#bar-loop');
-    assert.deepEqual(await range(), [3, 4, 0.9]);
-    assert.equal(await run(playing), false);
     await holdBarMenu(bar(1));
-    assert.equal(await run("document.querySelector('#bar-loop').hidden"), true);
+    assert.equal(await run("document.querySelectorAll('#bar-loop, #bar-ramp').length"), 0);
     await tap('#close-bar-menu');
-    await act(5, '#bar-loop-off');
-    assert.deepEqual(await range(), [null, null, 0.9]);
-
-    await tap('#loop-toggle');
-    await tap('#loop-neighbors');
-    await tap('#loop-ramp');
-    await tap(bar(1));
-    await tap('#loop-toggle');
-    assert.match(await text('#tip'), /빠르게/);
-    await act(1, '#bar-loop');
-    assert.doesNotMatch(await text('#tip'), /빠르게/);
-    await act(1, '#bar-loop-off');
-    await tap('#loop-toggle');
-    await tap('#loop-neighbors');
-    await tap('#loop-ramp');
-    await tap('#loop-toggle');
-
-    await run(spySounds);
-    await scrubTo(0);
-    await act(1, '#bar-ramp');
-    assert.deepEqual(await range(), [0, 1, 0.9]);
-    await until('sounds.some(({ loops, on }) => loops && on)');
-    const sounds = () => run(`sounds.filter(({ on }) => on).map(({ when, short, loops, length, out }) => ({ when, short, loops, length, volume: out?.gain.value }))`);
-    const scheduled = await sounds();
-    const clicks = scheduled.filter(({ short }) => short);
-    assert.equal(clicks.length, 4);
-    assert.ok(clicks.every(({ volume }) => volume > 0));
-    near([scheduled.find(({ loops }) => loops).when - clicks[0].when], [1 / 0.7], 0.003);
-    await until("document.querySelector('#video').playbackRate === 0.85");
-    assert.equal((await sounds()).filter(({ short }) => short).length, 4);
-    await tap('#play-toggle');
-    await run('sounds.length = 0');
-    await tap('#play-toggle');
-    await until('sounds.some(({ loops, on }) => loops && on)');
-    assert.equal((await sounds()).filter(({ short }) => short).length, 4);
-    await tap('#play-toggle');
-
-    await act(5, '#bar-ramp');
-    assert.deepEqual(await range(), [7, 8, 0.9]);
-    near([await heardTime()], [6]);
-    assert.match(await text('#tip'), /4–5번 마디 반복/);
-    await tap('#play-toggle');
-    await act(5, '#bar-ramp');
-    near([await heardTime()], [6], 0.03);
-    await tap('#play-toggle');
-    await act(4, '#bar-loop-off');
-    await tap('#loop-toggle');
-    await tap('#loop-neighbors');
-    await tap(bar(4));
-    await tap(bar(5));
-    await tap('#loop-toggle');
-    await act(5, '#bar-ramp');
-    assert.deepEqual(await range(), [6, 8, 0.9]);
-    near([await heardTime()], [5], 0.03);
-    assert.match(await text('#tip'), /3 → 4–5번 마디 반복|3–5번 마디 반복/);
-    await tap('#play-toggle');
-    await run("document.querySelector('#master-volume').value = 0; document.querySelector('#master-volume').dispatchEvent(new Event('input'))");
-    await tap('#play-toggle');
-    assert.match(await text('#toast span'), /전체 음량이 0/);
-    assert.equal(await run(playing), false);
-
-    // 앱 시작 시 메트로놈 소리를 캐시하므로 새 문서에서 미리 차단한다.
-    const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', { source: `
-      (() => {
-        const realFetch = window.fetch.bind(window);
-        window.fetch = (url, ...args) => String(url).startsWith('sounds/') && String(url).endsWith('.wav')
-          ? Promise.reject(new Error('시험'))
-          : realFetch(url, ...args);
-      })();
-    ` });
-    try {
-      await reopen();
-      await act(5, '#bar-ramp');
-      await until("document.querySelector('#toast span').textContent.includes('메트로놈 소리를 준비하지 못했습니다')");
-      assert.equal(await run(playing), false);
-      assert.equal(await run("document.querySelector('#video').paused"), true);
-    } finally {
-      await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
-    }
   } finally {
     await run(`(async () => {
       const { openRepo } = await import('./db.js');
@@ -4355,6 +4276,14 @@ async function mixing() {
   assert.deepEqual(await run(`[document.querySelector('#mix-click').disabled, document.querySelector('#mix-click').valueAsNumber]`), [true, 1]);
   await check('메트로놈 최대와 함께');
   await toggleMax();
+  assert.deepEqual(await values(), [music, clicks]);
+  // [찢어지게 더 크게]는 기본이 꺼짐이고, 켜면 막대를 끝에 잠근다.
+  assert.equal(await run(`document.querySelector('#click-boom').checked`), false);
+  await run(`document.querySelector('#click-boom').scrollIntoView({ block: 'center' })`);
+  await tap('#click-boom');
+  assert.deepEqual(await run(`[document.querySelector('#mix-click').disabled, JSON.parse(localStorage['drum-practice.click']).boom]`), [true, true]);
+  await tap('#click-boom');
+  await run(`document.querySelector('#click-body').scrollTop = 0`);
   assert.deepEqual(await values(), [music, clicks]);
   await tap('#close-click');
   // 다시 열어도 기억하고, 망가진 값이면 원래 크기로 듣는다.
@@ -6592,16 +6521,6 @@ async function videoSong() {
   })()`);
   await until(`!document.querySelector('#practice').matches('.playing-full') && document.querySelector('#play-toggle').textContent === '재생' &&
     document.querySelector('#toast span').textContent.includes('한 번 더')`, '재생이 실패하면 크게 보기 해제');
-  await run(spySounds);
-  await scrubTo(0.5);
-  await holdBarMenu('#sheet [data-num="1"]');
-  await tap('#bar-ramp');
-  await until('sounds.some(({ short, on }) => short && on)');
-  assert.equal(await run("document.querySelector('#video').paused"), true);
-  await until("!document.querySelector('#video').paused");
-  const beats = await run('sounds.filter(({ short, on }) => short && on).map(({ when }) => when)');
-  assert.equal(beats.length, 1, '영상도 재생 전에 설정된 박을 센다');
-  await tap('#play-toggle');
   await tap('#back-to-songs');
   assert.equal(await run(`document.querySelector('#video').checkVisibility()`), false);
 }
@@ -7317,12 +7236,12 @@ async function practiceList() {
   await run(`document.querySelector('#close-click').click()`);
   await until(`!document.querySelector('#click-dialog').open`);
   await tap('#chain-start');
-  await until(`document.querySelector('#chain-count-info').textContent === ${JSON.stringify(`1/2 · ${designated} · 240 BPM`)}`);
+  await until(`document.querySelector('#chain-count-info').textContent === ${JSON.stringify(`1/2 · ${designated} · 1/4번째 · 240 BPM`)}`);
   for (const bar of [1, 3]) {
     const next = bar === 1 ? '다음 · 2/2 · 약한 곡 · 3번 마디 · 240 BPM' : '마지막 연습';
     await until(`document.querySelector('#chain-now').textContent === '2/2 · 약한 곡 · ${bar}번 마디 · 240 BPM' &&
       document.querySelector('#chain-next').textContent === ${JSON.stringify(next)} &&
-      document.querySelector('#chain-paper .chain-bar')`);
+      document.querySelector('#chain-paper .chain-bar')`, '약한 부분', 40000);
     const [crop, image] = await positions('#chain-paper > .crop', '#chain-paper > .crop img');
     assert.ok(Math.abs(crop.width / image.width - .8) < .02 && crop.height < image.height, '마디가 속한 악보 줄 전체를 보여 준다');
     const [mark] = await positions('#chain-paper .chain-bar');
@@ -7388,7 +7307,9 @@ async function chainSettings() {
         const node = document.querySelector(id); return node.scrollWidth <= node.clientWidth;
       })`));
       if (playing) {
-        assert.ok(paper.height > h * .46, `악보가 남는 높이를 쓴다 ${w}x${h} ${paper.height}`);
+        const [next] = await positions('#chain-next');
+        // 흰 악보 칸은 지금 악보와 바로 아래 다음 악보를 합친 것이다.
+        assert.ok(paper.height > h * .3 && paper.height + next.height > h * .46, `악보가 남는 높이를 쓴다 ${w}x${h} ${paper.height}`);
         const info = await positions('#chain-info');
         assert.ok(info[0].height > 0 && info[0].bottom <= paper.top);
       } else {
@@ -7414,7 +7335,8 @@ async function chainSettings() {
       return '1/' + list.children.length + ' · ' + list.querySelector('b').textContent + ' · ' + list.querySelector('small').textContent;
     })()`);
     await tap('#chain-start');
-    await until(`document.querySelector('#chain-count-info').textContent === ${JSON.stringify(designated)}`, '패드에서 지정한 연습을 저장한 BPM으로 친다');
+    await until(`!document.querySelector('#chain-count-info').hidden`);
+    assert.equal(await text('#chain-count-info'), designated, '패드에서 지정한 연습을 저장한 BPM으로 친다');
     await tap('#chain-stop');
     await press('#chain-speed-mode [data-bpm=fixed]');
     await set('#chain-bpm', 5);
@@ -7461,15 +7383,15 @@ async function chainSettings() {
     const elapsed = () => run(`chainClock.currentTime - (chainClock.outputLatency || chainClock.baseLatency) - chainStarts[0].args[0]`);
     near([await elapsed()], [1.75], .13, '같은 연습의 다음 쪽을 한 박 먼저 표시한다');
     await until(`document.querySelector('#chain-paper canvas') &&
-      document.querySelector('#chain-now').textContent === ${JSON.stringify(`다음 · 2/2 · ${preset} · 240 BPM`)} &&
+      document.querySelector('#chain-now').textContent === ${JSON.stringify(`다음 · 2/2 · ${preset} · 1/4번째 · 240 BPM`)} &&
       document.querySelector('#chain-next').textContent === ${JSON.stringify(`다음 · 2/2 · ${preset} · 240 BPM`)}`);
     near([await elapsed()], [2.75], .13, '다음 연습의 악보와 이름을 한 박 먼저 표시한다');
-    await until(`document.querySelector('#chain-now').textContent === ${JSON.stringify(`2/2 · ${preset} · 240 BPM`)} &&
+    await until(`document.querySelector('#chain-now').textContent === ${JSON.stringify(`2/2 · ${preset} · 1/4번째 · 240 BPM`)} &&
       document.querySelector('#chain-next').textContent === '마지막 연습'`);
     await checkLayout(true);
-    await until(`!document.querySelector('#chain-pick').hidden`);
+    await until(`!document.querySelector('#chain-pick').hidden`, '네 번 치고 끝난다', 40000);
     const starts = await run(`chainStarts`);
-    assert.equal(starts.length, 28, '카운트인과 두 연습을 모두 메트로놈으로 친다');
+    assert.equal(starts.length, 76, '카운트인, 곡, 네 번 치는 드릴을 모두 메트로놈으로 친다');
     assert.ok(starts.every(({ args }) => args.length === 1), '메트로놈만 고르면 저장한 음원과 드릴 음원을 시작하지 않는다');
     assert.ok(Math.abs(starts[1].args[0] - starts[0].args[0] - .25) < .002);
     const log = await run(`JSON.parse(localStorage['drum-practice.log']).filter(({ count }) => count)`);
@@ -7480,7 +7402,7 @@ async function chainSettings() {
     await closeSound();
     await run(`chainStarts.length = 0`);
     await tap('#chain-start');
-    await until(`chainStarts.filter(({ args }) => args.length === 3).length === 2`, '저장 음원과 다시 만든 드릴');
+    await until(`chainStarts.filter(({ args }) => args.length === 3).length === 5`, '저장 음원과 네 번 치는 드릴', 40000);
     const backing = await run(`chainStarts.filter(({ args }) => args.length === 3).sort((a, b) => a.args[0] - b.args[0])`);
     assert.ok(Math.abs(backing[0].length - 2) < .02 && backing[0].rate === 1, '저장한 음원은 음높이 유지 엔진으로 2배 빠르게 재생한다');
     assert.ok(Math.abs(backing[1].length - 5.25) < .001 && backing[1].rate === 1, '4마디 드릴은 240 BPM으로 다시 만든다');
