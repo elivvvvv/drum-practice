@@ -473,6 +473,8 @@ function goHome() {
   clearDisplay();
   player = mounted = null;
   clickMode = 'music';
+  practiceSoundSong = practiceSoundMedia = null;
+  mixWhy = '';
   keepAwake();
   const closed = cur;
   cur = step = null;
@@ -939,6 +941,19 @@ function mountMedia() {
       if (cur && !practice.hidden && !medley && !practiceRange) saveBest('whole', wholeRate);
       if (cur && !practice.hidden && !medley && !practiceRange) note(practiceEntry(), 0, 1);
       wholeRate = null;
+    },
+    onMixFallback() {
+      exerciseMode = 'click';
+      mixWhy = musicMixHelp;
+      if (practice.hidden) return;
+      if (!player.playing && weakView() && !medleyLoad) {
+        const loop = playerLoop();
+        setPracticeLoop(loop);
+        if (player.time < loop.a || player.time >= loop.b) player.seek(loop.a);
+        resumeMedley();
+      }
+      if (clickDialog.open) renderClick();
+      refresh();
     },
     onError(message) {
       wholeRate = lapRate = null;
@@ -1680,9 +1695,9 @@ function moveStarts(song, written, { again = song.again, reorder = false, widths
 }
 
 // 저장된 마디로 줄을 만든다. 기호가 없던 곡은 악보에 적힌 줄이 곧 연주 순서다.
-function layoutLines(song) {
-  const known = durationKnown();
-  const read = (counts) => linesOf(song.bars, known ? video.duration : Infinity, counts);
+function layoutLines(song, duration = durationKnown() ? video.duration : Infinity) {
+  const known = Number.isFinite(duration);
+  const read = (counts) => linesOf(song.bars, duration, counts);
   const { score } = song.song;
   song.again = Boolean(score?.again);
   song.tempo = song.song.tempo ?? null;
@@ -3828,7 +3843,7 @@ function startRecord(from) {
 // 지금 치는 것: 곡, 마디, 빠르기
 function practiceEntry() {
   const weak = weakView() && Boolean(weakParts[weakAt]);
-  let range = weak ? weakParts[weakAt] : hasLoop() && durationKnown() ? loopRange() : null;
+  let range = weak ? weakParts[weakAt] : hasLoop() && practiceReady() ? loopRange() : null;
   if (!weak && range?.first === 0 && range.last === cur.bars.length - 1) range = null;
   const pass = range ? passName(barNumbers, range.first) : '';
   const rate = currentRate();
@@ -3924,7 +3939,7 @@ const hasLoop = () => {
 const activeRamp = () => hasLoop() && (menuLoop ? Boolean(menuLoop.range) : ramp.on);
 const betweenBars = (a, b = a) => ({ first: Math.min(a, b), last: Math.max(a, b) });
 const savedRange = () => cur.loop.a !== null && cur.loop.b !== null
-  ? barsForRange(cur.bars, cur.loop.a, cur.loop.b, video.duration) : null;
+  ? barsForRange(cur.bars, cur.loop.a, cur.loop.b, practiceDuration()) : null;
 const loopRange = () => picking ? (picking.anchor === null ? null : betweenBars(picking.anchor, picking.edge ?? picking.anchor))
   : hasLoop() ? (menuLoop?.bars ?? savedRange()) : null;
 const pickedRange = ({ first, last }) => neighbors
@@ -3943,7 +3958,7 @@ function playerLoop() {
     return { ...loop, rate: rampRate, ramp: { every: ramp.every, step: ramp.step / 100, max: 1 }, requireLead: Boolean(menuLoop?.range) };
   }
   if (!weakView()) return loop;
-  const range = ({ first, last }) => ({ a: cur.bars[first].start, b: durationKnown() ? endSec(cur.bars, last, video.duration) : null });
+  const range = ({ first, last }) => ({ a: cur.bars[first].start, b: practiceReady() ? endSec(cur.bars, last, practiceDuration()) : null });
   const next = weakParts[weakAt + 1] ?? (medley?.ids.length > 1 ? null : weakParts[0]);
   // 네 번 뒤 옮겨 갈 때는 첫 박이 한 번 더 나기 전에 넘어간다.
   const moves = weakParts.length > 1 || medley?.ids.length > 1;
@@ -3958,7 +3973,7 @@ function layoutWeak(points) {
 }
 
 function resumeMedley() {
-  if (!medleyResume || !durationKnown()) return false;
+  if (!medleyResume || !practiceReady()) return false;
   medleyResume = false;
   void player.play();
   return true;
@@ -4048,6 +4063,17 @@ function showPractice(time) {
     $('#practice-title').focus();
     return;
   }
+  if (practiceSoundSong !== cur || practiceSoundMedia !== cur.media) {
+    practiceSoundSong = cur;
+    practiceSoundMedia = cur.media;
+    exerciseMode = 'mixed';
+    mixWhy = '';
+    if (requiresPracticeClick()) {
+      if (cur.media.mime.startsWith('video/')) mixWhy = videoMixHelp;
+      else if (video.error) mixWhy = musicMixHelp;
+      if (mixWhy) exerciseMode = 'click';
+    }
+  }
   layoutPractice();
   applyClick();
   const loop = playerLoop();
@@ -4057,13 +4083,13 @@ function showPractice(time) {
   player.seek(start);
   updateControls();
   updateTime();
-  if (clickDialog.open) checkMix();
+  if (clickDialog.open || requiresPracticeClick()) checkMix();
   sheet.scrollTop = 0;
   $('#practice-title').focus();
 }
 
 function layoutPractice() {
-  layoutLines(cur);
+  layoutLines(cur, practiceReady() ? practiceDuration() : Infinity);
   barNumbers = cur.lines.flatMap(({ nums }) => nums);
   printed = printedBars(cur.written, barNumbers, cur.bars);
   layoutBarMemos();
@@ -4092,14 +4118,14 @@ const barAt = (time, bars = cur.bars) => bars.findLastIndex(({ start }) => start
 function headAt(bars, time) {
   const index = Math.max(0, barAt(time, bars));
   const bar = bars[index];
-  const end = durationKnown() ? endSec(bars, index, video.duration) : 0;
+  const end = practiceReady() ? endSec(bars, index, practiceDuration()) : 0;
   const active = time >= bar.start - timeSlack() && time < end;
   // 첫 박을 0초보다 당겼으면 잘린 앞은 이미 지나간 것으로 친다.
   // 마디 하나짜리 첫 줄이나 좁게 인쇄된 첫 칸은 못갖춘마디라 칸 전체를 지나간다.
   const pickup = (cur.written[0] ?? cur.song?.score?.lines[0])?.count === 1 || (bars[1] && bar.w < bars[1].w * 0.75);
   let from = bar.start;
-  if (!index && !pickup && bar.start === 0 && cur.tempo && bars[1] && durationKnown()) {
-    from = Math.min(0, end - (endSec(bars, 1, video.duration) - bars[1].start));
+  if (!index && !pickup && bar.start === 0 && cur.tempo && bars[1] && practiceReady()) {
+    from = Math.min(0, end - (endSec(bars, 1, practiceDuration()) - bars[1].start));
   }
   return { index, x: active ? bar.x + (bar.w * Math.max(0, time - from)) / (end - from) : null };
 }
@@ -4362,11 +4388,11 @@ function showPaperPreview(next, now, resized) {
 
 // 다음 줄로 넘어가기 한 박 앞에서 떠나 한 박 뒤에 멈춘다. lead는 그 한 박(초)이고, 아주 빠르거나 느린 곡은 누른다.
 function paperAhead(index, time) {
-  const beat = (endSec(cur.bars, index, video.duration) - cur.bars[index].start) / (cur.tempo?.beats ?? 4) / currentRate();
+  const beat = (endSec(cur.bars, index, practiceDuration()) - cur.bars[index].start) / (cur.tempo?.beats ?? 4) / currentRate();
   const lead = Math.min(1.2, Math.max(0.35, beat)) || 0.35;
   const range = loopRange();
   const next = range && index === range.last ? range.first : index + 1;
-  const left = (endSec(cur.bars, index, video.duration) - time) / currentRate();
+  const left = (endSec(cur.bars, index, practiceDuration()) - time) / currentRate();
   return { index: !paperSeek && cur.bars[next] && time >= cur.bars[index].start && left <= lead ? next : index, lead };
 }
 
@@ -4570,15 +4596,15 @@ function updateTime() {
 function updateControls() {
   if (!cur.media) return;
   keepAwake();
-  const ready = durationKnown();
+  const ready = practiceReady();
   const rate = currentRate();
   const tip = $('#tip');
   weakOnlyButton.disabled = viewOf() === 'page' && (!ready || !weakParts.some(playableWeakPart));
   weakOnlyButton.textContent = weakOnly ? '악보로 돌아가기' : '약한 마디만 치기';
-  scrub.max = ready ? video.duration : 0;
+  scrub.max = ready ? practiceDuration() : 0;
   scrub.classList.toggle('unseen', viewOf() === 'weak');
   scrub.disabled = viewOf() === 'weak' || !ready;
-  $('#open-fix').disabled = !ready;
+  $('#open-fix').disabled = !durationKnown();
   playToggle.disabled = !ready && !player.playing && !medleyResume;
   playToggle.textContent = player.playing || medleyResume ? '멈추기' : '재생';
   const full = player.playing && !picking && !choosing;
@@ -4596,8 +4622,8 @@ function updateControls() {
   loop.disabled = medley ? medley.ids.length < 2 : choosing ? !weakPicked.length : !weakView() && !ready;
   loop.textContent = medley ? '다음 곡' : picking || choosing ? '선택 완료' : weakView() ? '마디 고르기' : hasLoop() ? '반복 끄기' : '마디 반복';
   loop.classList.toggle('unseen', medley?.ids.length === 1);
-  $('#click-toggle').classList.toggle('sel', clickMode !== 'music');
-  $('#click-toggle').ariaPressed = clickMode !== 'music';
+  $('#click-toggle').classList.toggle('sel', practiceClickMode() !== 'music');
+  $('#click-toggle').ariaPressed = practiceClickMode() !== 'music';
   $('#click-toggle').disabled = !ready;
   loop.classList.toggle('sel', choosing || Boolean(picking) || hasLoop());
   tip.classList.remove('order');
@@ -4707,7 +4733,8 @@ function finishPicking() {
 function barRangeTimes({ first, last }) {
   if (!hasBarTime(first) || !hasBarTime(last)) return null;
   const a = cur.bars[first].start;
-  const b = Math.min(video.duration, endSec(cur.bars, last, video.duration));
+  const duration = practiceDuration();
+  const b = Math.min(duration, endSec(cur.bars, last, duration));
   return a < b ? { a, b } : null;
 }
 
@@ -4774,7 +4801,7 @@ const playableWeakPart = ({ first, last }) => Boolean(barRangeTimes({ first, las
 function enterWeak(at) {
   layoutWeak(cur.loop.weak ?? []);
   const part = at === undefined ? weakParts.find(playableWeakPart) : weakParts[at];
-  if (!part || !durationKnown() || !playableWeakPart(part)) return toast('재생할 약한 마디가 없습니다.');
+  if (!part || !practiceReady() || !playableWeakPart(part)) return toast('재생할 약한 마디가 없습니다.');
   weakParts = weakParts.filter(playableWeakPart);
   player.pause();
   weakReturn = { time: player.time, page: shown === 'paper' ? pageAtTime() : sheetPage };
@@ -4814,8 +4841,8 @@ function finishChoosing() {
 on('#back-to-songs', 'click', () => closeLoadedSong(goHome()));
 // 누를 때마다 한 마디를 치고 들어간다. 반복과 다음 곡으로 이어질 때는 치지 않는다.
 const leadBar = (time) => click.lead === false ? null // 브라우저 시험에서만 끈다.
-  : countIn(cur.bars, cur.tempo?.beats ?? 4, time, video.duration, cur.tempo);
-const rampLead = (time) => requiredCountIn(cur.bars, time, video.duration, cur.tempo);
+  : countIn(cur.bars, cur.tempo?.beats ?? 4, time, practiceDuration(), cur.tempo);
+const rampLead = (time) => requiredCountIn(cur.bars, time, practiceDuration(), cur.tempo);
 
 function startPracticePlayback() {
   if (picking) finishPicking();
@@ -4917,7 +4944,7 @@ const insideLoop = (time) => {
 };
 function hasBarTime(index) {
   const start = cur.bars[index]?.start;
-  return start < video.duration && !(cur.bars[index + 1]?.start <= start);
+  return start < practiceDuration() && !(cur.bars[index + 1]?.start <= start);
 }
 const playablePositions = (num) => (printed[num - 1]?.positions ?? []).filter(hasBarTime);
 
@@ -5229,7 +5256,7 @@ function cancelBarHold(suppressClick = false) {
 }
 
 const canHoldBar = () => cur?.media && !practice.hidden && !document.hidden && viewOf() === 'page' &&
-  !picking && !choosing && !penBusy() && durationKnown() && !document.querySelector('dialog:modal');
+  !picking && !choosing && !penBusy() && practiceReady() && !document.querySelector('dialog:modal');
 
 function startBarHold(event, hit) {
   const hold = { id: event.pointerId, x: event.clientX, y: event.clientY, song: cur, hit };
@@ -5389,7 +5416,7 @@ sheet.addEventListener('click', (event) => {
     return;
   }
   const num = Number(hit.dataset.num);
-  if (!durationKnown()) return toast('음악을 불러온 뒤 마디를 누르세요.');
+  if (!practiceReady()) return toast('음악을 불러온 뒤 마디를 누르세요.');
   if (choosing) {
     const index = Number(hit.dataset.bar);
     return index < 0 ? noBarTime(num) : toggleWeak(index);
@@ -5441,6 +5468,21 @@ if (globalThis.ResizeObserver) {
 }
 
 /* ---------- 메트로놈 ---------- */
+const musicMixHelp = '이 음악은 메트로놈과 함께 들을 수 없습니다.';
+const videoMixHelp = '영상 곡은 메트로놈과 함께 들을 수 없습니다.';
+const requiresPracticeClick = () => Boolean(exerciseSide(cur?.song));
+const practiceClickMode = () => requiresPracticeClick() ? exerciseMode : clickMode;
+const exerciseDuration = () => {
+  const last = cur.bars.at(-1);
+  const barLength = cur.tempo ? 60 * cur.tempo.beats / cur.tempo.bpm : 2;
+  return endSec(cur.bars, cur.bars.length - 1, Math.max(last.end ?? 0, last.start + barLength));
+};
+const practiceReady = () => durationKnown() || (requiresPracticeClick() && exerciseMode === 'click' && Boolean(cur.bars.length));
+const practiceDuration = () => !durationKnown() && practiceReady()
+  ? exerciseDuration() : video.duration;
+
+let practiceSoundSong, practiceSoundMedia;
+let exerciseMode = 'mixed';
 let clickMode = 'music'; // 연습할 때 듣는 것: music, click, mixed. 곡을 닫으면 음악으로 돌아온다.
 let clicker; // 시작 화면의 메트로놈
 let taster; // 고른 소리를 잠깐 들려주는 메트로놈
@@ -5466,7 +5508,10 @@ for (const [key, min, max] of [['bpm', 20, 400], ['beats', 1, 12], ['split', 1, 
   if (!Number.isInteger(click[key]) || click[key] < min || click[key] > max) click[key] = clickFirst[key];
 }
 click.rest = click.rest === true;
-const requiredClickMix = () => mixVolumes({ ...click, click: click.click || clickFirst.click });
+const requiredClickVolumes = () => ({ ...click, click: click.click || clickFirst.click });
+const requiredClickMix = () => mixVolumes(requiredClickVolumes());
+const practiceClickVolumes = () => requiresPracticeClick() ? requiredClickVolumes() : click;
+const practiceSoundOptions = () => ({ fallback: requiresPracticeClick() });
 preload(clickSound());
 
 // 재생하거나 악보를 읽는 동안 화면이 꺼지지 않게 한다.
@@ -5505,26 +5550,36 @@ const applyRest = (target) => target.setRest(click.restOn, click.rest ? click.re
 
 function applyClick() {
   const video = cur.media.mime.startsWith('video/');
-  if (clickMode === 'mixed' && video) toast('영상 곡은 음악만 들려줍니다.');
+  const mode = practiceClickMode();
+  const required = requiresPracticeClick();
+  if (mode === 'mixed' && video) toast('영상 곡은 음악만 들려줍니다.');
   player.setLevels(clickLevel); // 음악만 들을 때도 들어가기 전 한 마디에 쓴다.
   applyRest(player);
-  player.setVolumes(click);
-  player.setSound(clickSound()).catch(() => {}); // 못 읽으면 재생할 때 알린다.
-  if (clickMode === 'music' || (clickMode === 'mixed' && video)) return player.setMetronome(null);
-  const beats = cur.tempo?.beats ?? 4;
-  player.setMetronome({ bars: cur.bars, beats, bpm: clickBpm(cur, beats), split: click.split, mixed: clickMode === 'mixed', tempo: Boolean(cur.tempo) });
-  player.setVolumes(click);
+  player.setSound(clickSound(), practiceSoundOptions()).catch(() => {});
+  if (mode === 'music' || (mode === 'mixed' && video)) player.setMetronome(null);
+  else {
+    const beats = cur.tempo?.beats ?? 4;
+    const fallbackDuration = required ? exerciseDuration() : undefined;
+    const duration = required && !durationKnown() ? fallbackDuration : video.duration;
+    player.setMetronome({ bars: cur.bars, beats, bpm: clickBpm(cur, beats, duration), split: click.split,
+      mixed: mode === 'mixed', tempo: Boolean(cur.tempo), fallbackDuration });
+  }
+  player.setVolumes(practiceClickVolumes());
 }
 
 function renderClick() {
   const chaining = chainDialog.open;
-  const mode = chaining ? chainMode() : clickMode;
+  const exercise = !chaining && requiresPracticeClick();
+  const mode = chaining ? chainMode() : practiceClickMode();
   const unavailable = chaining ? '' : mixWhy;
   const musicButton = $('#click-mode [data-mode="music"]');
-  musicButton.disabled = chaining;
   const chainWhy = $('#chain-click-why');
+  const exerciseWhy = $('#exercise-click-why');
+  const requiredWhy = chaining ? chainWhy : exercise ? exerciseWhy : null;
+  musicButton.disabled = Boolean(requiredWhy);
   chainWhy.hidden = !chaining;
-  if (chaining) musicButton.setAttribute('aria-describedby', chainWhy.id);
+  exerciseWhy.hidden = !exercise;
+  if (requiredWhy) musicButton.setAttribute('aria-describedby', requiredWhy.id);
   else musicButton.removeAttribute('aria-describedby');
   for (const button of document.querySelectorAll('#click-mode button')) button.ariaPressed = button.dataset.mode === mode;
   for (const button of document.querySelectorAll('#click-split button')) button.ariaPressed = Number(button.dataset.split) === click.split;
@@ -5541,9 +5596,9 @@ function renderClick() {
     const value = full ? 1 : click[key];
     $(id).disabled = full;
     $(id).value = value;
-    if (chaining && key === 'click') $(id).setAttribute('aria-describedby', chainWhy.id);
+    if (requiredWhy && key === 'click') $(id).setAttribute('aria-describedby', requiredWhy.id);
     else $(id).removeAttribute('aria-describedby');
-    $(id).ariaValueText = full ? '최대' : value ? `20단계 중 ${Math.round(value * 20)}` : chaining ? '0, 기본 크기로 재생' : '소리 없음';
+    $(id).ariaValueText = full ? '최대' : value ? `20단계 중 ${Math.round(value * 20)}` : requiredWhy ? '0, 기본 크기로 재생' : '소리 없음';
   }
   // 음악만 들을 때는 고를 것이 없다.
   $('#click-notes').hidden = $('#click-pattern').hidden = $('#click-options').hidden = (Boolean(cur) || chainDialog.open) && mode === 'music';
@@ -5651,7 +5706,7 @@ function pickSound(sound) {
   saveClick({ sound });
   showStatus($('#click-state'));
   renderClick();
-  (cur ? player : clicker).setSound(clickSound()).catch(player?.playing ? clickFailed : () => {});
+  (cur ? player : clicker).setSound(clickSound(), practiceSoundOptions()).catch(player?.playing ? clickFailed : () => {});
   taste();
 }
 
@@ -5666,7 +5721,7 @@ on('#click-max', 'change', ({ target }) => {
 });
 function applyClickLoudness() {
   (cur ? player : clicker).setLevels(clickLevel);
-  player?.setVolumes(click);
+  player?.setVolumes(practiceClickVolumes());
   pickSound(click.sound);
 }
 
@@ -5692,15 +5747,24 @@ on('#click-toggle', 'click', () => {
 // 이어 연습은 창을 열어 둔 채로도 곡이 바뀐다.
 function checkMix() {
   const song = cur;
-  const isVideo = song.media.mime.startsWith('video/');
-  mixWhy = isVideo ? '영상 곡은 메트로놈과 함께 들을 수 없습니다.' : '';
-  renderClick();
-  if (isVideo) return;
+  const media = song.media;
+  const required = requiresPracticeClick();
+  const isVideo = media.mime.startsWith('video/');
+  if (!required) mixWhy = isVideo ? videoMixHelp : '';
+  if (clickDialog.open) renderClick();
+  if (isVideo || (required && mixWhy)) return;
   void player.loadMusic().then((ok) => {
-    if (cur !== song || ok || !clickDialog.open) return;
-    mixWhy = '이 음악은 메트로놈과 함께 들을 수 없습니다.';
-    if (clickMode === 'mixed') setClickMode('music');
-    else renderClick();
+    if (cur !== song || song.media !== media || practice.hidden || ok) return;
+    if (required) {
+      if (!player.fallbackToClick()) {
+        mixWhy = musicMixHelp;
+        if (clickDialog.open) renderClick();
+      }
+    } else if (clickDialog.open) {
+      mixWhy = musicMixHelp;
+      if (clickMode === 'mixed') setClickMode('music');
+      else renderClick();
+    }
   });
 }
 function stopClickSheet() {
@@ -5731,7 +5795,10 @@ function changeClick() {
   updateTime();
 }
 function setClickMode(mode) {
-  clickMode = mode;
+  if (requiresPracticeClick()) {
+    if (mode === 'music' || (mode === 'mixed' && mixWhy)) return;
+    exerciseMode = mode;
+  } else clickMode = mode;
   changeClick();
 }
 on('#click-mode', 'click', ({ target }) => {
@@ -5740,15 +5807,19 @@ on('#click-mode', 'click', ({ target }) => {
   if (chainDialog.open) {
     saveChainSettings({ mode });
     renderClick();
-  } else if (mode !== clickMode) setClickMode(mode);
+  } else if (mode !== practiceClickMode()) setClickMode(mode);
 });
 for (const [id, key] of mixBars) {
   const set = (value) => {
     saveClick({ [key]: value });
-    player?.setVolumes(click);
+    player?.setVolumes(practiceClickVolumes());
     renderClick();
   };
-  const hear = () => { if (key === 'click') taste(0, (chainDialog.open ? requiredClickMix() : mixVolumes(click)).click); };
+  const hear = () => {
+    if (key !== 'click') return;
+    const volumes = chainDialog.open ? requiredClickVolumes() : practiceClickVolumes();
+    taste(0, mixVolumes(volumes).click);
+  };
   on(id, 'input', () => set($(id).valueAsNumber));
   on(id, 'change', hear);
   bindReset($(id), () => {
@@ -6133,8 +6204,15 @@ async function openWeak(item, at, button) {
   await openSong(item, button);
   const song = cur;
   if (song?.id !== item.song.id || practice.hidden) return;
-  if (!durationKnown()) await new Promise((done) => video.addEventListener('loadedmetadata', done, { once: true }));
-  if (cur !== song || practice.hidden) return;
+  if (!practiceReady() && !video.error) await new Promise((done) => {
+    const target = video;
+    const waiting = new AbortController();
+    for (const type of ['loadedmetadata', 'error']) target.addEventListener(type, () => {
+      waiting.abort();
+      done();
+    }, { signal: waiting.signal });
+  });
+  if (cur !== song || practice.hidden || !practiceReady()) return;
   enterWeak(at);
 }
 

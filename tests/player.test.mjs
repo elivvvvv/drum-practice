@@ -357,6 +357,78 @@ function loopParts(t, loads = true, slow = false) {
   } };
 }
 
+for (const failure of ['decode', 'start', 'stream', 'media']) {
+  test(`저장한 연습: ${failure} 실패 뒤에도 같은 재생에서 메트로놈을 친다`, async (t) => {
+    loopParts(t);
+    let decoded;
+    const loading = new Promise((resolve) => { decoded = resolve; });
+    const starts = [];
+    const follows = [];
+    const soundOptions = [];
+    const playingFrom = [];
+    let looperHooks;
+    let failures = 0;
+    let ready = false;
+    let volume;
+    const { player, video, errors } = setup(t, undefined, {
+      onStart: (from) => playingFrom.push(from),
+      onMixFallback: () => failures++,
+      createLooper(hooks) {
+        looperHooks = hooks;
+        return {
+          load: () => loading,
+          unload() {},
+          prepare: async () => ready = true,
+          ready: () => ready,
+          start() {
+            if (failure === 'start') throw new Error('시험용 재생 실패');
+          },
+          stop() {},
+          anchor: { a: 0, b: 20, at: 0, rate: 1, loop: false },
+          time: 2.5,
+        };
+      },
+      createMetronome: () => ({
+        beat: 5,
+        stop() {}, setLoop() {},
+        setVolume(value) { volume = value; },
+        setSound(id, options) { soundOptions.push({ id, options }); return Promise.resolve(); },
+        follow() { follows.push(volume); return true; },
+        start(options) { starts.push({ ...options, volume }); return true; },
+      }),
+    });
+    const bars = [{ start: 2, end: 3 }, { start: 3, end: 4 }];
+    const media = new Blob(['오디오'], { type: 'audio/wav' });
+    player.load(media, null, media);
+    video.current = 2;
+    player.setMetronome({ bars, bpm: 240, beats: 4, split: 1, mixed: true, fallbackDuration: 4 });
+    player.setVolumes({ music: 1, click: 1 });
+    await player.setSound('cowbell', { fallback: true });
+    await player.play();
+    assert.equal(player.playing, true);
+    assert.deepEqual(starts, []);
+    if (failure === 'media') {
+      video.duration = NaN;
+      video.error = { code: 4 };
+      video.dispatchEvent(new Event('error'));
+    }
+    decoded(failure !== 'decode');
+    await flushEvents();
+    if (failure === 'stream') {
+      assert.deepEqual(follows, [0.5]);
+      looperHooks.onError();
+    } else assert.deepEqual(follows, []);
+    assert.equal(failures, 1);
+    assert.equal(player.playing, true);
+    assert.deepEqual(starts, [{ bpm: 240, beats: 4, split: 1, from: failure === 'stream' ? 2 : 0, at: undefined, volume: 1 }]);
+    assert.deepEqual(soundOptions, [{ id: 'cowbell', options: { fallback: true } }]);
+    assert.deepEqual(playingFrom, [2]);
+    assert.deepEqual(errors, []);
+    assert.equal(video.plays, 0, '실패 후 음악만 재생하지 않는다');
+    assert.equal(player.time, 3.25);
+  });
+}
+
 test('전체 음량을 내릴 때만 다른 video를 연결하고 100%에서 원래 video로 돌아온다', async (t) => {
   loopParts(t);
   const context = audio();

@@ -340,6 +340,29 @@ test('드릴과 이어 치기는 클릭 파일을 읽지 못해도 강박과 약
   metro.stop();
 });
 
+test('클릭 파일이 재생을 요청한 뒤 실패해도 대체 소리를 내고 일반 곡에는 남기지 않는다', async () => {
+  const { createMetronome } = await import('../metronome.js?pending-backup-click');
+  const metro = createMetronome();
+  let release;
+  gate = new Promise((resolve) => { release = resolve; });
+  broken = true;
+  const sound = CLICKS[1].id;
+  const loading = metro.setSound(sound, { fallback: true });
+  const playing = metro.start({ bpm: 120, beats: 4 });
+  assert.equal(heard().length, 0);
+  release();
+  assert.equal(await playing, true);
+  await loading;
+  assert.ok(heard().length > 1);
+  assert.ok(heard().every(({ buffer }) => buffer.duration === 0.04));
+  metro.stop();
+
+  sources = [];
+  await assert.rejects(metro.setSound(sound));
+  await assert.rejects(metro.start({ bpm: 120, beats: 4 }));
+  assert.equal(heard().length, 0);
+});
+
 // 여린 파일은 이미 절반 크기다.
 const loud = ({ buffer, to }) => to.gain.value * to.to.to.gain.value * (buffer.includes('_weak') ? 0.5 : 1);
 const same = (x, y) => x.buffer === y.buffer && x.to.gain.value === y.to.gain.value && x.playbackRate === y.playbackRate;

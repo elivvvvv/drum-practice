@@ -3986,8 +3986,13 @@ async function metronomePractice() {
   await run(spySounds);
   await openSong(clickSong);
   await practiceReady();
+  assert.equal((await stored(clickSong)).song.exercise, undefined, '내 곡에서 연 일반 곡');
   await tap('#click-toggle');
-  assert.equal(await run(`document.querySelector('#click-mode [data-mode="music"]').ariaPressed`), 'true');
+  assert.deepEqual(await run(`[
+    document.querySelector('#click-mode [data-mode=music]').ariaPressed,
+    document.querySelector('#click-mode [data-mode=music]').disabled,
+    document.querySelector('#exercise-click-why').hidden
+  ]`), ['true', false, true]);
   assert.equal(await run(`document.querySelector('#click-notes').hidden && document.querySelector('#click-options').hidden`), true);
   assert.equal(await run(`document.querySelector('#click-mix').checkVisibility()`), false);
   await check('곡 연습 기본 소리');
@@ -6905,6 +6910,7 @@ async function drillVideo() {
   await run(`localStorage.setItem('drum-practice.loop-options', '{"ramp":{"on":true,"every":1,"step":15,"start":70}}')`);
   await open();
   await fake();
+  await run(spySounds);
   await openExercise('내 손풀기');
   await practiceReady();
   assert.equal(await text('#loop-toggle'), '반복 끄기');
@@ -6912,6 +6918,9 @@ async function drillVideo() {
   if (shots) await writeFile(path.join(shots, `${view}-드릴연습.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
   await tap('#play-toggle');
   await until(`document.querySelector('#speed').value === String(Math.round(290 * 0.85))`, '빨라짐');
+  await until(`sounds.find(({ loops, on }) => loops && on) && sounds.some(({ short, on, when, context, out }) =>
+    short && on && out.gain.value > 0 && when >= sounds.find(({ loops, on }) => loops && on).when && context.currentTime > when)`,
+  '저장한 드릴은 반주가 재생되는 동안에도 메트로놈이 난다');
   const record = () => run(`JSON.parse(localStorage.getItem('drum-practice.best') ?? '{}')['${saved.song.id}']?.loop ?? 0`);
   for (let i = 0; i < 100 && await record() < 100; i++) await wait(150);
   assert.equal(await record(), 100, '연습 기록');
@@ -7358,10 +7367,14 @@ async function practiceList() {
 }
 
 async function requiredPracticeClicks() {
-  const title = '메트로놈 필수 확인 곡';
+  const title = '0000-B 메트로놈 필수 확인 곡';
+  const ownTitle = '0000-A 메트로놈 필수 확인 일반 곡';
+  const nextTitle = '0000-C 메트로놈 필수 확인 다음 곡';
   const videoTitle = '메트로놈 필수 영상 연습';
+  const brokenTitle = '메트로놈 필수 깨진 연습';
+  const delayedTitle = '메트로놈 필수 풀기 실패 연습';
   const keys = ['drum-practice.click', 'drum-practice.chain-settings', 'drum-practice.master-volume'];
-  const settings = [{ music: 1, click: 0, rest: true, restOn: 1, restOff: 1 }, { mode: 'music', fixed: false, bpm: 100 }, 100];
+  const settings = [{ music: 1, click: 0, rest: true, restOn: 1, restOff: 1, lead: false }, { mode: 'music', fixed: false, bpm: 100 }, 100];
   const previous = await run(`${JSON.stringify(keys)}.map((key) => localStorage.getItem(key))`);
   const ids = await run(`(async () => {
     const repo = await (await import('./db.js')).openRepo();
@@ -7387,14 +7400,18 @@ async function requiredPracticeClicks() {
     for (const track of stream.getTracks()) track.stop();
     await context.close();
     const video = new Blob(chunks, { type: 'video/mp4' });
-    const bundles = await Promise.all(${JSON.stringify([title, videoTitle])}.map(async (title, index) => {
+    const bundles = await Promise.all(${JSON.stringify([title, videoTitle, brokenTitle, delayedTitle, ownTitle, nextTitle])}.map(async (title, index) => {
       const id = crypto.randomUUID();
       const page = { id: crypto.randomUUID(), mime: 'image/png', blob: await makePage(1) };
-      const media = { id: crypto.randomUUID(), mime: index ? video.type : 'audio/wav', blob: index ? video : makeSound(4) };
+      const media = { id: crypto.randomUUID(), mime: index === 1 ? video.type : 'audio/wav',
+        blob: index === 1 ? video : index === 2 ? new Blob(['깨진 음원']) : makeSound(index === 3 ? 3 : 4) };
       const bars = [0, 1].map((start) => ({ id: crypto.randomUUID(), songId: id, pageId: page.id,
         start, end: start + 1, joinsNext: true, x: .1 + start * .4, y: .2, w: .4, h: .2 }));
-      return { song: { id, title, exercise: 'pad', pageIds: [page.id], mediaId: media.id,
-        tempo: { bpm: 240, beats: 4 }, loop: { a: null, b: null, rate: 1, prepSec: 0 } }, assets: [page, media], bars };
+      const weak = index === 0 || index >= 4 ? [{ page: 0, x: .3, y: .3 }] : [];
+      const song = { id, title, star: Boolean(weak.length), pageIds: [page.id], mediaId: media.id,
+        tempo: { bpm: 240, beats: 4 }, loop: { a: null, b: null, rate: 1, prepSec: 0, weak } };
+      if (index < 4) song.exercise = index === 2 ? 'kit' : 'pad';
+      return { song, assets: [page, media], bars };
     }));
     await repo.addAll(bundles);
     ${JSON.stringify(keys)}.forEach((key, i) => localStorage.setItem(key, JSON.stringify(${JSON.stringify(settings)}[i])));
@@ -7473,15 +7490,115 @@ async function requiredPracticeClicks() {
     await closeChainSound();
     await tap('#close-chain');
 
+    const soundingClicks = `${shortClicks}.filter(({ out, context, when }) => out.gain.value > 0 && context.currentTime > when)`;
+    const played = "document.querySelector('#play-toggle').textContent === '멈추기'";
+    const mode = (name) => run(`document.querySelector('#click-mode [data-mode=${name}]').ariaPressed`);
+    const requireMusicDisabled = async () => {
+      assert.deepEqual(await run(`[
+        document.querySelector('#click-mode [data-mode=music]').disabled,
+        document.querySelector('#click-mode [data-mode=music]').getAttribute('aria-describedby'),
+        document.querySelector('#exercise-click-why').checkVisibility(),
+        document.querySelector('#chain-click-why').hidden
+      ]`), [true, 'exercise-click-why', true, true]);
+      assert.doesNotMatch(await text('#exercise-click-why'), /연습 시작/);
+      await run(`document.querySelector('#click-mode [data-mode=music]').click()`);
+      assert.equal(await mode('music'), 'false');
+    };
+    const clickOnly = async (name, releaseDecode = false) => {
+      await openExercise(name);
+      await practiceReady();
+      await run('sounds.length = 0');
+      await tap('#play-toggle');
+      if (releaseDecode) {
+        assert.equal(await run(played), true, '음악을 푸는 중에 재생을 누른다');
+        assert.equal(await run('sounds.length'), 0);
+        await run(`failPracticeDecode(new Error('시험용 음원 풀기 실패'))`);
+      }
+      await until(`${played} && ${soundingClicks}.some(({ out }) => out.gain.value === 1)`, name + ' 메트로놈만 실제 재생');
+      assert.equal(await run(`document.querySelector('#video').paused && sounds.every(({ short, on }) => short || !on)`), true);
+      await tap('#play-toggle');
+      await tap('#click-toggle');
+      await requireMusicDisabled();
+      assert.equal(await mode('click'), 'true');
+      assert.equal(await run(`document.querySelector('#click-mode [data-mode=mixed]').disabled`), true);
+      assert.match(await text('#click-why'), /함께 들을 수 없습니다/);
+      await tap('#close-click');
+      await tap('#back-to-songs');
+      assert.deepEqual(await storedSettings(), restored);
+    };
+
+    await openExercise(title);
+    await practiceReady();
+    await run('sounds.length = 0');
+    await tap('#play-toggle');
+    await until(`sounds.some(({ short, on }) => !short && on) && ${soundingClicks}.some(({ out }) => out.gain.value === 0.5)`,
+      '연습 탭의 저장 연습은 창을 열지 않아도 반주와 기본 크기의 클릭이 난다');
+    await tap('#play-toggle');
+    await tap('#click-toggle');
+    await requireMusicDisabled();
+    assert.equal(await mode('mixed'), 'true');
+    assert.deepEqual(await run(`[document.querySelector('#mix-click').valueAsNumber, document.querySelector('#mix-click').ariaValueText]`),
+      [0, '0, 기본 크기로 재생']);
+    await tap('#click-mode [data-mode=click]');
+    assert.equal(await mode('click'), 'true');
+    await tap('#close-click');
+    await tap('#back-to-songs');
     await openExercise(title);
     await practiceReady();
     await tap('#click-toggle');
-    assert.equal(await run(`document.querySelector('#click-mode [data-mode=music]').ariaPressed`), 'true');
+    assert.equal(await mode('mixed'), 'true', '다시 열면 저장 연습 기본 모드로 돌아온다');
+    await tap('#close-click');
+    await tap('#back-to-songs');
+
+    await clickOnly(videoTitle);
+    await clickOnly(brokenTitle);
+    await run(`(() => {
+      const decode = OfflineAudioContext.prototype.decodeAudioData;
+      OfflineAudioContext.prototype.decodeAudioData = function (data, ...rest) {
+        if (data.byteLength !== 24044) return decode.call(this, data, ...rest);
+        return new Promise((resolve, reject) => { window.failPracticeDecode = reject; });
+      };
+    })()`);
+    await clickOnly(delayedTitle, true);
+
+    await tapWeakAll();
+    await until(`document.querySelector('#practice-title').textContent === ${JSON.stringify(ownTitle)}`);
+    await practiceReady();
+    await tap('#click-toggle');
+    assert.equal(await mode('music'), 'true');
+    await run(`document.querySelector('#close-click').click()`);
+    await until(`!document.querySelector('#click-dialog').open`);
+    await tap('#loop-toggle');
+    await until(`document.querySelector('#practice-title').textContent === ${JSON.stringify(title)}`);
+    await practiceReady();
+    await tap('#click-toggle');
+    await requireMusicDisabled();
+    assert.equal(await mode('mixed'), 'true');
+    await tap('#click-mode [data-mode=click]');
+    await tap('#close-click');
+    await tap('#loop-toggle');
+    await until(`document.querySelector('#practice-title').textContent === ${JSON.stringify(nextTitle)}`);
+    await practiceReady();
+    await tap('#click-toggle');
+    assert.equal(await mode('music'), 'true', '이어 연습에서 일반 곡으로 돌아오면 저장 연습 모드가 새지 않는다');
     assert.equal(await run(`document.querySelector('#click-mode [data-mode=music]').disabled`), false);
-    assert.equal(await run(`document.querySelector('#chain-click-why').hidden`), true);
-    await until(`!document.querySelector('#click-mode [data-mode=mixed]').disabled`);
-    await tap('#click-mode [data-mode=mixed]');
-    assert.deepEqual(await run(`[document.querySelector('#mix-click').valueAsNumber, document.querySelector('#mix-click').ariaValueText]`), [0, '소리 없음']);
+    await tap('#close-click');
+    await tap('#back-to-songs');
+    await tap('#open-songs');
+    await openSong(ownTitle);
+    await practiceReady();
+    await run('sounds.length = 0');
+    await tap('#play-toggle');
+    await until(`!document.querySelector('#video').paused && document.querySelector('#video').currentTime > 0.25`);
+    assert.equal(await run(`${shortClicks}.length`), 0, '내 곡은 연습에서 돌아온 뒤에도 음악만 난다');
+    await tap('#play-toggle');
+    await tap('#click-toggle');
+    assert.deepEqual(await run(`[
+      document.querySelector('#click-mode [data-mode=music]').ariaPressed,
+      document.querySelector('#click-mode [data-mode=music]').disabled,
+      document.querySelector('#exercise-click-why').hidden,
+      document.querySelector('#mix-click').valueAsNumber
+    ]`), ['true', false, true, 0]);
     assert.deepEqual(await storedSettings(), restored);
     await tap('#close-click');
     await tap('#back-to-songs');

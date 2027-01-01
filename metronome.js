@@ -38,7 +38,7 @@ function load(id) {
   return decoded.get(id);
 }
 
-// 파일을 읽을 수 없어도 드릴과 이어 치기에서 박을 들을 수 있게 짧은 클릭을 만든다.
+// 파일을 읽을 수 없을 때 쓸 짧은 클릭을 만든다.
 let backupClick;
 function backupBuffers() {
   if (backupClick) return backupClick;
@@ -66,6 +66,7 @@ export const setBoom = (on) => { boom = on; };
 
 export function createMetronome({ onBeat, onWrap, onStop } = {}) {
   let sound = CLICKS[0].id;
+  let fallbackSound = false;
   let loadedId;
   let buffers;
   let context;
@@ -232,6 +233,8 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
     onStop?.();
   }
 
+  const readSound = (id, fallback) => fallback ? load(id).catch(backupBuffers) : load(id);
+
   // 시작하면 true, 읽는 사이 멈췄으면 false, 소리를 못 읽으면 reject.
   async function begin(place) {
     stop();
@@ -247,7 +250,7 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
     if (loadedId !== sound || !awake()) {
       try {
         const id = sound;
-        const [loaded] = await Promise.all([load(id), wake()]);
+        const [loaded] = await Promise.all([loadedId === id ? buffers : readSound(id, fallbackSound), wake()]);
         if (mine !== turn) return false;
         if (id === sound) [buffers, loadedId] = [loaded, id];
         else buffers ??= loaded; // 새로 고른 소리는 setSound가 이어서 바꾼다.
@@ -276,15 +279,10 @@ export function createMetronome({ onBeat, onWrap, onStop } = {}) {
     // 읽지 못하면 reject. 재생 중이면 다음 박부터 새 소리.
     async setSound(id, { fallback = false } = {}) {
       sound = id;
-      let loaded;
-      try {
-        loaded = await load(id);
-      } catch (error) {
-        if (!fallback) throw error;
-        if (sound !== id) return;
-        loaded = backupBuffers();
-      }
-      if (sound !== id) return;
+      fallbackSound = fallback;
+      if (!fallback && buffers && buffers === backupClick) loadedId = undefined;
+      const loaded = await readSound(id, fallback);
+      if (sound !== id || fallbackSound !== fallback) return;
       [buffers, loadedId] = [loaded, id];
       replan();
     },

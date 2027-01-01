@@ -33,7 +33,7 @@ async function decode(blob) {
 }
 
 // 소리를 틈 없이 이어 재생한다. 반복은 표본 단위로 이어진 한 덩어리, 곡 전체는 조각을 이어 붙인다.
-export function createLooper({ onWrap, onStop, onEnd, onStep }) {
+export function createLooper({ onWrap, onStop, onError = onStop, onEnd, onStep }) {
   let song, loading, want, step, now, lastTime = 0, volume = 1;
 
   // 원래 소리의 from~to. 곡 밖은 조용한 소리.
@@ -209,7 +209,7 @@ export function createLooper({ onWrap, onStop, onEnd, onStep }) {
       mine.cursor = first + data.end;
       pump();
     };
-    mine.worker.onerror = () => { if (now === mine) { stop(); onStop?.(); } };
+    mine.worker.onerror = () => { if (now === mine) { stop(); onError?.(); } };
     mine.worker.postMessage({ channels, from: PAD, to: PAD + to - mine.cursor, offset: mine.cursor - PAD - first, rate, last },
       channels.map(channel => channel.buffer));
   }
