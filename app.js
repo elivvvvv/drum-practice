@@ -473,6 +473,7 @@ function goHome() {
   clearDisplay();
   player = mounted = null;
   clickMode = 'mixed';
+  mixWhy = '';
   keepAwake();
   const closed = cur;
   cur = step = null;
@@ -958,6 +959,7 @@ function mountMedia() {
   });
   clearDisplay();
   mounted = cur.media;
+  mixWhy = mounted.mime.startsWith('video/') ? '영상 곡은 메트로놈과 함께 들을 수 없습니다.' : '';
   const [playback, original] = playbacks.get(mounted);
   player.load(playback, original, mounted.mime.startsWith('video/') ? null : original ?? playback);
 }
@@ -3849,7 +3851,6 @@ function tick() {
   showChain();
   if (document.hidden) return;
   if (cur && !practice.hidden && !medleyLoad && player?.playing && !(menuLoop?.range && player.counting)) note(practiceEntry(), sec, 0);
-  else if (chain?.at >= 0) note(chainEntry(chain.parts[chain.at]), sec, 0);
   else if (preview && currentDrill() && !chartEdit) {
     const drill = currentDrill();
     const length = preview.loopEnd - preview.loopStart;
@@ -4058,7 +4059,7 @@ function showPractice(time) {
   player.seek(start);
   updateControls();
   updateTime();
-  if (clickDialog.open) checkMix();
+  checkMix();
   sheet.scrollTop = 0;
   $('#practice-title').focus();
 }
@@ -4597,8 +4598,9 @@ function updateControls() {
   loop.disabled = medley ? medley.ids.length < 2 : choosing ? !weakPicked.length : !weakView() && !ready;
   loop.textContent = medley ? '다음 곡' : picking || choosing ? '선택 완료' : weakView() ? '마디 고르기' : hasLoop() ? '반복 끄기' : '마디 반복';
   loop.classList.toggle('unseen', medley?.ids.length === 1);
-  $('#click-toggle').classList.toggle('sel', clickMode !== 'music');
-  $('#click-toggle').ariaPressed = clickMode !== 'music';
+  const clicksOn = clickMode === 'click' || (clickMode === 'mixed' && !mixWhy);
+  $('#click-toggle').classList.toggle('sel', clicksOn);
+  $('#click-toggle').ariaPressed = clicksOn;
   $('#click-toggle').disabled = !ready;
   loop.classList.toggle('sel', choosing || Boolean(picking) || hasLoop());
   tip.classList.remove('order');
@@ -5465,6 +5467,7 @@ for (const key of ['music', 'click']) {
 }
 // 예전에 메트로놈 막대를 끝까지 내려 둔 것은 되돌린다. 연습 때는 늘 들려야 한다.
 if (!click.click) click.click = clickFirst.click;
+else click.click = Math.max(0.05, click.click);
 for (const [key, min, max] of [['bpm', 20, 400], ['beats', 1, 12], ['split', 1, 4], ['restOn', 1, 8], ['restOff', 1, 8]]) {
   if (!Number.isInteger(click[key]) || click[key] < min || click[key] > max) click[key] = clickFirst[key];
 }
@@ -5512,14 +5515,14 @@ function applyClick() {
   applyRest(player);
   player.setVolumes(click);
   player.setSound(clickSound()).catch(() => {}); // 못 읽으면 재생할 때 알린다.
-  if (clickMode === 'music' || (clickMode === 'mixed' && video)) return player.setMetronome(null);
+  if (clickMode === 'music' || (clickMode === 'mixed' && mixWhy)) return player.setMetronome(null);
   const beats = cur.tempo?.beats ?? 4;
   player.setMetronome({ bars: cur.bars, beats, bpm: clickBpm(cur, beats), split: click.split, mixed: clickMode === 'mixed', tempo: Boolean(cur.tempo) });
   player.setVolumes(click);
 }
 
 function renderClick() {
-  const mode = chainDialog.open ? chainSettings.mode : clickMode;
+  const mode = chainDialog.open ? chainSettings.mode : clickMode === 'mixed' && mixWhy ? 'music' : clickMode;
   const unavailable = chainDialog.open ? '' : mixWhy;
   for (const button of document.querySelectorAll('#click-mode button')) button.ariaPressed = button.dataset.mode === mode;
   for (const button of document.querySelectorAll('#click-split button')) button.ariaPressed = Number(button.dataset.split) === click.split;
@@ -5528,6 +5531,7 @@ function renderClick() {
   $('#click-mix').hidden = !mixing;
   $('#click-mode [data-mode="mixed"]').disabled = Boolean(unavailable);
   const why = unavailable || (!mixing ? '[함께]를 고르면 음악과 메트로놈 소리 크기를 따로 바꿀 수 있습니다.'
+    : click.boom ? '[찢어지게 더 크게]가 메트로놈 소리 크기를 최대로 고정합니다.'
     : click.max ? '[메트로놈 최대]를 끄면 메트로놈 소리 크기를 바꿀 수 있습니다.' : '');
   if ($('#click-why').textContent !== why) showStatus($('#click-why'), why); // 그대로면 다시 읽어 주지 않는다.
   for (const [id, key] of mixBars) {
@@ -5589,6 +5593,7 @@ const warmSound = () => { if (!soundAwake() && !player?.playing) void wake().cat
 
 function openClick() {
   const practiceSound = Boolean(cur) || chainDialog.open;
+  if (!practiceSound) stopPreview();
   warmSound();
   if (!$('#click-sounds').children.length) {
     $('#click-sounds').append(...CLICKS.map(({ id, name }) => {
@@ -5683,15 +5688,16 @@ on('#click-toggle', 'click', () => {
 // 이어 연습은 창을 열어 둔 채로도 곡이 바뀐다.
 function checkMix() {
   const song = cur;
-  const isVideo = song.media.mime.startsWith('video/');
-  mixWhy = isVideo ? '영상 곡은 메트로놈과 함께 들을 수 없습니다.' : '';
-  renderClick();
-  if (isVideo) return;
-  void player.loadMusic().then((ok) => {
-    if (cur !== song || ok || !clickDialog.open) return;
+  if (clickDialog.open) renderClick();
+  if (mixWhy || (clickMode !== 'mixed' && !clickDialog.open)) return;
+  const active = player;
+  void active.loadMusic().then((ok) => {
+    if (cur !== song || active !== player || practice.hidden || ok || mixWhy) return;
     mixWhy = '이 음악은 메트로놈과 함께 들을 수 없습니다.';
-    if (clickMode === 'mixed') { setClickMode('music'); toast('이 음악은 메트로놈을 함께 낼 수 없습니다.'); }
-    else renderClick();
+    if (clickMode === 'mixed') {
+      changeClick();
+      toast(mixWhy);
+    } else if (clickDialog.open) renderClick();
   });
 }
 function stopClickSheet() {
@@ -5955,7 +5961,7 @@ const presetWorks = Object.fromEntries(Object.entries(PRESETS).map(([preset, sou
 let drillLayout;
 let drillPlaying = false;
 let preview;
-let previewRequest = 0;
+let previewRequest;
 let previewClick; // 연습 화면 재생과 함께 치는 메트로놈
 let discardAsked = false;
 let dupAsked;
@@ -6397,7 +6403,13 @@ function stopChain() {
   chain = null;
   clearTimeout(run.timer);
   run.counter?.stop();
-  for (const group of run.groups) stopChainGroup(group);
+  const now = run.context ? heardAt() : 0;
+  for (const group of run.groups) {
+    recordChain(group, now);
+    const part = group.parts[group.logged];
+    if (part && now > part.start) note(chainEntry(part), now - part.start, 0);
+    stopChainGroup(group);
+  }
   if (run.loading) stopChainGroup(run.loading);
   $('#chain-count').hidden = true;
   $('#chain-paper').replaceChildren();
@@ -6596,9 +6608,9 @@ function showChain(run) {
   clearTimeout(run.timer);
   const now = heardAt();
   let group = run.groups[0];
-  while (group && group.logged < group.parts.length && now >= group.parts[group.logged].until) {
-    note(chainEntry(group.parts[group.logged++]), 0, 1);
-    if (group.logged !== group.parts.length) continue;
+  while (group) {
+    recordChain(group, now);
+    if (group.logged !== group.parts.length) break;
     stopChainGroup(run.groups.shift());
     run.finished++;
     run.barOffset = group.barOffset + group.barCount;
@@ -6662,7 +6674,7 @@ function showChain(run) {
   chainLabel(label, run, shown, order, upcoming);
   // 아래 줄은 지금 치는 연습 기준이다. 악보를 한 박 먼저 넘겨도 앞서 바뀌지 않는다.
   // 같은 연습을 되풀이하는 것은 '다음'이 아니다.
-  const own = group.parts.slice(group.logged + 1).find(({ weakName }) => weakName !== part.weakName);
+  const own = part.repeat ? undefined : group.parts[group.logged + 1];
   showChainNext(run, run.finished + (own ? 1 : 2), own ?? run.groups[1]?.parts[0]);
   const weak = shown.weakPapers?.[shownBar];
   const paper = weak ? shown.weakRows[weak.row] : shown.papers.get(shown.bars[shownBar].pageId);
@@ -6688,6 +6700,12 @@ function showChain(run) {
   run.timer = setTimeout(() => showChain(run), Math.max(4, (next - now) * 1000) + 10);
 }
 
+function recordChain(group, now) {
+  for (let part; (part = group.parts[group.logged]) && now >= part.until; group.logged++) {
+    note(chainEntry(part), part.until - part.start, 1);
+  }
+}
+
 function showChainNext(run, order, part) {
   const node = $('#chain-next-text');
   const peek = $('#chain-peek');
@@ -6708,13 +6726,24 @@ function showChainNext(run, order, part) {
 function chainPeek(part) {
   const weak = part.weakPapers?.[0];
   const paper = weak ? part.weakRows[weak.row] : part.papers.get(part.bars[0].pageId);
-  const copy = paper.cloneNode(true);
-  copy.querySelector('.chain-bar')?.remove();
-  const drawn = paper.querySelector('canvas');
-  if (drawn) copy.querySelector('canvas').getContext('2d').drawImage(drawn, 0, 0);
-  // 제목이나 앞 줄 대신 첫 마디가 있는 줄부터 보인다.
-  const top = !weak && part.marks?.[0]?.mark.style.top;
-  if (top) copy.style.transform = `translateY(-${top})`;
+  if (weak) {
+    const copy = paper.cloneNode(true);
+    copy.querySelector('.chain-bar')?.remove();
+    return copy;
+  }
+  // 첫 줄만 잘라 비율을 유지한 채 미리보기 칸에 맞춘다.
+  const source = paper.firstElementChild;
+  const { top, height } = part.marks[0].mark.style;
+  const y = parseFloat(top) / 100;
+  const h = Math.min(1 - y, parseFloat(height) / 100);
+  const width = source.naturalWidth ?? source.width;
+  const imageHeight = source.naturalHeight ?? source.height;
+  if (source instanceof HTMLImageElement) {
+    return crop({ x: 0, y, w: 1, h }, undefined, { image: source, ratio: width / imageHeight });
+  }
+  const copy = element('canvas', { width, height: Math.max(1, Math.ceil(imageHeight * h)) });
+  copy.style.setProperty('--ratio', width / copy.height);
+  copy.getContext('2d').drawImage(source, 0, y * imageHeight, width, imageHeight * h, 0, 0, width, copy.height);
   return copy;
 }
 
@@ -6976,7 +7005,7 @@ function editDrill(change, keepUndo = true, pencil = false) {
   const sounds = next.title === list[at].title; // 이름만 바꾸면 소리는 그대로다.
   list[at] = next;
   renderReview();
-  if (preview && sounds) void playDrill();
+  if ((preview || previewRequest) && sounds) void playDrill();
 }
 
 const editNote = (patch, add = false) => editDrill((drill) => {
@@ -6991,7 +7020,8 @@ function stopPreview() {
   preview = null;
   previewClick?.stop();
   drillStrip.querySelector('.chain-bar')?.remove();
-  previewRequest++;
+  previewRequest = null;
+  loops = 0;
   $('#drill-listen').textContent = '재생';
 }
 
@@ -7019,40 +7049,51 @@ function followPreview(source, started, span) {
 // 첫 박부터 드릴 끝까지를 되풀이한다.
 async function playDrill() {
   stopPreview();
-  const request = previewRequest;
+  const drill = currentDrill();
+  if (!drill || drillScreen.hidden || document.hidden) return;
+  const request = previewRequest = {};
+  $('#drill-listen').textContent = '멈추기';
   try {
     await wake();
-  } catch (error) {
-    if (request === previewRequest) drillSay(error.message, 'error');
-    return;
-  }
-  const drill = currentDrill();
-  if (request !== previewRequest || !drill || drillScreen.hidden) return;
-  previewClick ??= createMetronome({ onStop: stopPreview });
-  previewClick.setLevels(clickLevel);
-  previewClick.setVolume(click.max ? 1 : click.click);
-  try {
+    if (request !== previewRequest) return;
+    previewClick ??= createMetronome({ onStop: stopPreview });
+    const volume = mixVolumes(click);
+    previewClick.setLevels(clickLevel);
+    previewClick.setVolume(volume.click);
     await previewClick.setSound(clickSound());
+    if (request !== previewRequest) return;
+    const context = audio();
+    const pcm = renderDrill(drill);
+    const buffer = context.createBuffer(1, pcm.length, RATE);
+    buffer.copyToChannel(pcm, 0);
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    source.loopStart = LEAD;
+    source.loopEnd = pcm.length / RATE - 1;
+    const gain = context.createGain();
+    gain.gain.value = volume.music;
+    source.connect(gain).connect(audioOutput(context));
+    source.onended = () => {
+      source.disconnect();
+      gain.disconnect();
+    };
+    const started = context.currentTime + leadOf(context);
+    source.start(started, LEAD - 0.05); // 첫 박의 꾸밈음부터
+    preview = source;
+    const beats = beatsOf(drill.meter);
+    if (!await previewClick.start({ bpm: drill.bpm, beats, split: click.split, at: started + 0.05 })) {
+      if (request === previewRequest) stopPreview();
+      return;
+    }
+    if (request !== previewRequest) return;
+    previewRequest = null;
+    followPreview(source, started, beats * 60 / drill.bpm);
   } catch (error) {
-    if (request === previewRequest) drillSay(error.message, 'error');
-    return;
+    if (request !== previewRequest) return;
+    stopPreview();
+    drillSay(error.message, 'error');
   }
-  if (request !== previewRequest || drillScreen.hidden) return;
-  const context = audio();
-  const pcm = renderDrill(drill);
-  const buffer = context.createBuffer(1, pcm.length, RATE);
-  buffer.copyToChannel(pcm, 0);
-  preview = context.createBufferSource();
-  preview.buffer = buffer;
-  preview.loop = true;
-  preview.loopStart = LEAD;
-  preview.loopEnd = pcm.length / RATE - 1;
-  preview.connect(audioOutput(context));
-  const started = context.currentTime + leadOf(context);
-  preview.start(started, LEAD - 0.05); // 첫 박의 꾸밈음부터
-  void previewClick.start({ bpm: drill.bpm, beats: beatsOf(drill.meter), at: started + 0.05 }).catch(() => {});
-  followPreview(preview, started, beatsOf(drill.meter) * 60 / drill.bpm);
-  $('#drill-listen').textContent = '멈추기';
 }
 
 function showDrill(at, work) {
@@ -7087,7 +7128,10 @@ async function readDrillVideo(source, kept) {
   if (!kept) forgetDrillJob();
   const work = { ...newDrillWork(), request,
     progress: kept ? '맥에서 읽던 영상을 이어 받는 중입니다.' : source instanceof File ? '영상을 보내는 중입니다. 보내는 동안 앱을 열어 두세요.' : '맥에 맡기는 중입니다.' };
-  if (drillWork === videoWork) drillWork = work;
+  if (drillWork === videoWork) {
+    stopPreview();
+    drillWork = work;
+  }
   videoWork = work;
   drillSay('', undefined, work);
   paintDrill(work);
@@ -7253,12 +7297,12 @@ function changeBpm(bpm) {
   if (!drill || drillWork.saving || drill.bpm === bpm) return;
   drillWork.list[drillWork.at] = { ...drill, bpm };
   renderReview();
-  if (preview) void playDrill();
+  if (preview || previewRequest) void playDrill();
 }
 bindNumber('#drill-bpm', { get: () => currentDrill()?.bpm ?? 80, set: changeBpm, min: 30, max: 300, first: NaN });
 on('#drill-slower', 'click', () => changeBpm(Math.max(30, currentDrill().bpm - 10)));
 on('#drill-faster', 'click', () => changeBpm(Math.min(300, currentDrill().bpm + 10)));
-on('#drill-listen', 'click', () => (preview ? stopPreview() : void playDrill()));
+on('#drill-listen', 'click', () => (preview || previewRequest ? stopPreview() : void playDrill()));
 function scorePoint(event, box = drillCanvas.getBoundingClientRect()) {
   return { x: (event.clientX - box.left) * drillLayout.width / box.width,
     y: (event.clientY - box.top) * drillLayout.height / box.height };

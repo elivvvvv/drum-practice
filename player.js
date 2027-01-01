@@ -73,9 +73,9 @@ export function clickTimes(bars, beats, duration, split = 1, tempo = false) {
 
 // 함께 들을 때 둘을 더해도 1을 넘어 깨지지 않게 같은 비율로 줄인다. 둘 다 1이면 반씩이다.
 // [최대](max)는 메트로놈을 줄이지 않고 음악만 자리를 내준다.
-export function mixVolumes({ music, click, max }) {
+export function mixVolumes({ music, click, max, boom }) {
   // shortcut: max에서는 박과 음악이 겹치는 순간 합이 1을 넘어 잘릴 수 있다. 거슬리면 음악을 더 줄인다.
-  if (max) return { music: music / (1 + music), click: 1 };
+  if (max || boom) return { music: music / (1 + music), click: 1 };
   const room = 1 / Math.max(1, music + click);
   return { music: music * room, click: click * room };
 }

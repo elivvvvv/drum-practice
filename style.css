@@ -178,8 +178,8 @@ fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 #chain-next-text { display: flex; gap: 4px; min-width: 0; padding: 6px 8px; white-space: nowrap; font-size: 16px; font-weight: 700; color: var(--paper-blue); }
 #chain-next-text span { flex: none; }
 #chain-next-text .chain-name { flex: 0 1 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; }
-#chain-peek { flex: 1; min-height: 0; overflow: hidden; opacity: .45; }
-#chain-peek > * { display: block; width: 100%; height: auto; }
+#chain-peek { flex: 1; min-height: 0; overflow: hidden; opacity: .45; container-type: size; }
+#chain-peek > * { display: block; width: min(100%, 100cqh * var(--ratio)); height: auto; margin-inline: auto; }
 #chain-stop { grid-area: 4 / 1; }
 /* 낮은 화면에서는 다음 연습 이름만 멈추기 옆에 두어 악보 높이를 지킨다. */
 @media (max-height: 500px) {

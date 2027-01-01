@@ -13,14 +13,15 @@ const [width, height] = { 세로: [820, 1180], 가로: [1180, 820], 전화: proc
 const root = path.join(import.meta.dirname, '..');
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png', webmanifest: 'application/json' };
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let legacyPlayback = true;
 
 const server = http.createServer(async (request, response) => {
   const name = decodeURIComponent(new URL(request.url, 'http://x').pathname).replace(/\/$/, '/index.html');
   try {
     let body = name === '/sw.js' ? '' : await readFile(path.join(root, name));
     // 곡 연습의 기본은 [함께]다. 음악만 내는 길(영상 곡, 함께 낼 수 없는 음원)을 보는 옛 시험은 음악에서 시작한다.
-    if (name === '/index.html') body = String(body).replace('<button type="button" data-mode="click">', '<button type="button" data-mode="music">음악</button>\n        <button type="button" data-mode="click">');
-    if (name === '/app.js') body = String(body).replace("let clickMode = 'mixed';", "let clickMode = 'music';").replace("  clickMode = 'mixed';\n", "  clickMode = 'music';\n");
+    if (legacyPlayback && name === '/index.html') body = String(body).replace('<button type="button" data-mode="click">', '<button type="button" data-mode="music">음악</button>\n        <button type="button" data-mode="click">');
+    if (legacyPlayback && name === '/app.js') body = String(body).replace("let clickMode = 'mixed';", "let clickMode = 'music';").replace("  clickMode = 'mixed';\n", "  clickMode = 'music';\n");
     response.writeHead(200, { 'content-type': types[name.split('.').pop()] ?? 'text/plain', 'cache-control': 'no-store' }).end(body);
   } catch {
     response.writeHead(404).end();
@@ -2994,7 +2995,8 @@ const spySounds = `(() => {
       if (node instanceof GainNode) gains.push(node);
     }
     const master = gains.at(-1), out = gains.at(-2);
-    this.record = { when, context: this.context, length: this.buffer.duration, short: this.buffer.duration < 0.3, loops: this.loop, on: true, out, master };
+    this.record = { when, context: this.context, length: this.buffer.duration, short: this.buffer.duration < 0.3, loops: this.loop, on: true, out, master,
+      gain: gains[0]?.gain.value };
     sounds.push(this.record);
     return start.call(this, when, ...rest);
   };
@@ -3769,7 +3771,7 @@ async function sheets() {
   await send('Emulation.setEmulatedMedia', { features: [] });
 }
 
-async function seedClickSong(title, length = 7) {
+async function seedClickSong(title, length = 7, loop = {}) {
   await run(`(async () => {
     const repo = await (await import('./db.js')).openRepo();
     const page = { id: crypto.randomUUID(), mime: 'image/png', blob: await makePage(2) };
@@ -3780,7 +3782,7 @@ async function seedClickSong(title, length = 7) {
       start: 1 + i, end: null, joinsNext: true,
     }));
     await repo.addAll([{ song: { id, title: ${JSON.stringify(title)}, pageIds: [page.id], mediaId: media.id,
-      loop: { a: null, b: null, rate: 1, prepSec: 0 }, tempo: { bpm: 240, beats: 4 } }, assets: [page, media], bars }]);
+      loop: { a: null, b: null, rate: 1, prepSec: 0, ...${JSON.stringify(loop)} }, tempo: { bpm: 240, beats: 4 } }, assets: [page, media], bars }]);
   })()`);
 }
 
@@ -3957,17 +3959,20 @@ async function masterVolume() {
     await tap('#drill-pad-items li:first-child button');
     await run('sounds.length = 0');
     await tap('#drill-listen');
-    await until('sounds.some(({ loops }) => loops)');
-    near(await run('sounds.filter(({ loops }) => loops).map(({ master }) => master.gain.value)'), [0.4]);
+    await watchMix([false, true], [0.2, 0.2]);
+    assert.equal(await run('sounds.some(({ loops }) => loops)'), true);
     await tap('#open-click');
+    assert.equal(await text('#drill-listen'), '재생');
+    assert.equal(await run(`sounds.find(({ loops }) => loops).stopped !== undefined &&
+      sounds.filter(({ short, stopped }) => short && stopped !== undefined).length > 0`), true, '메트로놈 창을 열면 드릴과 예약한 박을 멈춘다');
     assert.equal(await value(), 40);
     await setVolume(25);
     await until('Math.abs(sounds.find(({ loops }) => loops).master.gain.value - .25) < .01');
+    await run('sounds.length = 0');
     await run(`document.querySelector('[data-sound="cowbell"]').scrollIntoView({ block: 'center' })`);
     await tap('[data-sound="cowbell"]');
     await watchMix([true], [0.25]); // 소리 고르기 미리듣기
     await tap('#close-click');
-    await tap('#drill-listen');
     await tap('#open-songs');
   } finally {
     await run(`${keys}.forEach((key, i) => {
@@ -3980,17 +3985,23 @@ async function masterVolume() {
 
 async function metronomePractice() {
   await seedClickSong(clickSong);
+  await run(`localStorage.setItem('drum-practice.click', '{"lead":false,"accent":false}'); localStorage.removeItem('drum-practice.loop-options'); localStorage.removeItem('drum-practice.master-volume');`);
   await open();
   await run(spySounds);
   await openSong(clickSong);
   await practiceReady();
   await tap('#click-toggle');
-  assert.equal(await run(`document.querySelector('#click-notes').hidden && document.querySelector('#click-options').hidden`), true, '음악만 들을 때는 고를 것이 없다');
+  assert.equal(await run(`document.querySelector('#click-mode [data-mode="mixed"]').ariaPressed`), 'true');
+  assert.equal(await run(`document.querySelector('#click-mix').checkVisibility()`), true);
+  await check('연습 기본 소리');
+  await tap('#close-click');
+  await tap('#play-toggle');
+  await until(`[false, true].every((kind) => sounds.some(({ short, on }) => on && short === kind))`, '기본 설정에서 음악과 클릭이 모두 난다');
+  await tap('#play-toggle');
+  await scrubTo(0);
+  await chooseClick('click');
   assert.equal(await run(`document.querySelector('#click-mix').checkVisibility()`), false);
   assert.match(await text('#click-why'), /^\[함께\]를 고르면/);
-  await check('연습 음악 고르기');
-  await tap('#close-click');
-  await chooseClick('click');
   await check('연습 메트로놈 고르기');
   // 소리를 못 읽으면 연습 창에서도 알린다.
   await run(`window.realFetch = fetch; window.fetch = (url, ...rest) => String(url).includes('cowbell') ? Promise.reject(new Error('끊김')) : realFetch(url, ...rest)`);
@@ -4057,15 +4068,27 @@ async function metronomePractice() {
   assert.deepEqual(await run('barsSeen.slice(-5).map(({ bar }) => +bar % 2)').then((v) => new Set(v.map((x, i) => (x + i) % 2)).size), 1);
   assert.deepEqual(await run('[...new Set(barsSeen.map(({ bar }) => +bar))].filter((b) => b).sort()'), [1, 2]);
 
-  // 음악으로 돌아오고, 곡을 새로 열어도 음악이다.
+  // 곡을 새로 열면 기본인 [함께]로 돌아온다.
   await tap('#back-to-songs');
   await openSong(clickSong);
   await practiceReady();
-  assert.equal(await run(`document.querySelector('#click-toggle').ariaPressed`), 'false');
+  await tap('#click-toggle');
+  assert.equal(await run(`document.querySelector('#click-mode [data-mode="mixed"]').ariaPressed`), 'true');
+  await tap('#close-click');
+  await watchMixedPlayback();
+  await mixing();
+  await tap('#back-to-songs');
 }
 
 // 반복 이음매에서 video를 건드리지 않고, 함께 듣기의 박은 음악과 같은 시계로 난다.
 async function seamlessLoop() {
+  const title = '틈 없는 반복 시험 곡';
+  await seedClickSong(title, 7, { a: 2, b: 4 });
+  await run(`localStorage.setItem('drum-practice.click', '{"lead":false}'); localStorage.removeItem('drum-practice.loop-options'); localStorage.removeItem('drum-practice.master-volume');`);
+  await open();
+  await run(spySounds);
+  await openSong(title);
+  await practiceReady();
   assert.match(await text('#tip'), /2–3번 마디 반복 중/);
   await tap('#play-toggle');
   await until(`document.querySelector('#play-toggle').textContent === '멈추기' && document.querySelector('#video').paused`, '틈 없는 반복으로 갈아탐');
@@ -4110,17 +4133,21 @@ async function seamlessLoop() {
   await tap('#play-toggle');
   await tap('.speed:has(#speed) .original');
 
-  await chooseClick('mixed');
-  await check('함께 고르기');
-  await tap('#close-click');
-  await run(watchBars);
   await scrubTo(0.5);
   await tap('#play-toggle');
-  await until(`barsSeen.length >= 3`);
-  assert.equal(await run(`document.querySelector('#video').paused`), true);
-  await check('함께 재생');
-  await mixing();
+  await until(`!document.querySelector('#video').paused`);
+  await tap('#click-toggle');
+  assert.deepEqual(await run(`[document.querySelector('#play-toggle').textContent, document.querySelector('#video').paused]`), ['멈추기', false],
+    '창을 열어도 음악이 이어진다');
+  await tap('#click-mode [data-mode="mixed"]');
+  assert.deepEqual(await run(`[document.querySelector('#play-toggle').textContent, document.querySelector('#video').paused]`), ['재생', true]);
+  await check('함께 고르기');
+  await tap('#close-click');
+  await watchMixedPlayback();
+  await tap('#play-toggle');
   await tap('#back-to-songs');
+
+  await run('sounds.length = 0');
 
   const report = await run(`(async () => {
     const { createPlayer } = await import('./player.js');
@@ -4169,6 +4196,16 @@ async function seamlessLoop() {
   for (const { name, count, worst } of report.result) assert.ok(count >= 4 && worst < 0.001, name);
 }
 
+async function watchMixedPlayback() {
+  await run('sounds.length = 0');
+  await run(watchBars);
+  await scrubTo(0.5);
+  await tap('#play-toggle');
+  await until(`barsSeen.length >= 3`);
+  assert.equal(await run(`document.querySelector('#video').paused`), true);
+  await check('함께 재생');
+}
+
 // 함께 듣는 중에 음악과 메트로놈 크기를 따로 바꾼다. 재생은 끊기지 않는다.
 async function mixing() {
   const volumes = async () => {
@@ -4181,7 +4218,8 @@ async function mixing() {
   const slide = async (id, from, to, touch) => {
     await settled();
     const { left, top, width, height } = await run(`document.querySelector('${id}').getBoundingClientRect().toJSON()`);
-    const spot = (value) => [left + 8 + (width - 16) * value, top + height / 2];
+    const min = id === '#mix-click' ? 0.05 : 0;
+    const spot = (value) => [left + 8 + (width - 16) * (value - min) / (1 - min), top + height / 2];
     await put(touch, 'Pressed', spot(from));
     for (const step of [0.5, 1]) await put(touch, 'Moved', spot(from + (to - from) * step));
     await put(touch, 'Released', spot(to));
@@ -4208,10 +4246,11 @@ async function mixing() {
     near(await volumes(), [music / (1 + music), 1 / (1 + music)], 0.01);
     await playing();
   }
-  await slide('#mix-click', 1, 0, false);
+  await slide('#mix-click', 1, 0.05, false);
   const quiet = (await values())[0];
-  near(await volumes(), [quiet, 0], 0.01);
-  assert.equal(await run(`document.querySelector('#mix-click').ariaValueText`), '소리 없음');
+  assert.equal((await values())[1], 0.05);
+  near(await volumes(), [quiet, 0.05], 0.01);
+  assert.equal(await run(`document.querySelector('#mix-click').ariaValueText`), '20단계 중 1');
   await check('함께 크기 바꿈');
   for (const touch of [false, true]) {
     await slide('#mix-click', (await values())[1], 0.4, touch);
@@ -4255,7 +4294,7 @@ async function mixing() {
   await tap('[data-sound="woodblock"]');
   // 듣는 방식을 바꾸면 멈춘다.
   await run(`document.querySelector('#click-body').scrollTop = 0`);
-  await tap('#click-mode [data-mode="music"]');
+  await tap('#click-mode [data-mode="click"]');
   assert.equal(await text('#play-toggle'), '재생');
   assert.equal(await run(`document.querySelector('#click-mix').checkVisibility()`), false);
   await tap('#click-mode [data-mode="mixed"]');
@@ -4280,9 +4319,14 @@ async function mixing() {
   // [찢어지게 더 크게]는 기본이 꺼짐이고, 켜면 막대를 끝에 잠근다.
   assert.equal(await run(`document.querySelector('#click-boom').checked`), false);
   await run(`document.querySelector('#click-boom').scrollIntoView({ block: 'center' })`);
+  await run('sounds.length = 0');
   await tap('#click-boom');
-  assert.deepEqual(await run(`[document.querySelector('#mix-click').disabled, JSON.parse(localStorage['drum-practice.click']).boom]`), [true, true]);
+  assert.deepEqual(await run(`[document.querySelector('#mix-click').disabled, document.querySelector('#mix-click').valueAsNumber,
+    JSON.parse(localStorage['drum-practice.click']).boom]`), [true, 1, true]);
+  await until(`sounds.some(({ gain, out, on, short }) => on && short && gain === 16 && out.gain.value === 1)`, '부스트가 켜진 실제 클릭');
+  await run('sounds.length = 0');
   await tap('#click-boom');
+  await until(`sounds.some(({ gain, on, short }) => on && short && gain === 1)`, '부스트를 끈 실제 클릭');
   await run(`document.querySelector('#click-body').scrollTop = 0`);
   assert.deepEqual(await values(), [music, clicks]);
   await tap('#close-click');
@@ -4297,16 +4341,17 @@ async function mixing() {
     return values();
   };
   assert.deepEqual(await reopen({}), [music, clicks]);
-  for (const broken of [{ music: 5, click: null }, { music: '0.5', click: -1 }]) assert.deepEqual(await reopen(broken), [1, 1]);
-  // 음악만 듣던 중(video)에 [함께]를 고르면 멈추고, 다시 재생하면 둘 다 난다.
-  await tap('#click-mode [data-mode="music"]');
+  for (const broken of [{ music: 5, click: null }, { music: '0.5', click: -1 }, { music: 1, click: 0 }]) assert.deepEqual(await reopen(broken), [1, 1]);
+  // 메트로놈만 듣던 중에 [함께]를 고르면 멈추고, 다시 재생하면 둘 다 난다.
+  await tap('#click-mode [data-mode="click"]');
   await tap('#close-click');
   await tap('#loop-toggle');
   await scrubTo(0.5);
   await tap('#play-toggle');
-  await until(`!document.querySelector('#video').paused`);
+  await until(`document.querySelector('#sheet .hit-bar.now') && sounds.some(({ short, on }) => short && on)`);
+  await playing();
   await tap('#click-toggle');
-  assert.deepEqual(await run(`[document.querySelector('#play-toggle').textContent, document.querySelector('#video').paused]`), ['멈추기', false], '창을 열어도 음악이 이어진다');
+  await playing();
   await tap('#click-mode [data-mode="mixed"]');
   assert.deepEqual(await run(`[document.querySelector('#play-toggle').textContent, document.querySelector('#video').paused]`), ['재생', true]);
   await tap('#close-click');
@@ -4320,12 +4365,22 @@ async function mixing() {
 
 // 음악을 풀지 못하면 예전처럼 video로 반복하고, 함께 듣기는 고를 수 없다.
 async function loopFallback() {
+  const title = '디코딩 실패 시험 곡';
+  await seedClickSong(title);
+  await run(`localStorage.setItem('drum-practice.click', '{"lead":false}'); localStorage.removeItem('drum-practice.loop-options');`);
   await open();
-  await run(`BaseAudioContext.prototype.decodeAudioData = () => Promise.reject(new Error('시험'))`);
-  await openSong(clickSong);
+  await run(`(() => {
+    const proto = OfflineAudioContext.prototype;
+    const decode = proto.decodeAudioData;
+    proto.decodeAudioData = function (data, ...callbacks) {
+      return data.byteLength === 44 + 7 * 8000 ? Promise.reject(new Error('시험')) : decode.call(this, data, ...callbacks);
+    };
+  })()`);
+  await openSong(title);
   await practiceReady();
   await run(`window.nativeVideo = document.querySelector('#video')`);
   await tap('#click-toggle');
+  await until(`document.querySelector('#click-mode [data-mode="mixed"]').disabled`);
   await run(`(() => {
     const volume = document.querySelector('#master-volume');
     volume.value = 40;
@@ -4334,10 +4389,10 @@ async function loopFallback() {
   await tap('#close-click');
   await tap('#loop-toggle');
   await tap('#sheet [data-bar="1"]');
+  await tap('#loop-toggle');
   await tap('#play-toggle');
   await until(`document.querySelector('#video') !== nativeVideo && !document.querySelector('#video').paused`);
   assert.equal(await text('#tip'), '2번 마디 반복 중');
-  await run(watchBars);
   await run(`(() => { window.seeks = 0; document.querySelector('#video').addEventListener('seeking', () => seeks++); })()`);
   await until('seeks >= 2', 'video로 두 번 반복');
   assert.equal(await text('#play-toggle'), '멈추기');
@@ -6026,6 +6081,26 @@ async function leadBar() {
 }
 
 async function libraryAndBackup() {
+  // 앞 시나리오의 유무와 관계없이 기존 형식과 완성 곡을 함께 검사한다.
+  await run(`(async () => {
+    const repo = await (await import('./db.js')).openRepo();
+    for (const [title, draft] of [['백업할 기호 곡', false], ['백업할 마디 없는 곡', true]]) {
+      const id = crypto.randomUUID();
+      const page = { id: crypto.randomUUID(), mime: 'image/png', blob: await makePage(1) };
+      const media = { id: crypto.randomUUID(), mime: 'audio/mpeg', blob: makeSound(4) };
+      const line = { pageId: page.id, x: .05, y: .2, w: .9, h: .1, count: 1, start: draft ? null : 1 };
+      const bars = draft ? [] : [{ ...line, id: crypto.randomUUID(), songId: id, end: 2, joinsNext: true }];
+      const timed = draft ? { draft: { lines: [line] } } : { tempo: { bpm: 180, beats: 3 },
+        score: { lines: [{ ...line, marks: [{ bar: 0, kind: 'fine' }] }] } };
+      await repo.addAll([{ song: { id, title, pageIds: [page.id], mediaId: media.id, ...timed,
+        loop: { a: null, b: null, rate: 1, prepSec: 0 } }, assets: [page, media], bars }]);
+    }
+  })()`);
+  await open();
+  await run(`(async () => {
+    const repo = await (await import('./db.js')).openRepo();
+    window.backupOriginalIds = (await repo.list()).map(({ id }) => id);
+  })()`);
   const count = () => run(`document.querySelectorAll('.song').length`);
   const total = await count();
   const remove = () => run(`document.querySelector('.songs li button:last-child').click()`);
@@ -6061,21 +6136,34 @@ async function libraryAndBackup() {
   await run(`pick('#restore-file', [saved])`);
   await until(`document.querySelectorAll('.song').length === ${total * 2}`);
   await tap('#close-backup');
-  assert.deepEqual((await stored('기호 곡')).song.tempo, { bpm: 180, beats: 3 });
-  assert.equal((await stored('기호 곡')).song.loop.view, undefined);
-  const { song } = await stored('마디 없는 곡');
+  const restored = (title) => run(`(async () => {
+    const repo = await (await import('./db.js')).openRepo();
+    return (await repo.list()).find((song) => song.title === ${JSON.stringify(title)} && !backupOriginalIds.includes(song.id));
+  })()`);
+  const marked = await restored('백업할 기호 곡');
+  assert.deepEqual(marked.tempo, { bpm: 180, beats: 3 });
+  assert.equal(marked.loop.view, undefined);
+  assert.deepEqual(marked.score.lines[0].marks, [{ bar: 0, kind: 'fine' }]);
+  const song = await restored('백업할 마디 없는 곡');
   assert.equal(song.draft.lines[0].pageId, song.pageIds[0]);
 
   // 되돌리지 않으면 악보와 음악까지 지운다.
   for (let i = 0; i < total * 2; i++) await remove();
   await run(`document.querySelector('#toast button').hidden = true`);
   await tap('#new-song');
-  await wait(200);
-  const left = await run(`new Promise((done) => { const r = indexedDB.open('drum-practice', 1); r.onsuccess = async () => {
-    const tx = r.result.transaction(['songs', 'assets', 'bars']);
-    const all = ['songs', 'assets', 'bars'].map((s) => tx.objectStore(s).count());
-    tx.oncomplete = () => done(all.map((q) => q.result)); }; })`);
-  assert.deepEqual(left, [0, 0, 0]);
+  const remaining = `new Promise((done) => {
+    const r = indexedDB.open('drum-practice', 1);
+    r.onsuccess = () => {
+      const tx = r.result.transaction(['songs', 'assets', 'bars']);
+      const all = ['songs', 'assets', 'bars'].map((s) => tx.objectStore(s).count());
+      tx.oncomplete = () => {
+        r.result.close();
+        done(all.map((q) => q.result));
+      };
+    };
+  })`;
+  await until(`${remaining}.then((counts) => counts.every((n) => n === 0))`, '곡과 악보와 음원 삭제 완료');
+  assert.deepEqual(await run(remaining), [0, 0, 0]);
 }
 
 async function repeatBarTaps() {
@@ -7378,6 +7466,7 @@ async function chainSettings() {
     await tap('#chain-start');
     await until(`document.querySelector('#chain-paper img') &&
       document.querySelector('#chain-next').textContent === ${JSON.stringify(`다음 · 2/2 · ${preset} · 240 BPM`)}`);
+    assert.equal(await run(`Boolean(document.querySelector('#chain-peek canvas'))`), true);
     const first = await run(`document.querySelector('#chain-paper img').src`);
     await until(`document.querySelector('#chain-paper img') && document.querySelector('#chain-paper img').src !== ${JSON.stringify(first)}`);
     const elapsed = () => run(`chainClock.currentTime - (chainClock.outputLatency || chainClock.baseLatency) - chainStarts[0].args[0]`);
@@ -7389,13 +7478,19 @@ async function chainSettings() {
     await until(`document.querySelector('#chain-now').textContent === ${JSON.stringify(`2/2 · ${preset} · 1/4번째 · 240 BPM`)} &&
       document.querySelector('#chain-next').textContent === '마지막 연습'`);
     await checkLayout(true);
+    for (const repeat of [2, 3, 4]) {
+      const label = `2/2 · ${preset} · ${repeat}/4번째 · 240 BPM`;
+      await until(`document.querySelector('#chain-now').textContent === ${JSON.stringify(label)} &&
+        !document.querySelector('#chain-peek').childElementCount`);
+    }
     await until(`!document.querySelector('#chain-pick').hidden`, '네 번 치고 끝난다', 40000);
     const starts = await run(`chainStarts`);
     assert.equal(starts.length, 76, '카운트인, 곡, 네 번 치는 드릴을 모두 메트로놈으로 친다');
     assert.ok(starts.every(({ args }) => args.length === 1), '메트로놈만 고르면 저장한 음원과 드릴 음원을 시작하지 않는다');
     assert.ok(Math.abs(starts[1].args[0] - starts[0].args[0] - .25) < .002);
     const log = await run(`JSON.parse(localStorage['drum-practice.log']).filter(({ count }) => count)`);
-    assert.deepEqual(log.map(({ name, bpm }) => [name, bpm]), [[title, 240], [preset, 240]]);
+    assert.deepEqual(log.map(({ name, bpm, count }) => [name, bpm, count]), [[title, 240, 1], [preset, 240, 4]]);
+    near(log.map(({ sec }) => sec), [2, 16], 0.02);
 
     await press('#chain-sound');
     await press('#click-mode [data-mode=mixed]');
@@ -9488,6 +9583,7 @@ try {
   await open();
   await touchSettings();
   for (const part of [bottomNavigation, newSong, practice, portraitPaper, splitPaper, continuousPaper, jumpPreview, oldSongs, lineMoves, barWidths, groupedLine, wavePlace, pickupBar, negativeFirst, holdBar, bpmCheck, repeatSigns, repeatBarTaps, videoSong, syncPlaces, playbackCopy, bpmEntryLine, manualSync, beatAndWaveform, waveDecodeFailure, barMenu, weakParts, weakDrag, weakMedley, homeMetronome, pressStart, dragLoop, practiceTools, rampLoop, soundStuck, sheets, masterVolume, metronomePractice, seamlessLoop, loopFallback, leadBar, penNotes, libraryAndBackup, aiFill, drillVideo, chartSong, practiceList, chainSettings, searchAndReplace, printedSong, compare, pencil, pencilPie, compareRead, marks, noAudio, photoRedraw, v71cFirstBeat, v71cTimingEdits, B, B2, songStar].filter(({ name }) => !process.env.PART || process.env.PART.split(',').includes(name))) {
+    legacyPlayback = ![metronomePractice, loopFallback, libraryAndBackup].includes(part);
     await part();
     console.log(`${view} ${part.name} 통과`);
   }
